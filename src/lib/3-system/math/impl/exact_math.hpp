@@ -1,13 +1,15 @@
-/* @DOC The functions of libm whose result IEEE 754 fixes to the bit, without libm: what
-   libca_runtime's fmod, floor, sqrt, ... are, and what compilers lower __builtin_fmod and the
-   others to when no instruction does it. Each is a template instantiated for float, double and
-   long double (x87 80-bit), behaving as glibc's: the same results, NaNs included, and errno set
-   as glibc does (ca's last error). Transcendental functions (exp, sin, ...) are not exact and
-   are not here. Linux x86-64 only, and absent from an integer-only build (no SSE2). */
+/* @DOC The exact functions of libm with errno: 1-primitives/math's (impl/exact.hpp), the status
+   of those that can fail set as errno (ca's last error) as glibc's wrappers set it. What
+   libca_runtime's fmod, floor, sqrt, ... are (src/runtime/math.cpp). Linux x86-64 only, and
+   absent from an integer-only build (no SSE2). */
 #ifndef ca_system_math_impl_exact_math_hpp
 #define ca_system_math_impl_exact_math_hpp
 
 #include "1-primitives/integers/i64.hpp"
+#include "1-primitives/math/impl/exact.hpp"
+#include "3-system/math/impl/math_status.hpp"
+
+#if ca_math_exact_available()
 
 
 // -- CA NAMESPACE -----------------------------------------------------------
@@ -15,120 +17,143 @@
 namespace ca {
 
 
-	// -- SYS ----------------------------------------------------------------
+	// -- EXACT MATH ---------------------------------------------------------
 
-	namespace sys {
+	namespace sys::impl {
 
+		/* @DOC fmod, remainder and remquo; errc::out_of_domain for y zero or x infinite. */
+		template <typename T>
+		[[nodiscard]] inline auto fmod(const T x, const T y) noexcept -> T {
+			return ca::sys::impl::reported(ca::math::impl::fmod<T>, x, y);
+		}
 
-		// -- EXACT MATH -----------------------------------------------------
+		template <typename T>
+		[[nodiscard]] inline auto remainder(const T x, const T y) noexcept -> T {
+			return ca::sys::impl::reported(ca::math::impl::remainder<T>, x, y);
+		}
 
-		namespace impl {
+		template <typename T>
+		[[nodiscard]] inline auto remquo(const T x, const T y, int* const quotient) noexcept -> T {
+			return ca::math::impl::remquo(x, y, quotient);
+		}
 
-			/* @DOC x - n y, n the quotient truncated: the x87 fprem loop, exact. errc::out_of_domain
-			   for y zero or x infinite. */
-			template <typename T>
-			[[nodiscard]] auto fmod(T x, T y) noexcept -> T;
+		/* @DOC sqrt; errc::out_of_domain below zero. */
+		template <typename T>
+		[[nodiscard]] inline auto sqrt(const T x) noexcept -> T {
+			return ca::sys::impl::reported(ca::math::impl::sqrt<T>, x);
+		}
 
-			/* @DOC x - n y, n the quotient rounded to even: the x87 fprem1 loop, exact.
-			   errc::out_of_domain as fmod. */
-			template <typename T>
-			[[nodiscard]] auto remainder(T x, T y) noexcept -> T;
+		/* @DOC The integral roundings, which never fail. */
+		template <typename T>
+		[[nodiscard]] inline auto floor(const T x) noexcept -> T {
+			return ca::math::impl::floor(x);
+		}
 
-			/* @DOC remainder, and in quotient the sign and the 3 low bits of n. */
-			template <typename T>
-			[[nodiscard]] auto remquo(T x, T y, int* quotient) noexcept -> T;
+		template <typename T>
+		[[nodiscard]] inline auto ceil(const T x) noexcept -> T {
+			return ca::math::impl::ceil(x);
+		}
 
-			/* @DOC The square root, correctly rounded. errc::out_of_domain below zero. */
-			template <typename T>
-			[[nodiscard]] auto sqrt(T x) noexcept -> T;
+		template <typename T>
+		[[nodiscard]] inline auto trunc(const T x) noexcept -> T {
+			return ca::math::impl::trunc(x);
+		}
 
-			/* @DOC The integer below x, as T. */
-			template <typename T>
-			[[nodiscard]] auto floor(T x) noexcept -> T;
+		template <typename T>
+		[[nodiscard]] inline auto round(const T x) noexcept -> T {
+			return ca::math::impl::round(x);
+		}
 
-			/* @DOC The integer above x, as T. */
-			template <typename T>
-			[[nodiscard]] auto ceil(T x) noexcept -> T;
+		template <typename T>
+		[[nodiscard]] inline auto roundeven(const T x) noexcept -> T {
+			return ca::math::impl::roundeven(x);
+		}
 
-			/* @DOC x without its fraction. */
-			template <typename T>
-			[[nodiscard]] auto trunc(T x) noexcept -> T;
+		template <typename T>
+		[[nodiscard]] inline auto rint(const T x) noexcept -> T {
+			return ca::math::impl::rint(x);
+		}
 
-			/* @DOC The nearest integer, halves away from zero. */
-			template <typename T>
-			[[nodiscard]] auto round(T x) noexcept -> T;
+		template <typename T>
+		[[nodiscard]] inline auto nearbyint(const T x) noexcept -> T {
+			return ca::math::impl::nearbyint(x);
+		}
 
-			/* @DOC The nearest integer, halves to even. */
-			template <typename T>
-			[[nodiscard]] auto roundeven(T x) noexcept -> T;
+		template <typename T>
+		[[nodiscard]] inline auto lrint(const T x) noexcept -> ca::i64 {
+			return ca::math::impl::lrint(x);
+		}
 
-			/* @DOC The integer x rounds to in the current rounding mode, inexact raised. */
-			template <typename T>
-			[[nodiscard]] auto rint(T x) noexcept -> T;
+		template <typename T>
+		[[nodiscard]] inline auto lround(const T x) noexcept -> ca::i64 {
+			return ca::math::impl::lround(x);
+		}
 
-			/* @DOC rint, the floating-point exception flags left as they were. */
-			template <typename T>
-			[[nodiscard]] auto nearbyint(T x) noexcept -> T;
+		/* @DOC fmin, fmax and fdim; errc::out_of_range when fdim overflows. */
+		template <typename T>
+		[[nodiscard]] inline auto fmin(const T x, const T y) noexcept -> T {
+			return ca::math::impl::fmin(x, y);
+		}
 
-			/* @DOC rint as an integer; out of range or NaN, the integer indefinite (-2^63). */
-			template <typename T>
-			[[nodiscard]] auto lrint(T x) noexcept -> ca::i64;
+		template <typename T>
+		[[nodiscard]] inline auto fmax(const T x, const T y) noexcept -> T {
+			return ca::math::impl::fmax(x, y);
+		}
 
-			/* @DOC round as an integer; out of range or NaN as lrint. */
-			template <typename T>
-			[[nodiscard]] auto lround(T x) noexcept -> ca::i64;
+		template <typename T>
+		[[nodiscard]] inline auto fdim(const T x, const T y) noexcept -> T {
+			return ca::sys::impl::reported(ca::math::impl::fdim<T>, x, y);
+		}
 
-			/* @DOC The smaller; a quiet NaN only when both are. */
-			template <typename T>
-			[[nodiscard]] auto fmin(T x, T y) noexcept -> T;
+		/* @DOC fma, and fma without the instruction; float and double. */
+		template <typename T>
+		[[nodiscard]] inline auto fma(const T x, const T y, const T z) noexcept -> T {
+			return ca::math::impl::fma(x, y, z);
+		}
 
-			/* @DOC The larger; a quiet NaN only when both are. */
-			template <typename T>
-			[[nodiscard]] auto fmax(T x, T y) noexcept -> T;
+		template <typename T>
+		[[nodiscard]] inline auto fma_software(const T x, const T y, const T z) noexcept -> T {
+			return ca::math::impl::fma_software(x, y, z);
+		}
 
-			/* @DOC x - y when positive, else zero. errc::out_of_range when it overflows. */
-			template <typename T>
-			[[nodiscard]] auto fdim(T x, T y) noexcept -> T;
+		/* @DOC x 2^n; errc::out_of_range when finite nonzero x becomes zero or infinite. */
+		template <typename T>
+		[[nodiscard]] inline auto scalbln(const T x, const long n) noexcept -> T {
+			return ca::sys::impl::reported(ca::math::impl::scalbln<T>, x, n);
+		}
 
-			/* @DOC x y + z, rounded once: the FMA instruction when the CPU has it, else exact integer
-			   arithmetic rounded to odd into long double, then to T. float and double. */
-			template <typename T>
-			[[nodiscard]] auto fma(T x, T y, T z) noexcept -> T;
+		/* @DOC The parts of x: frexp, modf, logb and ilogb (errc::out_of_domain for zero, infinite
+		   and NaN). */
+		template <typename T>
+		[[nodiscard]] inline auto frexp(const T x, int* const exponent) noexcept -> T {
+			return ca::math::impl::frexp(x, exponent);
+		}
 
-			/* @DOC fma without the instruction, as on CPUs lacking it. */
-			template <typename T>
-			[[nodiscard]] auto fma_software(T x, T y, T z) noexcept -> T;
+		template <typename T>
+		[[nodiscard]] inline auto modf(const T x, T* const whole) noexcept -> T {
+			return ca::math::impl::modf(x, whole);
+		}
 
-			/* @DOC x 2^n, rounded once: ldexp, scalbn and scalbln. errc::out_of_range when finite
-			   nonzero x becomes zero or infinite. */
-			template <typename T>
-			[[nodiscard]] auto scalbln(T x, long n) noexcept -> T;
+		template <typename T>
+		[[nodiscard]] inline auto logb(const T x) noexcept -> T {
+			return ca::math::impl::logb(x);
+		}
 
-			/* @DOC x as m 2^e, |m| in [0.5, 1); e in exponent. */
-			template <typename T>
-			[[nodiscard]] auto frexp(T x, int* exponent) noexcept -> T;
+		template <typename T>
+		[[nodiscard]] inline auto ilogb(const T x) noexcept -> int {
+			return ca::sys::impl::reported(ca::math::impl::ilogb<T>, x);
+		}
 
-			/* @DOC The fraction of x, signed as x; the integer part in whole. */
-			template <typename T>
-			[[nodiscard]] auto modf(T x, T* whole) noexcept -> T;
+		/* @DOC The neighbor of x toward y; errc::out_of_range when it is infinite or subnormal. */
+		template <typename T>
+		[[nodiscard]] inline auto nextafter(const T x, const T y) noexcept -> T {
+			return ca::sys::impl::reported(ca::math::impl::nextafter<T>, x, y);
+		}
 
-			/* @DOC The exponent of x as T, subnormals' true one; -inf for zero. */
-			template <typename T>
-			[[nodiscard]] auto logb(T x) noexcept -> T;
-
-			/* @DOC The exponent of x as int; INT_MIN for zero and NaN, INT_MAX for infinities, each
-			   errc::out_of_domain. */
-			template <typename T>
-			[[nodiscard]] auto ilogb(T x) noexcept -> int;
-
-			/* @DOC The neighbor of x toward y. errc::out_of_range when it is infinite or subnormal. */
-			template <typename T>
-			[[nodiscard]] auto nextafter(T x, T y) noexcept -> T;
-
-		} // namespace impl
-
-	} // namespace sys
+	} // namespace sys::impl
 
 } // namespace ca
+
+#endif
 
 #endif // ca_system_math_impl_exact_math_hpp

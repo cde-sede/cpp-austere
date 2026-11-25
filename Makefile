@@ -112,7 +112,7 @@ LDFLAGS  += -fprofile-instr-generate
 SUFFIX := $(SUFFIX)-coverage
 endif
 
-GENERATORS := gen_traits gen_syscalls gen_unicode gen_float_tables gen_includes gen_str_test gen_regex_test autodoc
+GENERATORS := gen_traits gen_syscalls gen_unicode gen_float_tables gen_math_tables gen_includes gen_str_test gen_regex_test autodoc
 
 BUILD := build/$(notdir $(CXX))-$(MODE)$(SUFFIX)
 LIB   := $(BUILD)/libca.a

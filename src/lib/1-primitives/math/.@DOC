@@ -1,0 +1,75 @@
+The C23 transcendental functions, correctly rounded: `ca::math::exp(x)` is e^x rounded once,
+in the current rounding mode, for `float`, `double` and `long double` (x87 80-bit) alike. Every
+result is the one IEEE 754 recommends, the exact value rounded, the same on every machine and
+every compiler, so results never depend on which libm a program meets. Nothing here needs libc;
+libca_runtime exports them as libm's C symbols (`exp`, `sinf`, `powl`, ...) for programs linked
+without it, errno set as glibc sets it (3-system/math).
+
+| Family | Functions |
+|---|---|
+| exponentials | exp, exp2, exp10, expm1, exp2m1, exp10m1 |
+| logarithms | log, log2, log10, log1p, log2p1, log10p1 |
+| trigonometric | sin, cos, tan; in half-turns sinpi, cospi, tanpi |
+| inverse trigonometric | asin, acos, atan, atan2; asinpi, acospi, atanpi, atan2pi |
+| hyperbolic | sinh, cosh, tanh, asinh, acosh, atanh |
+| roots | cbrt, hypot, rsqrt |
+| powers | pow, powr, pown (integer n), rootn, compoundn |
+| error and gamma | erf, erfc, tgamma, lgamma (and its sign) |
+
+The functions IEEE 754 fixes to the bit are here too, as glibc computes them (NaNs included):
+fmod, remainder, remquo, sqrt, floor, ceil, trunc, round, roundeven, rint, nearbyint, lrint,
+lround, fmin, fmax, fdim, fma (float and double), ldexp, scalbn, scalbln, frexp, modf, logb,
+ilogb and nextafter (impl/exact; Linux x86-64).
+
+Special operands follow C23 Annex F: `pow(x, 0)` is 1 even for a NaN x, `atan2(+0, -0)` is pi,
+`sinpi(-3)` is -0, `tanpi(0.5)` is +inf. Exact results come out exact, in every rounding mode:
+`exp10(23)` is the double nearest 10^23, `pow(9, 0.5)` is 3, `cbrt(-27)` is -3,
+`hypot(3, 4)` is 5, `log10(1000)` is 3.
+
+```c++
+#include "ca/math.hpp"
+
+auto main(void) -> int {
+	if (ca::math::exp(1.0) != 0x1.5bf0a8b145769p+1 || ca::math::sin(1.0) != 0x1.aed548f090ceep-1)
+		return 1;
+	if (ca::math::pow(2.0, 0.5) != 0x1.6a09e667f3bcdp+0 || ca::math::pow(9.0, 0.5) != 3.0)
+		return 2;
+	if (ca::math::sinpi(0.5) != 1.0 || ca::math::exp10(23.0) != 1e23 || ca::math::cbrt(-27.0F) != -3.0F)
+		return 3;
+	if (ca::math::sin(1e300) != -0x1.a2c16b010e385p-1 || ca::math::rootn(-32.0, 5) != -2.0)
+		return 4;
+	if (ca::math::tgamma(5.0) != 24.0 || ca::math::erf(1.0) != 0x1.af767a741088bp-1 || ca::math::floor(-2.5) != -3.0)
+		return 5;
+	return ca::math::exp(1.0L) == 0xa.df85458a2bb4a9bp-2L ? 0 : 6;
+}
+```
+
+How: each function is evaluated in ball arithmetic (impl/), a midpoint and a rigorous error
+radius. First on quick balls, a double-double midpoint whose radius each operation grows by a
+bound of its own rounding; when both ends of the ball round the same way that is the answer.
+Else on multiprecision balls at 128 bits, the precision doubling up to 2048 bits until they do
+(Ziv's strategy). Arguments of the
+trigonometric functions are reduced by pi / 2 exactly, with 19200 bits of 2 / pi, so
+`sin(1e300)` and `cos(0x1p16000L)` are as exact as `sin(1)`. The cases where the exact value is
+itself a rounding boundary are found first: exact results, and results a hair from an exact
+number (`exp(0x1p-80)` is 1 + 2^-80, which rounds up to the next double above 1).
+
+Checked against MPFR bit for bit in all four rounding modes for the three formats
+(tests/math_mpfr: special operands and pseudo-random ones), the quick rounding test on millions
+of balls straddling or brushing rounding boundaries (tests/math_quick_round). One deliberate difference: rsqrt(-0)
+is -inf, as C23 says, where MPFR follows IEEE 754's rSqrt (+inf).
+
+Performance: the quick balls decide all but the rare hard cases. In double on an i7-10750H
+(clang -O2), nanoseconds a call against glibc 2.39's libm, which is not correctly rounded:
+
+| function | ca | glibc |
+|---|---|---|
+| exp, expm1, tanh | 245 to 267 | 8 to 19 |
+| sin, cos, asin, atan, atan2, log1p | 284 to 357 | 9 to 18 |
+| log, sinh, acosh | 337 to 448 | 7 to 22 |
+| pow, tan, cbrt | 641 to 658 | 14 to 21 |
+| lgamma, tgamma | 740, 1081 | 15, 99 |
+| erf, erfc | 2178, 2419 | 17, 20 |
+
+about 25 times glibc's time for the common functions; float costs as much as double, the
+multiprecision path 4 to 17 microseconds. The exact functions cost what glibc's do (floor 5).

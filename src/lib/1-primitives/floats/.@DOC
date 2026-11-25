@@ -22,4 +22,5 @@ static_assert(is_nan(ca::limits<ca::f64>::quiet_nan()));
 ```
 
 `long double` has no alias: its layout differs between targets (80-bit x87 on x86-64,
-binary128 or binary64 elsewhere), and nothing in ca depends on it.
+binary128 or binary64 elsewhere). Only the math functions (1-primitives/math) take it, as x87
+80-bit.

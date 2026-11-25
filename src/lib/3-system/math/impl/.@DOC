@@ -1,0 +1,4 @@
+errno for 1-primitives/math. math_status.hpp maps a function's status to ca's last error
+(errc::out_of_domain for EDOM, errc::out_of_range for ERANGE) and `reported(f, args...)` calls a
+function and sets it; exact_math.hpp wraps the exact functions (fmod, sqrt, floor, ...) with it
+under the `sys::impl` names libca_runtime's src/runtime/math.cpp calls.

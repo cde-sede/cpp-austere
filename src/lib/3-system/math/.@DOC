@@ -4,7 +4,8 @@ libca_runtime's `fmod`, `remainder`, `remquo`, `sqrt`, `floor`, `ceil`, `trunc`,
 `scalbn`, `frexp`, `modf`, `logb`, `ilogb` and `nextafter` (each also with the f and l suffixes;
 fma not for long double), what compilers lower `__builtin_fmod` and the others to. They are
 `sys::impl` templates (Linux x86-64), not an interface of their own: a program calls the
-builtins.
+builtins. The computation is 1-primitives/math's (impl/exact.hpp, also `ca::math::floor` and
+the others); impl/exact_math.hpp adds errno.
 
 | How | Functions |
 |---|---|
@@ -21,4 +22,10 @@ sets errno (ca's last error) as glibc does, checked against it by
 sign, as IEEE 754 requires, where glibc's remainder can give the other sign when rounding down
 or up, or for a double divisor below 2^-1020. Without the FMA instruction, fma computes the
 exact sum in 128-bit integers, rounds it to odd at 64 bits into a long double, then rounds that
-once to float or double. Transcendental functions (exp, log, sin, pow, ...) are not provided.
+once to float or double.
+
+The transcendental functions (exp, log, sin, pow, erf, tgamma, ... C23's whole set) are
+correctly rounded, computed by 1-primitives/math; libca_runtime's symbols for them
+(src/runtime/transcendental.cpp, with GNU's sincos, and lgamma_r and signgam) go through `sys::impl::reported`
+(impl/math_status.hpp), which sets errno from their status: errc::out_of_domain (EDOM) for a
+domain error, errc::out_of_range (ERANGE) for a pole, an overflow or an underflow.

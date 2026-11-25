@@ -1,7 +1,7 @@
 /* The exact functions of libm for programs linked without it: what __builtin_fmod,
    __builtin_floor (no SSE4.1), __builtin_sqrt (its errno path), __builtin_fmax and the others
    compile to calls of. ca::sys::impl's (math/impl/exact_math), the result and errno as glibc's.
-   fmal and the transcendental functions are not provided. */
+   fmal is not provided; the transcendental functions are in transcendental.cpp. */
 
 #include "1-primitives/config/architecture.hpp"
 #include "1-primitives/config/platform.hpp"

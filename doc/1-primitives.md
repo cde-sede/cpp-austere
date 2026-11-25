@@ -762,7 +762,7 @@ static_assert(ca::limits<ca::f32>::infinity() > ca::limits<ca::f32>::max());
 static_assert(is_nan(ca::limits<ca::f64>::quiet_nan()));
 ```
 
-`long double` has no alias: its layout differs between targets (80-bit x87 on x86-64, binary128 or binary64 elsewhere), and nothing in ca depends on it.
+`long double` has no alias: its layout differs between targets (80-bit x87 on x86-64, binary128 or binary64 elsewhere). Only the math functions (1-primitives/math) take it, as x87 80-bit.
 
 ## `floats/f32.hpp`
 
@@ -1144,6 +1144,2062 @@ using usz = decltype(sizeof(0));
 ```
 
 Unsigned type of sizeof.
+
+## `math/`
+
+The C23 transcendental functions, correctly rounded: `ca::math::exp(x)` is e^x rounded once, in the current rounding mode, for `float`, `double` and `long double` (x87 80-bit) alike. Every result is the one IEEE 754 recommends, the exact value rounded, the same on every machine and every compiler, so results never depend on which libm a program meets. Nothing here needs libc; libca_runtime exports them as libm's C symbols (`exp`, `sinf`, `powl`, ...) for programs linked without it, errno set as glibc sets it (3-system/math).
+
+| Family | Functions |
+|---|---|
+| exponentials | exp, exp2, exp10, expm1, exp2m1, exp10m1 |
+| logarithms | log, log2, log10, log1p, log2p1, log10p1 |
+| trigonometric | sin, cos, tan; in half-turns sinpi, cospi, tanpi |
+| inverse trigonometric | asin, acos, atan, atan2; asinpi, acospi, atanpi, atan2pi |
+| hyperbolic | sinh, cosh, tanh, asinh, acosh, atanh |
+| roots | cbrt, hypot, rsqrt |
+| powers | pow, powr, pown (integer n), rootn, compoundn |
+| error and gamma | erf, erfc, tgamma, lgamma (and its sign) |
+
+The functions IEEE 754 fixes to the bit are here too, as glibc computes them (NaNs included): fmod, remainder, remquo, sqrt, floor, ceil, trunc, round, roundeven, rint, nearbyint, lrint, lround, fmin, fmax, fdim, fma (float and double), ldexp, scalbn, scalbln, frexp, modf, logb, ilogb and nextafter (impl/exact; Linux x86-64).
+
+Special operands follow C23 Annex F: `pow(x, 0)` is 1 even for a NaN x, `atan2(+0, -0)` is pi, `sinpi(-3)` is -0, `tanpi(0.5)` is +inf. Exact results come out exact, in every rounding mode: `exp10(23)` is the double nearest 10^23, `pow(9, 0.5)` is 3, `cbrt(-27)` is -3, `hypot(3, 4)` is 5, `log10(1000)` is 3.
+
+```c++
+#include "ca/math.hpp"
+
+auto main(void) -> int {
+	if (ca::math::exp(1.0) != 0x1.5bf0a8b145769p+1 || ca::math::sin(1.0) != 0x1.aed548f090ceep-1)
+		return 1;
+	if (ca::math::pow(2.0, 0.5) != 0x1.6a09e667f3bcdp+0 || ca::math::pow(9.0, 0.5) != 3.0)
+		return 2;
+	if (ca::math::sinpi(0.5) != 1.0 || ca::math::exp10(23.0) != 1e23 || ca::math::cbrt(-27.0F) != -3.0F)
+		return 3;
+	if (ca::math::sin(1e300) != -0x1.a2c16b010e385p-1 || ca::math::rootn(-32.0, 5) != -2.0)
+		return 4;
+	if (ca::math::tgamma(5.0) != 24.0 || ca::math::erf(1.0) != 0x1.af767a741088bp-1 || ca::math::floor(-2.5) != -3.0)
+		return 5;
+	return ca::math::exp(1.0L) == 0xa.df85458a2bb4a9bp-2L ? 0 : 6;
+}
+```
+
+How: each function is evaluated in ball arithmetic (impl/), a midpoint and a rigorous error radius. First on quick balls, a double-double midpoint whose radius each operation grows by a bound of its own rounding; when both ends of the ball round the same way that is the answer. Else on multiprecision balls at 128 bits, the precision doubling up to 2048 bits until they do (Ziv's strategy). Arguments of the trigonometric functions are reduced by pi / 2 exactly, with 19200 bits of 2 / pi, so `sin(1e300)` and `cos(0x1p16000L)` are as exact as `sin(1)`. The cases where the exact value is itself a rounding boundary are found first: exact results, and results a hair from an exact number (`exp(0x1p-80)` is 1 + 2^-80, which rounds up to the next double above 1).
+
+Checked against MPFR bit for bit in all four rounding modes for the three formats (tests/math_mpfr: special operands and pseudo-random ones), the quick rounding test on millions of balls straddling or brushing rounding boundaries (tests/math_quick_round). One deliberate difference: rsqrt(-0) is -inf, as C23 says, where MPFR follows IEEE 754's rSqrt (+inf).
+
+Performance: the quick balls decide all but the rare hard cases. In double on an i7-10750H (clang -O2), nanoseconds a call against glibc 2.39's libm, which is not correctly rounded:
+
+| function | ca | glibc |
+|---|---|---|
+| exp, expm1, tanh | 245 to 267 | 8 to 19 |
+| sin, cos, asin, atan, atan2, log1p | 284 to 357 | 9 to 18 |
+| log, sinh, acosh | 337 to 448 | 7 to 22 |
+| pow, tan, cbrt | 641 to 658 | 14 to 21 |
+| lgamma, tgamma | 740, 1081 | 15, 99 |
+| erf, erfc | 2178, 2419 | 17, 20 |
+
+about 25 times glibc's time for the common functions; float costs as much as double, the multiprecision path 4 to 17 microseconds. The exact functions cost what glibc's do (floor 5).
+
+## `math/acos.hpp`
+
+### function `acos`
+
+```c++
+[[nodiscard]] inline auto acos(const ca::f32 x) noexcept -> ca::f32;
+```
+
+The arccosine, in [0, pi]. Correctly rounded in the current rounding mode.
+
+## `math/acosh.hpp`
+
+### function `acosh`
+
+```c++
+[[nodiscard]] inline auto acosh(const ca::f32 x) noexcept -> ca::f32;
+```
+
+The inverse hyperbolic cosine, x >= 1. Correctly rounded in the current rounding mode.
+
+## `math/acospi.hpp`
+
+### function `acospi`
+
+```c++
+[[nodiscard]] inline auto acospi(const ca::f32 x) noexcept -> ca::f32;
+```
+
+acos(x) / pi. Correctly rounded in the current rounding mode.
+
+## `math/asin.hpp`
+
+### function `asin`
+
+```c++
+[[nodiscard]] inline auto asin(const ca::f32 x) noexcept -> ca::f32;
+```
+
+The arcsine, in [-pi / 2, pi / 2]. Correctly rounded in the current rounding mode.
+
+## `math/asinh.hpp`
+
+### function `asinh`
+
+```c++
+[[nodiscard]] inline auto asinh(const ca::f32 x) noexcept -> ca::f32;
+```
+
+The inverse hyperbolic sine. Correctly rounded in the current rounding mode.
+
+## `math/asinpi.hpp`
+
+### function `asinpi`
+
+```c++
+[[nodiscard]] inline auto asinpi(const ca::f32 x) noexcept -> ca::f32;
+```
+
+asin(x) / pi. Correctly rounded in the current rounding mode.
+
+## `math/atan.hpp`
+
+### function `atan`
+
+```c++
+[[nodiscard]] inline auto atan(const ca::f32 x) noexcept -> ca::f32;
+```
+
+The arctangent, in [-pi / 2, pi / 2]. Correctly rounded in the current rounding mode.
+
+## `math/atan2.hpp`
+
+### function `atan2`
+
+```c++
+[[nodiscard]] inline auto atan2(const ca::f32 y, const ca::f32 x) noexcept -> ca::f32;
+```
+
+The angle of (x, y), in [-pi, pi], from both signs. Correctly rounded in the current rounding mode.
+
+## `math/atan2pi.hpp`
+
+### function `atan2pi`
+
+```c++
+[[nodiscard]] inline auto atan2pi(const ca::f32 y, const ca::f32 x) noexcept -> ca::f32;
+```
+
+atan2(y, x) / pi. Correctly rounded in the current rounding mode.
+
+## `math/atanh.hpp`
+
+### function `atanh`
+
+```c++
+[[nodiscard]] inline auto atanh(const ca::f32 x) noexcept -> ca::f32;
+```
+
+The inverse hyperbolic tangent, |x| <= 1. Correctly rounded in the current rounding mode.
+
+## `math/atanpi.hpp`
+
+### function `atanpi`
+
+```c++
+[[nodiscard]] inline auto atanpi(const ca::f32 x) noexcept -> ca::f32;
+```
+
+atan(x) / pi. Correctly rounded in the current rounding mode.
+
+## `math/cbrt.hpp`
+
+### function `cbrt`
+
+```c++
+[[nodiscard]] inline auto cbrt(const ca::f32 x) noexcept -> ca::f32;
+```
+
+The cube root, exact for cubes. Correctly rounded in the current rounding mode.
+
+## `math/ceil.hpp`
+
+### function `ceil`
+
+```c++
+[[nodiscard]] inline auto ceil(const ca::f32 x) noexcept -> ca::f32;
+```
+
+The least integer not below x.
+
+## `math/compoundn.hpp`
+
+### function `compoundn`
+
+```c++
+[[nodiscard]] inline auto compoundn(const ca::f32 x, const long long n) noexcept -> ca::f32;
+```
+
+(1 + x)^n, n an integer, x >= -1. Correctly rounded in the current rounding mode.
+
+## `math/cos.hpp`
+
+### function `cos`
+
+```c++
+[[nodiscard]] inline auto cos(const ca::f32 x) noexcept -> ca::f32;
+```
+
+The cosine of x radians. Correctly rounded in the current rounding mode.
+
+## `math/cosh.hpp`
+
+### function `cosh`
+
+```c++
+[[nodiscard]] inline auto cosh(const ca::f32 x) noexcept -> ca::f32;
+```
+
+The hyperbolic cosine. Correctly rounded in the current rounding mode.
+
+## `math/cospi.hpp`
+
+### function `cospi`
+
+```c++
+[[nodiscard]] inline auto cospi(const ca::f32 x) noexcept -> ca::f32;
+```
+
+cos(pi x). Correctly rounded in the current rounding mode.
+
+## `math/erf.hpp`
+
+### function `erf`
+
+```c++
+[[nodiscard]] inline auto erf(const ca::f32 x) noexcept -> ca::f32;
+```
+
+The error function, 2 / sqrt(pi) times the integral of e^(-t^2) from 0 to x. Correctly rounded in the current rounding mode.
+
+## `math/erfc.hpp`
+
+### function `erfc`
+
+```c++
+[[nodiscard]] inline auto erfc(const ca::f32 x) noexcept -> ca::f32;
+```
+
+The complementary error function 1 - erf x, accurate where it is tiny (it underflows past x = 27 in double). Correctly rounded in the current rounding mode.
+
+## `math/exp.hpp`
+
+### function `exp`
+
+```c++
+[[nodiscard]] inline auto exp(const ca::f32 x) noexcept -> ca::f32;
+```
+
+e^x. Correctly rounded in the current rounding mode.
+
+## `math/exp10.hpp`
+
+### function `exp10`
+
+```c++
+[[nodiscard]] inline auto exp10(const ca::f32 x) noexcept -> ca::f32;
+```
+
+10^x. Correctly rounded in the current rounding mode.
+
+## `math/exp10m1.hpp`
+
+### function `exp10m1`
+
+```c++
+[[nodiscard]] inline auto exp10m1(const ca::f32 x) noexcept -> ca::f32;
+```
+
+10^x - 1. Correctly rounded in the current rounding mode.
+
+## `math/exp2.hpp`
+
+### function `exp2`
+
+```c++
+[[nodiscard]] inline auto exp2(const ca::f32 x) noexcept -> ca::f32;
+```
+
+2^x. Correctly rounded in the current rounding mode.
+
+## `math/exp2m1.hpp`
+
+### function `exp2m1`
+
+```c++
+[[nodiscard]] inline auto exp2m1(const ca::f32 x) noexcept -> ca::f32;
+```
+
+2^x - 1. Correctly rounded in the current rounding mode.
+
+## `math/expm1.hpp`
+
+### function `expm1`
+
+```c++
+[[nodiscard]] inline auto expm1(const ca::f32 x) noexcept -> ca::f32;
+```
+
+e^x - 1, exact to the last bit near 0 too. Correctly rounded in the current rounding mode.
+
+## `math/fdim.hpp`
+
+### function `fdim`
+
+```c++
+[[nodiscard]] inline auto fdim(const ca::f32 x, const ca::f32 y) noexcept -> ca::f32;
+```
+
+x - y when x is above y, else +0.
+
+## `math/floor.hpp`
+
+### function `floor`
+
+```c++
+[[nodiscard]] inline auto floor(const ca::f32 x) noexcept -> ca::f32;
+```
+
+The largest integer not above x.
+
+## `math/fma.hpp`
+
+### function `fma`
+
+```c++
+[[nodiscard]] inline auto fma(const ca::f32 x, const ca::f32 y, const ca::f32 z) noexcept -> ca::f32;
+```
+
+x y + z rounded once: the FMA instruction when the processor has one, exact integer arithmetic otherwise.
+
+## `math/fmax.hpp`
+
+### function `fmax`
+
+```c++
+[[nodiscard]] inline auto fmax(const ca::f32 x, const ca::f32 y) noexcept -> ca::f32;
+```
+
+The larger of x and y; NaN only when both are.
+
+## `math/fmin.hpp`
+
+### function `fmin`
+
+```c++
+[[nodiscard]] inline auto fmin(const ca::f32 x, const ca::f32 y) noexcept -> ca::f32;
+```
+
+The smaller of x and y; NaN only when both are.
+
+## `math/fmod.hpp`
+
+### function `fmod`
+
+```c++
+[[nodiscard]] inline auto fmod(const ca::f32 x, const ca::f32 y) noexcept -> ca::f32;
+```
+
+x - n y, n the quotient x / y truncated: exact. NaN for y zero or x infinite.
+
+## `math/frexp.hpp`
+
+### function `frexp`
+
+```c++
+[[nodiscard]] inline auto frexp(const ca::f32 x, int& exponent) noexcept -> ca::f32;
+```
+
+x as m 2^e, |m| in [1/2, 1) (m = x for 0, infinities and NaN); e in exponent.
+
+## `math/hypot.hpp`
+
+### function `hypot`
+
+```c++
+[[nodiscard]] inline auto hypot(const ca::f32 x, const ca::f32 y) noexcept -> ca::f32;
+```
+
+sqrt(x^2 + y^2), without overflow or underflow on the way. Correctly rounded in the current rounding mode.
+
+## `math/ilogb.hpp`
+
+### function `ilogb`
+
+```c++
+[[nodiscard]] inline auto ilogb(const ca::f32 x) noexcept -> int;
+```
+
+The exponent of x as an int; INT_MIN at 0 and NaN, INT_MAX at the infinities.
+
+## `math/ldexp.hpp`
+
+### function `ldexp`
+
+```c++
+[[nodiscard]] inline auto ldexp(const ca::f32 x, const int n) noexcept -> ca::f32;
+```
+
+x 2^n, rounded once (only a subnormal result rounds).
+
+## `math/lgamma.hpp`
+
+### function `lgamma`
+
+```c++
+[[nodiscard]] inline auto lgamma(const ca::f32 x) noexcept -> ca::f32;
+```
+
+ln |gamma x|, +inf at the poles (0 and the negative integers); with sign, the sign of gamma x too (1 at the poles, as -1 at -0). Correctly rounded in the current rounding mode.
+
+## `math/log.hpp`
+
+### function `log`
+
+```c++
+[[nodiscard]] inline auto log(const ca::f32 x) noexcept -> ca::f32;
+```
+
+The natural logarithm; -inf at 0, NaN below. Correctly rounded in the current rounding mode.
+
+## `math/log10.hpp`
+
+### function `log10`
+
+```c++
+[[nodiscard]] inline auto log10(const ca::f32 x) noexcept -> ca::f32;
+```
+
+The base 10 logarithm. Correctly rounded in the current rounding mode.
+
+## `math/log10p1.hpp`
+
+### function `log10p1`
+
+```c++
+[[nodiscard]] inline auto log10p1(const ca::f32 x) noexcept -> ca::f32;
+```
+
+log10(1 + x). Correctly rounded in the current rounding mode.
+
+## `math/log1p.hpp`
+
+### function `log1p`
+
+```c++
+[[nodiscard]] inline auto log1p(const ca::f32 x) noexcept -> ca::f32;
+```
+
+ln(1 + x), exact to the last bit near 0 too. Correctly rounded in the current rounding mode.
+
+## `math/log2.hpp`
+
+### function `log2`
+
+```c++
+[[nodiscard]] inline auto log2(const ca::f32 x) noexcept -> ca::f32;
+```
+
+The base 2 logarithm. Correctly rounded in the current rounding mode.
+
+## `math/log2p1.hpp`
+
+### function `log2p1`
+
+```c++
+[[nodiscard]] inline auto log2p1(const ca::f32 x) noexcept -> ca::f32;
+```
+
+log2(1 + x). Correctly rounded in the current rounding mode.
+
+## `math/logb.hpp`
+
+### function `logb`
+
+```c++
+[[nodiscard]] inline auto logb(const ca::f32 x) noexcept -> ca::f32;
+```
+
+The exponent of x, floor(log2 |x|), as a float; -inf at 0.
+
+## `math/lrint.hpp`
+
+### function `lrint`
+
+```c++
+[[nodiscard]] inline auto lrint(const ca::f32 x) noexcept -> ca::i64;
+```
+
+rint as a 64-bit integer; -2^63 when out of range or NaN.
+
+## `math/lround.hpp`
+
+### function `lround`
+
+```c++
+[[nodiscard]] inline auto lround(const ca::f32 x) noexcept -> ca::i64;
+```
+
+round as a 64-bit integer; -2^63 when out of range or NaN.
+
+## `math/modf.hpp`
+
+### function `modf`
+
+```c++
+[[nodiscard]] inline auto modf(const ca::f32 x, ca::f32& whole) noexcept -> ca::f32;
+```
+
+The fraction of x, signed as x; its integer part in whole.
+
+## `math/nearbyint.hpp`
+
+### function `nearbyint`
+
+```c++
+[[nodiscard]] inline auto nearbyint(const ca::f32 x) noexcept -> ca::f32;
+```
+
+The integer x rounds to in the current rounding mode, the floating-point flags untouched.
+
+## `math/nextafter.hpp`
+
+### function `nextafter`
+
+```c++
+[[nodiscard]] inline auto nextafter(const ca::f32 x, const ca::f32 y) noexcept -> ca::f32;
+```
+
+The neighbor of x toward y; y when they are equal.
+
+## `math/pow.hpp`
+
+### function `pow`
+
+```c++
+[[nodiscard]] inline auto pow(const ca::f32 x, const ca::f32 y) noexcept -> ca::f32;
+```
+
+x^y, as C defines it for every x and y. Correctly rounded in the current rounding mode.
+
+## `math/pown.hpp`
+
+### function `pown`
+
+```c++
+[[nodiscard]] inline auto pown(const ca::f32 x, const long long n) noexcept -> ca::f32;
+```
+
+x^n, n an integer. Correctly rounded in the current rounding mode.
+
+## `math/powr.hpp`
+
+### function `powr`
+
+```c++
+[[nodiscard]] inline auto powr(const ca::f32 x, const ca::f32 y) noexcept -> ca::f32;
+```
+
+e^(y ln x): x^y for x >= 0 only, NaN otherwise. Correctly rounded in the current rounding mode.
+
+## `math/remainder.hpp`
+
+### function `remainder`
+
+```c++
+[[nodiscard]] inline auto remainder(const ca::f32 x, const ca::f32 y) noexcept -> ca::f32;
+```
+
+x - n y, n the quotient x / y rounded to the nearest integer, ties to even: exact. NaN for y zero or x infinite.
+
+## `math/remquo.hpp`
+
+### function `remquo`
+
+```c++
+[[nodiscard]] inline auto remquo(const ca::f32 x, const ca::f32 y, int& quotient) noexcept -> ca::f32;
+```
+
+remainder, and in quotient the sign of x / y and its 3 low bits.
+
+## `math/rint.hpp`
+
+### function `rint`
+
+```c++
+[[nodiscard]] inline auto rint(const ca::f32 x) noexcept -> ca::f32;
+```
+
+The integer x rounds to in the current rounding mode, inexact raised when it is not x.
+
+## `math/rootn.hpp`
+
+### function `rootn`
+
+```c++
+[[nodiscard]] inline auto rootn(const ca::f32 x, const long long n) noexcept -> ca::f32;
+```
+
+x^(1/n), n an integer, the real root of a negative x for odd n. Correctly rounded in the current rounding mode.
+
+## `math/round.hpp`
+
+### function `round`
+
+```c++
+[[nodiscard]] inline auto round(const ca::f32 x) noexcept -> ca::f32;
+```
+
+The nearest integer, halves away from zero.
+
+## `math/roundeven.hpp`
+
+### function `roundeven`
+
+```c++
+[[nodiscard]] inline auto roundeven(const ca::f32 x) noexcept -> ca::f32;
+```
+
+The nearest integer, halves to even.
+
+## `math/rsqrt.hpp`
+
+### function `rsqrt`
+
+```c++
+[[nodiscard]] inline auto rsqrt(const ca::f32 x) noexcept -> ca::f32;
+```
+
+1 / sqrt(x). Correctly rounded in the current rounding mode.
+
+## `math/scalbln.hpp`
+
+### function `scalbln`
+
+```c++
+[[nodiscard]] inline auto scalbln(const ca::f32 x, const long n) noexcept -> ca::f32;
+```
+
+x 2^n, n a long, as ldexp.
+
+## `math/scalbn.hpp`
+
+### function `scalbn`
+
+```c++
+[[nodiscard]] inline auto scalbn(const ca::f32 x, const int n) noexcept -> ca::f32;
+```
+
+x 2^n, as ldexp.
+
+## `math/sin.hpp`
+
+### function `sin`
+
+```c++
+[[nodiscard]] inline auto sin(const ca::f32 x) noexcept -> ca::f32;
+```
+
+The sine of x radians, any x (exact reduction by pi / 2). Correctly rounded in the current rounding mode.
+
+## `math/sinh.hpp`
+
+### function `sinh`
+
+```c++
+[[nodiscard]] inline auto sinh(const ca::f32 x) noexcept -> ca::f32;
+```
+
+The hyperbolic sine. Correctly rounded in the current rounding mode.
+
+## `math/sinpi.hpp`
+
+### function `sinpi`
+
+```c++
+[[nodiscard]] inline auto sinpi(const ca::f32 x) noexcept -> ca::f32;
+```
+
+sin(pi x): x in half-turns, exact at the multiples of 1/2. Correctly rounded in the current rounding mode.
+
+## `math/sqrt.hpp`
+
+### function `sqrt`
+
+```c++
+[[nodiscard]] inline auto sqrt(const ca::f32 x) noexcept -> ca::f32;
+```
+
+The square root, correctly rounded; NaN below zero, -0 at -0.
+
+## `math/tan.hpp`
+
+### function `tan`
+
+```c++
+[[nodiscard]] inline auto tan(const ca::f32 x) noexcept -> ca::f32;
+```
+
+The tangent of x radians. Correctly rounded in the current rounding mode.
+
+## `math/tanh.hpp`
+
+### function `tanh`
+
+```c++
+[[nodiscard]] inline auto tanh(const ca::f32 x) noexcept -> ca::f32;
+```
+
+The hyperbolic tangent. Correctly rounded in the current rounding mode.
+
+## `math/tanpi.hpp`
+
+### function `tanpi`
+
+```c++
+[[nodiscard]] inline auto tanpi(const ca::f32 x) noexcept -> ca::f32;
+```
+
+tan(pi x); +-inf at the odd multiples of 1/2. Correctly rounded in the current rounding mode.
+
+## `math/tgamma.hpp`
+
+### function `tgamma`
+
+```c++
+[[nodiscard]] inline auto tgamma(const ca::f32 x) noexcept -> ca::f32;
+```
+
+The gamma function, (x - 1)! at the positive integers (exact while representable); NaN at the negative integers, +-inf at +-0. Correctly rounded in the current rounding mode.
+
+## `math/trunc.hpp`
+
+### function `trunc`
+
+```c++
+[[nodiscard]] inline auto trunc(const ca::f32 x) noexcept -> ca::f32;
+```
+
+x without its fraction: the integer toward zero.
+
+## `math/impl/`
+
+The engine of the correctly rounded functions: multiprecision balls on integers, quick balls on doubles, and the exact functions (exact.hpp: fmod, floor, sqrt, ..., the x87 and SSE instructions and bit manipulation glibc's results come from, each reporting a status for errno).
+
+### Balls
+
+A `ball` is a midpoint, a binary number of n 64-bit limbs (n = 2, 4, ..., 32), and a radius, a 32-bit significand times a power of two, rounded up. Every operation (add, mul, div, sqrt, by an integer, the constants pi, ln 2 and ln 10 of math_tables.hpp) truncates its midpoint to n limbs and adds to the radius what it dropped and what its operands' radii can change: the exact value is always inside, whatever cancellation happens on the way. An operation that cannot bound its result (a divisor or a square root's operand straddling zero, a series argument too wide) makes the ball invalid.
+
+### Elementary functions
+
+elementary.hpp builds exp, expm1, log, log1p, atan, atan2, sin and cos of a reduced argument, and the reduction of an exact number by pi / 2 (Payne and Hanek, over the 19200 bits of 2 / pi), on balls. Each series stops once its terms fall below the working precision and widens the sum by a bound of the rest (the next term of an alternating series, a geometric bound otherwise).
+
+### Quick balls
+
+quick.hpp: a `quick` ball is a double-double hi + lo and a double radius. Each operation adds its operands' radii as they propagate and several times the published error bound of its double-double algorithm (3 u^2 for a sum, 7 u^2 for a product), plus 2^-1060 for what an underflow loses; radii are computed to nearest and enlarged by 1 + 2^-45. Leaving the range of doubles makes the ball invalid (NaN throughout). quick.cpp's kernels use tables of quick_tables.hpp (2^(j/64), logs near 1 + j/64, atan, sin and cos of j/64), reduce by pi / 2 with pi / 2 in three parts below 2^20, and sum the high terms of their series in doubles, bounding that error from the coefficients, Horner's rounding and the ball's spread. Their rounding test scales the ball to units of the format's last place and decides when no boundary lies within the radius; tests/math_quick_round checks it on balls built on the boundaries.
+
+### Ziv's strategy
+
+`ziv(format, mode, f)` (quick.hpp) evaluates f on quick balls, MXCSR set to round to nearest, then at 128 bits, rounds both ends of the ball to the format in the rounding mode, and returns when they agree; else it doubles n. f is generic: its precision argument is `fast` or a limb count, and the same code builds both balls. That never ends when the exact value is a rounding boundary itself, a representable number in a directed mode or a midpoint to nearest, so functions.cpp catches those first: exact results (powers, roots of perfect powers, 2^k, 10^k, the multiples of 1/2 for sinpi, ...), and results a hair from an exact number, which `nudge` stands for: the exact number moved by far less than any unit, toward the side the true value lies on.
+
+### Front end
+
+functions.cpp decodes float, double and x87 long double, reads the rounding mode (MXCSR, the x87 control word), applies C23 Annex F's special values, and encodes the rounded result; the status it reports is what errno would say.
+
+## `math/impl/ball.hpp`
+
+Ball arithmetic: the engine of the correctly rounded math. A ball is a midpoint, a binary number of n 64-bit limbs, and a radius bounding its distance to the exact value. Every operation truncates its midpoint to n limbs and adds what it lost, and what its operands' radii can change, to the radius: the exact value is always inside. ziv (quick.hpp) evaluates a function at 128 bits, rounds both ends of the ball and returns when they agree, else doubles n, up to MAX_LIMBS. Integers only.
+
+### variable `wide`
+
+```c++
+__extension__ typedef unsigned __int128 wide;
+```
+
+The exact product of two limbs, and its signed counterpart.
+
+### variable `MAX_LIMBS`
+
+```c++
+inline constexpr int MAX_LIMBS = 32;
+```
+
+The most limbs of a working precision.
+
+### variable `REAL_LIMBS`
+
+```c++
+inline constexpr int REAL_LIMBS = MAX_LIMBS + 2;
+```
+
+Limbs of a real: a working precision and the guard limbs of its operations.
+
+### struct `real`
+
+```c++
+struct real final;
+```
+
+(-1)^_negative 0.L 2^_exponent, L the limbs _limbs[n - 1] (the top bit set) down to _limbs[0]; zero when _limbs[n - 1] is.
+
+### function `real::real`
+
+```c++
+constexpr real(void) noexcept
+: _exponent{0}, _negative{false};
+```
+
+Zero.
+
+### function `clear`
+
+```c++
+constexpr auto clear(ca::u64* const buffer, const int count) noexcept -> void;
+```
+
+The first count limbs of buffer set to zero.
+
+### struct `radius`
+
+```c++
+struct radius final;
+```
+
+At most _m 2^_e, _m below 2^32; zero when _m is.
+
+### struct `ball`
+
+```c++
+struct ball final;
+```
+
+The exact value lies within _rad of _mid; _valid false when an operation could not bound it (a divisor or a square root's operand straddling zero).
+
+### struct `format`
+
+```c++
+struct format final;
+```
+
+A binary floating-point format: significand bits (the integer bit counted), the least and the largest exponent of a normal number, 1.f 2^e.
+
+### variable `BINARY32`
+
+```c++
+inline constexpr ca::math::impl::format BINARY32;
+```
+
+binary32.
+
+### variable `BINARY64`
+
+```c++
+inline constexpr ca::math::impl::format BINARY64;
+```
+
+binary64.
+
+### variable `EXTENDED`
+
+```c++
+inline constexpr ca::math::impl::format EXTENDED;
+```
+
+x87 80-bit extended.
+
+### enum `rounding`
+
+```c++
+enum class rounding : int;
+```
+
+The IEEE 754 rounding directions, numbered as MXCSR and the x87 control word.
+
+### struct `rounded`
+
+```c++
+struct rounded final;
+```
+
+A value rounded to a format: zero, finite (_significand 2^_exponent, the significand below 2^precision; subnormal when it is below 2^(precision - 1)) or infinite, whether rounding changed it, and whether it overflowed.
+
+### function `zero`
+
+```c++
+[[nodiscard]] auto zero(void) noexcept -> ca::math::impl::ball;
+```
+
+Zero.
+
+### function `exact`
+
+```c++
+[[nodiscard]] auto exact(ca::u64 significand, ca::i64 exponent, bool negative, int n) noexcept -> ca::math::impl::ball;
+```
+
+significand 2^exponent, exact.
+
+### function `integer`
+
+```c++
+[[nodiscard]] auto integer(ca::u64 value, int n) noexcept -> ca::math::impl::ball;
+```
+
+An unsigned integer, exact.
+
+### function `constant`
+
+```c++
+[[nodiscard]] auto constant(const ca::u64* limbs, int exponent, int n) noexcept -> ca::math::impl::ball;
+```
+
+A table constant: 0.limbs 2^exponent, limbs most significant first.
+
+### function `pi`
+
+```c++
+[[nodiscard]] auto pi(int n) noexcept -> ca::math::impl::ball;
+```
+
+pi, ln 2, ln 10, ln sqrt(2 pi) and 2 / sqrt(pi).
+
+### function `stirling`
+
+```c++
+[[nodiscard]] auto stirling(int k, int n) noexcept -> ca::math::impl::ball;
+```
+
+The coefficient B_2k / (2k (2k - 1)) of Stirling's series, k from 1 to STIRLING_COUNT.
+
+### function `narrow`
+
+```c++
+[[nodiscard]] auto narrow(const ca::math::impl::ball& x, int from, int to) noexcept -> ca::math::impl::ball;
+```
+
+x, a ball at from limbs, at to limbs (to at most from), its truncation added to the radius.
+
+### function `is_zero`
+
+```c++
+[[nodiscard]] auto is_zero(const ca::math::impl::ball& x, int n) noexcept -> bool;
+```
+
+The ball's midpoint is zero and its radius too.
+
+### function `is_signed`
+
+```c++
+[[nodiscard]] auto is_signed(const ca::math::impl::ball& x, int n) noexcept -> bool;
+```
+
+The ball holds only values of x's midpoint's sign.
+
+### function `magnitude`
+
+```c++
+[[nodiscard]] auto magnitude(const ca::math::impl::ball& x, int n) noexcept -> ca::i64;
+```
+
+An e with every value of the ball below 2^e in magnitude.
+
+### function `exponent`
+
+```c++
+[[nodiscard]] auto exponent(const ca::math::impl::ball& x) noexcept -> ca::i64;
+```
+
+The exponent of the midpoint: |mid| in [2^(e - 1), 2^e).
+
+### function `add`
+
+```c++
+[[nodiscard]] auto add(const ca::math::impl::ball& a, const ca::math::impl::ball& b, int n) noexcept -> ca::math::impl::ball;
+```
+
+The operations; each result's radius covers its operands' and its own truncation.
+
+### function `widen`
+
+```c++
+[[nodiscard]] auto widen(const ca::math::impl::ball& a, ca::i64 e) noexcept -> ca::math::impl::ball;
+```
+
+a with its radius grown by 2^e.
+
+### function `from_limbs`
+
+```c++
+[[nodiscard]] auto from_limbs(const ca::u64* buffer, int w, ca::i64 scale, bool negative, int n) noexcept -> ca::math::impl::ball;
+```
+
+buffer (w little-endian limbs) 2^scale, truncated to n limbs.
+
+### function `compare`
+
+```c++
+[[nodiscard]] auto compare(const ca::math::impl::ball& a, const ca::math::impl::ball& b, int n) noexcept -> int;
+```
+
+The order of the midpoints: -1, 0 or 1.
+
+### function `exact_value`
+
+```c++
+[[nodiscard]] auto exact_value(const ca::math::impl::ball& a, int n, ca::u64& odd, ca::i64& e) noexcept -> bool;
+```
+
+Whether the ball is exact (no radius) with a nonzero midpoint of at most 64 significant bits: odd 2^e, odd odd.
+
+### function `nudge`
+
+```c++
+[[nodiscard]] auto nudge(const ca::math::impl::ball& v, bool up, int n) noexcept -> ca::math::impl::ball;
+```
+
+v, exact and nonzero, moved by far less than a unit of any format, toward +inf when up, else toward -inf: it rounds as v + d does, for every tiny d of that sign.
+
+### function `nearest_integer`
+
+```c++
+[[nodiscard]] auto nearest_integer(const ca::math::impl::ball& a, int n, ca::i64& out) noexcept -> bool;
+```
+
+The midpoint rounded to the nearest integer, ties away, when it fits 63 bits.
+
+### function `round`
+
+```c++
+[[nodiscard]] auto round(const ca::math::impl::ball& x, int n, ca::math::impl::format f, ca::math::impl::rounding mode, ca::math::impl::rounded& out) noexcept -> bool;
+```
+
+The exact value rounded to f in direction mode, when every value of the ball rounds the same; false otherwise.
+
+### function `round_midpoint`
+
+```c++
+[[nodiscard]] auto round_midpoint(const ca::math::impl::ball& x, int n, ca::math::impl::format f, ca::math::impl::rounding mode) noexcept -> ca::math::impl::rounded;
+```
+
+The midpoint rounded, when the ball never decides (an exact case not caught).
+
+## `math/impl/elementary.hpp`
+
+The elementary functions on balls, at n limbs, from which every correctly rounded function is built: exp, expm1, log, log1p, atan, sin and cos of a reduced argument, and the reduction of an exact number by pi / 2. Each result is a ball holding the exact value, its radius covering the operands', every truncation and each series' remainder.
+
+### function `one`
+
+```c++
+[[nodiscard]] auto one(int n) noexcept -> ca::math::impl::ball;
+```
+
+1, exact.
+
+### function `mul_signed`
+
+```c++
+[[nodiscard]] auto mul_signed(const ca::math::impl::ball& a, ca::i64 k, int n) noexcept -> ca::math::impl::ball;
+```
+
+a k, k signed.
+
+### function `exp`
+
+```c++
+[[nodiscard]] auto exp(const ca::math::impl::ball& x, int n) noexcept -> ca::math::impl::ball;
+```
+
+e^x, |x| below 2^15.
+
+### function `expm1`
+
+```c++
+[[nodiscard]] auto expm1(const ca::math::impl::ball& x, int n) noexcept -> ca::math::impl::ball;
+```
+
+e^x - 1, |x| below 2^15, its relative error kept for small x.
+
+### function `log`
+
+```c++
+[[nodiscard]] auto log(const ca::math::impl::ball& x, int n) noexcept -> ca::math::impl::ball;
+```
+
+ln x, x positive.
+
+### function `log1p`
+
+```c++
+[[nodiscard]] auto log1p(const ca::math::impl::ball& x, int n) noexcept -> ca::math::impl::ball;
+```
+
+ln(1 + x), x above -1, its relative error kept for small x.
+
+### function `atan`
+
+```c++
+[[nodiscard]] auto atan(const ca::math::impl::ball& x, int n) noexcept -> ca::math::impl::ball;
+```
+
+atan x.
+
+### function `atan2`
+
+```c++
+[[nodiscard]] auto atan2(const ca::math::impl::ball& y, const ca::math::impl::ball& x, int n) noexcept -> ca::math::impl::ball;
+```
+
+atan(y / x) in (-pi, pi], the quadrant from the signs; not both zero.
+
+### function `sin_reduced`
+
+```c++
+[[nodiscard]] auto sin_reduced(const ca::math::impl::ball& r, int n) noexcept -> ca::math::impl::ball;
+```
+
+sin r and cos r, |r| at most 1.
+
+### function `reduce_half_pi`
+
+```c++
+[[nodiscard]] auto reduce_half_pi(ca::u64 m, ca::i64 e, bool negative, int n, int& quadrant) noexcept -> ca::math::impl::ball;
+```
+
+x = (-1)^negative m 2^e as q pi / 2 + r, |r| at most pi / 4 (slightly more within the radius); q mod 4 in quadrant.
+
+## `math/impl/exact.hpp`
+
+The functions of libm whose result IEEE 754 fixes to the bit: what ca::math::floor, ca::math::sqrt, ... are, and libca_runtime's fmod, floor, sqrt, ... (3-system/math, which sets errno from the status), what compilers lower __builtin_fmod and the others to when no instruction does it. Each is a template instantiated for float, double and long double (x87 80-bit), behaving as glibc's: the same results, NaNs included; those that can fail report in status what glibc's wrappers set errno to. Linux x86-64 only, and absent from an integer-only build (no SSE2).
+
+### macro `ca_math_exact_available`
+
+```c++
+#define ca_math_exact_available() (ca_platform(linux) && ca_architecture(x86_64) && ca_target_feature(sse2))
+```
+
+1 where the exact functions exist: Linux x86-64 with SSE2.
+
+### function `fmod`
+
+```c++
+template <typename T>
+[[nodiscard]] auto fmod(T x, T y, ca::math::impl::status& s) noexcept -> T;
+```
+
+x - n y, n the quotient truncated: the x87 fprem loop, exact. status::domain for y zero or x infinite.
+
+### function `remainder`
+
+```c++
+template <typename T>
+[[nodiscard]] auto remainder(T x, T y, ca::math::impl::status& s) noexcept -> T;
+```
+
+x - n y, n the quotient rounded to even: the x87 fprem1 loop, exact. status::domain as fmod.
+
+### function `remquo`
+
+```c++
+template <typename T>
+[[nodiscard]] auto remquo(T x, T y, int* quotient) noexcept -> T;
+```
+
+remainder, and in quotient the sign and the 3 low bits of n.
+
+### function `sqrt`
+
+```c++
+template <typename T>
+[[nodiscard]] auto sqrt(T x, ca::math::impl::status& s) noexcept -> T;
+```
+
+The square root, correctly rounded. status::domain below zero.
+
+### function `floor`
+
+```c++
+template <typename T>
+[[nodiscard]] auto floor(T x) noexcept -> T;
+```
+
+The integer below x, as T.
+
+### function `ceil`
+
+```c++
+template <typename T>
+[[nodiscard]] auto ceil(T x) noexcept -> T;
+```
+
+The integer above x, as T.
+
+### function `trunc`
+
+```c++
+template <typename T>
+[[nodiscard]] auto trunc(T x) noexcept -> T;
+```
+
+x without its fraction.
+
+### function `round`
+
+```c++
+template <typename T>
+[[nodiscard]] auto round(T x) noexcept -> T;
+```
+
+The nearest integer, halves away from zero.
+
+### function `roundeven`
+
+```c++
+template <typename T>
+[[nodiscard]] auto roundeven(T x) noexcept -> T;
+```
+
+The nearest integer, halves to even.
+
+### function `rint`
+
+```c++
+template <typename T>
+[[nodiscard]] auto rint(T x) noexcept -> T;
+```
+
+The integer x rounds to in the current rounding mode, inexact raised.
+
+### function `nearbyint`
+
+```c++
+template <typename T>
+[[nodiscard]] auto nearbyint(T x) noexcept -> T;
+```
+
+rint, the floating-point exception flags left as they were.
+
+### function `lrint`
+
+```c++
+template <typename T>
+[[nodiscard]] auto lrint(T x) noexcept -> ca::i64;
+```
+
+rint as an integer; out of range or NaN, the integer indefinite (-2^63).
+
+### function `lround`
+
+```c++
+template <typename T>
+[[nodiscard]] auto lround(T x) noexcept -> ca::i64;
+```
+
+round as an integer; out of range or NaN as lrint.
+
+### function `fmin`
+
+```c++
+template <typename T>
+[[nodiscard]] auto fmin(T x, T y) noexcept -> T;
+```
+
+The smaller; a quiet NaN only when both are.
+
+### function `fmax`
+
+```c++
+template <typename T>
+[[nodiscard]] auto fmax(T x, T y) noexcept -> T;
+```
+
+The larger; a quiet NaN only when both are.
+
+### function `fdim`
+
+```c++
+template <typename T>
+[[nodiscard]] auto fdim(T x, T y, ca::math::impl::status& s) noexcept -> T;
+```
+
+x - y when positive, else zero. status::range when it overflows.
+
+### function `fma`
+
+```c++
+template <typename T>
+[[nodiscard]] auto fma(T x, T y, T z) noexcept -> T;
+```
+
+x y + z, rounded once: the FMA instruction when the CPU has it, else exact integer arithmetic rounded to odd into long double, then to T. float and double.
+
+### function `fma_software`
+
+```c++
+template <typename T>
+[[nodiscard]] auto fma_software(T x, T y, T z) noexcept -> T;
+```
+
+fma without the instruction, as on CPUs lacking it.
+
+### function `scalbln`
+
+```c++
+template <typename T>
+[[nodiscard]] auto scalbln(T x, long n, ca::math::impl::status& s) noexcept -> T;
+```
+
+x 2^n, rounded once: ldexp, scalbn and scalbln. status::range when finite nonzero x becomes zero or infinite.
+
+### function `frexp`
+
+```c++
+template <typename T>
+[[nodiscard]] auto frexp(T x, int* exponent) noexcept -> T;
+```
+
+x as m 2^e, |m| in [0.5, 1); e in exponent.
+
+### function `modf`
+
+```c++
+template <typename T>
+[[nodiscard]] auto modf(T x, T* whole) noexcept -> T;
+```
+
+The fraction of x, signed as x; the integer part in whole.
+
+### function `logb`
+
+```c++
+template <typename T>
+[[nodiscard]] auto logb(T x) noexcept -> T;
+```
+
+The exponent of x as T, subnormals' true one; -inf for zero.
+
+### function `ilogb`
+
+```c++
+template <typename T>
+[[nodiscard]] auto ilogb(T x, ca::math::impl::status& s) noexcept -> int;
+```
+
+The exponent of x as int; INT_MIN for zero and NaN, INT_MAX for infinities, each status::domain.
+
+### function `nextafter`
+
+```c++
+template <typename T>
+[[nodiscard]] auto nextafter(T x, T y, ca::math::impl::status& s) noexcept -> T;
+```
+
+The neighbor of x toward y. status::range when it is infinite or subnormal.
+
+## `math/impl/functions.hpp`
+
+The correctly rounded functions, each a template instantiated for float, double and long double (x87 80-bit): the exact value rounded once, in the current rounding mode, special operands as C23 Annex F says. What C would report in errno comes back in status. Absent from an integer-only build.
+
+### macro `ca_math_available`
+
+```c++
+#define ca_math_available() (ca_target_feature(floats) && __LDBL_MANT_DIG__ == 64 && __SIZEOF_LONG_DOUBLE__ == 16)
+```
+
+1 where the math functions exist: floating-point registers, and long double the x87 80-bit format (x86-64); 0 elsewhere for now.
+
+### enum `status`
+
+```c++
+enum class status : int;
+```
+
+What errno would say: an operand outside the domain (EDOM), a pole, an infinite result from a finite operand, or one that overflows or underflows (ERANGE).
+
+### function `exp`
+
+```c++
+template <typename T>
+[[nodiscard]] auto exp(T x, ca::math::impl::status& s) noexcept -> T;
+```
+
+e^x, 2^x, 10^x, and each minus 1.
+
+### function `log`
+
+```c++
+template <typename T>
+[[nodiscard]] auto log(T x, ca::math::impl::status& s) noexcept -> T;
+```
+
+Logarithms in base e, 2 and 10, of x and of 1 + x.
+
+### function `sin`
+
+```c++
+template <typename T>
+[[nodiscard]] auto sin(T x, ca::math::impl::status& s) noexcept -> T;
+```
+
+Trigonometric functions, of radians and of half-turns (x pi).
+
+### function `asin`
+
+```c++
+template <typename T>
+[[nodiscard]] auto asin(T x, ca::math::impl::status& s) noexcept -> T;
+```
+
+Inverse trigonometric functions, in radians and in half-turns.
+
+### function `sinh`
+
+```c++
+template <typename T>
+[[nodiscard]] auto sinh(T x, ca::math::impl::status& s) noexcept -> T;
+```
+
+Hyperbolic functions and their inverses.
+
+### function `cbrt`
+
+```c++
+template <typename T>
+[[nodiscard]] auto cbrt(T x, ca::math::impl::status& s) noexcept -> T;
+```
+
+Roots: cube root, sqrt(x^2 + y^2) and 1 / sqrt x.
+
+### function `pow`
+
+```c++
+template <typename T>
+[[nodiscard]] auto pow(T x, T y, ca::math::impl::status& s) noexcept -> T;
+```
+
+Powers: x^y (pow, and powr defined only for x >= 0 as e^(y ln x)), x^n, x^(1/n), (1 + x)^n.
+
+### function `erf`
+
+```c++
+template <typename T>
+[[nodiscard]] auto erf(T x, ca::math::impl::status& s) noexcept -> T;
+```
+
+The error function and its complement 1 - erf x.
+
+### function `tgamma`
+
+```c++
+template <typename T>
+[[nodiscard]] auto tgamma(T x, ca::math::impl::status& s) noexcept -> T;
+```
+
+The gamma function, and ln |gamma x|, the sign of gamma x in sign (1 at the poles).
+
+## `math/impl/math_tables.hpp`
+
+### variable `CONSTANT_LIMBS`
+
+```c++
+inline constexpr int CONSTANT_LIMBS = 36;
+```
+
+Limbs of each constant but 2 / pi.
+
+### variable `?`
+
+```c++
+inline constexpr ca::u64 PI[36] =;
+```
+
+pi = 0.PI 2^PI_EXPONENT, truncated to 36 limbs.
+
+### variable `PI_EXPONENT`
+
+```c++
+inline constexpr int PI_EXPONENT = 2;
+```
+
+The exponent of PI.
+
+### variable `?`
+
+```c++
+inline constexpr ca::u64 LN2[36] =;
+```
+
+ln 2 = 0.LN2 2^LN2_EXPONENT, truncated to 36 limbs.
+
+### variable `LN2_EXPONENT`
+
+```c++
+inline constexpr int LN2_EXPONENT = 0;
+```
+
+The exponent of LN2.
+
+### variable `?`
+
+```c++
+inline constexpr ca::u64 LN10[36] =;
+```
+
+ln 10 = 0.LN10 2^LN10_EXPONENT, truncated to 36 limbs.
+
+### variable `LN10_EXPONENT`
+
+```c++
+inline constexpr int LN10_EXPONENT = 2;
+```
+
+The exponent of LN10.
+
+### variable `?`
+
+```c++
+inline constexpr ca::u64 LN_SQRT_2PI[36] =;
+```
+
+ln sqrt(2 pi) = 0.LN_SQRT_2PI 2^LN_SQRT_2PI_EXPONENT, truncated to 36 limbs.
+
+### variable `LN_SQRT_2PI_EXPONENT`
+
+```c++
+inline constexpr int LN_SQRT_2PI_EXPONENT = 0;
+```
+
+The exponent of LN_SQRT_2PI.
+
+### variable `?`
+
+```c++
+inline constexpr ca::u64 TWO_OVER_SQRT_PI[36] =;
+```
+
+2 / sqrt(pi) = 0.TWO_OVER_SQRT_PI 2^TWO_OVER_SQRT_PI_EXPONENT, truncated to 36 limbs.
+
+### variable `TWO_OVER_SQRT_PI_EXPONENT`
+
+```c++
+inline constexpr int TWO_OVER_SQRT_PI_EXPONENT = 1;
+```
+
+The exponent of TWO_OVER_SQRT_PI.
+
+### variable `TWO_OVER_PI_LIMBS`
+
+```c++
+inline constexpr int TWO_OVER_PI_LIMBS = 300;
+```
+
+Limbs of 2 / pi.
+
+### variable `?`
+
+```c++
+inline constexpr ca::u64 TWO_OVER_PI[300] =;
+```
+
+The bits of 2 / pi after the binary point, 2^-1 first, truncated.
+
+### variable `STIRLING_COUNT`
+
+```c++
+inline constexpr int STIRLING_COUNT = 128;
+```
+
+The coefficients of Stirling's series, and the limbs of each.
+
+### variable `?`
+
+```c++
+inline constexpr ca::u64 STIRLING[128][33] =;
+```
+
+|B_2k / (2k (2k - 1))| = 0.STIRLING[k - 1] 2^STIRLING_EXPONENT[k - 1], truncated;
+
+positive for odd k, negative for even k.
+
+### variable `?`
+
+```c++
+inline constexpr int STIRLING_EXPONENT[128] =;
+```
+
+The exponents of STIRLING.
+
+## `math/impl/quick.hpp`
+
+The fast tier of the correctly rounded math: a quick ball, its midpoint a double-double hi + lo and its radius a double. Every operation adds to the radius its operands' radii as they propagate, and a bound of its own rounding error several times the published one of its double-double algorithm (3 u^2 for a sum, 7 u^2 for a product, u = 2^-53), and 2^-1060 for what an underflow may lose; radii are computed to nearest and enlarged by 1 + 2^-45. The exact value is always inside. ziv evaluates a function on quick balls first (to nearest: MXCSR set for the duration), and on the multiprecision balls of ball.hpp when the quick ball cannot decide the rounding, or when an operand or a result leaves the range of doubles. x86-64 only; elsewhere ziv starts with the multiprecision balls.
+
+### struct `fast`
+
+```c++
+struct fast final;
+```
+
+The precision of the fast tier, passed where the multiprecision balls take their limb count.
+
+### struct `quick`
+
+```c++
+struct quick final;
+```
+
+The exact value lies within _rad of _hi + _lo, |_lo| at most half an ulp of _hi; _valid false when an operation could not bound it or left the range of doubles.
+
+### struct `tier`
+
+```c++
+template <typename N>
+struct tier final;
+```
+
+The ball of a precision: ball for a limb count, quick for fast.
+
+### alias `ball_type`
+
+```c++
+template <typename N>
+using ball_type = typename ca::math::impl::tier<N>::type;
+```
+
+The ball of precision N.
+
+### struct `twin`
+
+```c++
+struct twin final;
+```
+
+An exact sum of two doubles, |_lo| at most half an ulp of _hi.
+
+### variable `QUICK_TINY`
+
+```c++
+inline constexpr ca::f64 QUICK_TINY = 0x1p-1060;
+```
+
+Below every rounding error of an operation whose result underflows.
+
+### variable `QUICK_SAFE`
+
+```c++
+inline constexpr ca::f64 QUICK_SAFE = 1.0 + 0x1p-45;
+```
+
+The factor that makes a radius computed to nearest an upper bound.
+
+### function `absolute`
+
+```c++
+inline auto absolute(const ca::f64 v) noexcept -> ca::f64;
+```
+
+|v|.
+
+### function `power_of_two`
+
+```c++
+inline auto power_of_two(const int k) noexcept -> ca::f64;
+```
+
+2^k, k from -1074 to 1023.
+
+### function `nearest_double`
+
+```c++
+inline auto nearest_double(const ca::f64 v) noexcept -> ca::f64;
+```
+
+v rounded to the nearest integer, ties to even.
+
+### function `two_sum`
+
+```c++
+inline auto two_sum(const ca::f64 a, const ca::f64 b) noexcept -> ca::math::impl::twin;
+```
+
+a + b exactly (Knuth).
+
+### function `fast_two_sum`
+
+```c++
+inline auto fast_two_sum(const ca::f64 a, const ca::f64 b) noexcept -> ca::math::impl::twin;
+```
+
+a + b exactly, |a| at least |b| (Dekker).
+
+### function `two_prod`
+
+```c++
+inline auto two_prod(const ca::f64 a, const ca::f64 b) noexcept -> ca::math::impl::twin;
+```
+
+a b exactly, without overflow (Dekker and Veltkamp, or a fused multiply-add).
+
+### function `root_double`
+
+```c++
+inline auto root_double(const ca::f64 v) noexcept -> ca::f64;
+```
+
+The square root of v, correctly rounded, v positive.
+
+### function `settle`
+
+```c++
+inline auto settle(const ca::math::impl::twin v, const ca::f64 rad, const bool valid) noexcept -> ca::math::impl::quick;
+```
+
+A quick ball of value v and radius rad, invalid when any is not finite or v is beyond 2^1000.
+
+### function `quick_invalid`
+
+```c++
+inline auto quick_invalid(void) noexcept -> ca::math::impl::quick;
+```
+
+An invalid quick ball, NaN throughout: a test on it that forgets _valid still fails.
+
+### function `quick_constant`
+
+```c++
+inline auto quick_constant(const ca::f64 (&v)[2]) noexcept -> ca::math::impl::quick;
+```
+
+A table double-double, within 2^-105 |hi| (the generator checks it).
+
+### function `quick_double`
+
+```c++
+inline auto quick_double(const ca::f64 v) noexcept -> ca::math::impl::quick;
+```
+
+A double, exact.
+
+### function `twin_of`
+
+```c++
+inline auto twin_of(const ca::u64 m) noexcept -> ca::math::impl::twin;
+```
+
+m exactly as hi + lo.
+
+### function `zero`
+
+```c++
+inline auto zero(ca::math::impl::fast) noexcept -> ca::math::impl::quick;
+```
+
+Zero, exact.
+
+### function `exact`
+
+```c++
+inline auto exact(const ca::u64 significand, const ca::i64 exponent, const bool negative, ca::math::impl::fast) noexcept -> ca::math::impl::quick;
+```
+
+significand 2^exponent, exact; invalid beyond 2^-960 .. 2^1000.
+
+### function `integer`
+
+```c++
+inline auto integer(const ca::u64 value, ca::math::impl::fast) noexcept -> ca::math::impl::quick;
+```
+
+An unsigned integer, exact.
+
+### function `add`
+
+```c++
+inline auto add(const ca::math::impl::quick& a, const ca::math::impl::quick& b, ca::math::impl::fast) noexcept -> ca::math::impl::quick;
+```
+
+The operations; each result's radius covers its operands' and its own rounding.
+
+### function `widen`
+
+```c++
+inline auto widen(const ca::math::impl::quick& a, const ca::i64 e) noexcept -> ca::math::impl::quick;
+```
+
+a with its radius grown by 2^e.
+
+### function `is_zero`
+
+```c++
+inline auto is_zero(const ca::math::impl::quick& x, ca::math::impl::fast) noexcept -> bool;
+```
+
+The ball's midpoint is zero and its radius too.
+
+### function `is_signed`
+
+```c++
+inline auto is_signed(const ca::math::impl::quick& x, ca::math::impl::fast) noexcept -> bool;
+```
+
+The ball holds only values of x's midpoint's sign.
+
+### function `binade`
+
+```c++
+inline auto binade(const ca::f64 v) noexcept -> ca::i64;
+```
+
+e with |v| in [2^(e - 1), 2^e), v finite and nonzero.
+
+### function `magnitude`
+
+```c++
+inline auto magnitude(const ca::math::impl::quick& x, ca::math::impl::fast) noexcept -> ca::i64;
+```
+
+An e with every value of the ball below 2^e in magnitude.
+
+### function `exponent`
+
+```c++
+inline auto exponent(const ca::math::impl::quick& x) noexcept -> ca::i64;
+```
+
+The exponent of the midpoint: |mid| in [2^(e - 1), 2^e), about.
+
+### function `compare`
+
+```c++
+inline auto compare(const ca::math::impl::quick& a, const ca::math::impl::quick& b, ca::math::impl::fast) noexcept -> int;
+```
+
+The order of the midpoints: -1, 0 or 1.
+
+### function `nudge`
+
+```c++
+inline auto nudge(const ca::math::impl::quick& v, const bool up, ca::math::impl::fast) noexcept -> ca::math::impl::quick;
+```
+
+v, exact and nonzero, moved by 2^-90 of itself toward +inf when up, else toward -inf: far below a unit of any format, far above the radius of the sum.
+
+### function `pi`
+
+```c++
+[[nodiscard]] auto pi(ca::math::impl::fast) noexcept -> ca::math::impl::quick;
+```
+
+pi, ln 2, ln 10, ln sqrt(2 pi) and 2 / sqrt(pi).
+
+### function `stirling`
+
+```c++
+[[nodiscard]] auto stirling(int k, ca::math::impl::fast) noexcept -> ca::math::impl::quick;
+```
+
+The coefficient B_2k / (2k (2k - 1)) of Stirling's series; invalid beyond the 48 of the quick table.
+
+### function `narrow`
+
+```c++
+inline auto narrow(const ca::math::impl::quick& x, ca::math::impl::fast, ca::math::impl::fast) noexcept -> ca::math::impl::quick;
+```
+
+x unchanged: quick balls have one precision.
+
+### function `from_limbs`
+
+```c++
+[[nodiscard]] auto from_limbs(const ca::u64* buffer, int w, ca::i64 scale, bool negative, ca::math::impl::fast) noexcept -> ca::math::impl::quick;
+```
+
+buffer (w little-endian limbs) 2^scale, rounded to a double-double.
+
+### function `round`
+
+```c++
+[[nodiscard]] auto round(const ca::math::impl::quick& x, ca::math::impl::fast, ca::math::impl::format f, ca::math::impl::rounding mode, ca::math::impl::rounded& out) noexcept -> bool;
+```
+
+The exact value rounded to a normal number of f in direction mode, when every value of the ball rounds the same and the result is normal; false otherwise.
+
+### function `one`
+
+```c++
+[[nodiscard]] auto one(ca::math::impl::fast) noexcept -> ca::math::impl::quick;
+```
+
+The elementary functions on quick balls, as their multiprecision counterparts of elementary.hpp; invalid out of their fast range (|x| from 700 for exp, from 2^20 for the reduction by pi / 2).
+
+### function `quick_enter`
+
+```c++
+inline auto quick_enter(void) noexcept -> ca::u32;
+```
+
+MXCSR set to round to nearest, the previous value returned for quick_leave.
+
+### function `quick_leave`
+
+```c++
+inline auto quick_leave(const ca::u32 control) noexcept -> void;
+```
+
+MXCSR restored after quick_enter.
+
+### function `quick_evaluate`
+
+```c++
+template <typename F>
+[[gnu::noinline]] auto quick_evaluate(F& evaluate) noexcept -> ca::math::impl::quick;
+```
+
+evaluate on quick balls, out of line: none of its floating-point operations moves across the change of rounding direction around the call.
+
+### function `ziv`
+
+```c++
+template <typename F>
+[[nodiscard]] auto ziv(const ca::math::impl::format f, const ca::math::impl::rounding mode, F&& evaluate) noexcept -> ca::math::impl::rounded;
+```
+
+Ziv's strategy: evaluate(fast) on quick balls, then evaluate(n) at n = 2, 4, ... MAX_LIMBS limbs, until the ball it gives rounds one way.
+
+## `math/impl/quick_tables.hpp`
+
+### variable `?`
+
+```c++
+inline constexpr ca::f64 QUICK_PI[2] =;
+```
+
+Double-doubles {hi, lo}, each within 2^-105 |hi| of the exact value.
+
+### variable `QUICK_INV_LN2_64`
+
+```c++
+inline constexpr ca::f64 QUICK_INV_LN2_64 = 0x1.71547652b82fep+6;
+```
+
+64 / ln 2, rounded: picks the reduction, its error is never trusted.
+
+### variable `QUICK_PIO2_1`
+
+```c++
+inline constexpr ca::f64 QUICK_PIO2_1 = 0x1.921fb54400000p+0;
+```
+
+pi / 2 = PIO2_1 + PIO2_2 + PIO2_3, the first two of 33 bits: k PIO2_1 and k PIO2_2 are exact for k below 2^20.
+
+### variable `?`
+
+```c++
+inline constexpr ca::f64 QUICK_EXP2[64][2] =;
+```
+
+2^(j / 64).
+
+### variable `QUICK_LOG_LOW`
+
+```c++
+inline constexpr int QUICK_LOG_LOW = -19;
+```
+
+The least j of the log tables: j indexes m near 1 + j / 64.
+
+### variable `?`
+
+```c++
+inline constexpr ca::f64 QUICK_LOG_INV[47] =;
+```
+
+64 / (64 + j), rounded to a double.
+
+### variable `?`
+
+```c++
+inline constexpr ca::f64 QUICK_LOG[47][2] =;
+```
+
+-ln QUICK_LOG_INV[j], exact for the rounded inverse.
+
+### variable `?`
+
+```c++
+inline constexpr ca::f64 QUICK_ATAN[65][2] =;
+```
+
+atan(j / 64).
+
+### variable `?`
+
+```c++
+inline constexpr ca::f64 QUICK_SIN[52][2] =;
+```
+
+sin(j / 64).
+
+### variable `?`
+
+```c++
+inline constexpr ca::f64 QUICK_COS[52][2] =;
+```
+
+cos(j / 64).
+
+### variable `?`
+
+```c++
+inline constexpr ca::f64 QUICK_EXP_COEFF[16][2] =;
+```
+
+1 / k!.
+
+### variable `?`
+
+```c++
+inline constexpr ca::f64 QUICK_SIN_COEFF[14][2] =;
+```
+
+(-1)^k / (2k + 1)!.
+
+### variable `?`
+
+```c++
+inline constexpr ca::f64 QUICK_COS_COEFF[14][2] =;
+```
+
+(-1)^k / (2k)!.
+
+### variable `?`
+
+```c++
+inline constexpr ca::f64 QUICK_ATAN_COEFF[16][2] =;
+```
+
+(-1)^k / (2k + 1).
+
+### variable `?`
+
+```c++
+inline constexpr ca::f64 QUICK_ATANH_COEFF[16][2] =;
+```
+
+1 / (2k + 1).
+
+### variable `?`
+
+```c++
+inline constexpr ca::f64 QUICK_STIRLING[48][2] =;
+```
+
+B_2k / (2k (2k - 1)) at [k - 1].
 
 ## `memory/`
 

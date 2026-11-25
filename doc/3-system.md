@@ -2583,7 +2583,7 @@ Names of the running system.
 
 ## `math/`
 
-The functions of libm whose result IEEE 754 fixes to the bit, for programs linked without libm: libca_runtime's `fmod`, `remainder`, `remquo`, `sqrt`, `floor`, `ceil`, `trunc`, `round`, `roundeven`, `rint`, `nearbyint`, `lrint`, `lround`, `fmin`, `fmax`, `fdim`, `fma`, `ldexp`, `scalbn`, `frexp`, `modf`, `logb`, `ilogb` and `nextafter` (each also with the f and l suffixes; fma not for long double), what compilers lower `__builtin_fmod` and the others to. They are `sys::impl` templates (Linux x86-64), not an interface of their own: a program calls the builtins.
+The functions of libm whose result IEEE 754 fixes to the bit, for programs linked without libm: libca_runtime's `fmod`, `remainder`, `remquo`, `sqrt`, `floor`, `ceil`, `trunc`, `round`, `roundeven`, `rint`, `nearbyint`, `lrint`, `lround`, `fmin`, `fmax`, `fdim`, `fma`, `ldexp`, `scalbn`, `frexp`, `modf`, `logb`, `ilogb` and `nextafter` (each also with the f and l suffixes; fma not for long double), what compilers lower `__builtin_fmod` and the others to. They are `sys::impl` templates (Linux x86-64), not an interface of their own: a program calls the builtins. The computation is 1-primitives/math's (impl/exact.hpp, also `ca::math::floor` and the others); impl/exact_math.hpp adds errno.
 
 | How | Functions |
 |---|---|
@@ -2594,227 +2594,110 @@ The functions of libm whose result IEEE 754 fixes to the bit, for programs linke
 | one final multiply by 2^n; `fscale` | ldexp, scalbn |
 | exponent and significand bits | frexp, modf, logb, ilogb, nextafter |
 
-Each gives glibc 2.39's result bit for bit, NaN payloads included, in every rounding mode, and sets errno (ca's last error) as glibc does, checked against it by `tests/sys_exact_math_libc.cpp`. One difference is deliberate: a zero remainder carries x's sign, as IEEE 754 requires, where glibc's remainder can give the other sign when rounding down or up, or for a double divisor below 2^-1020. Without the FMA instruction, fma computes the exact sum in 128-bit integers, rounds it to odd at 64 bits into a long double, then rounds that once to float or double. Transcendental functions (exp, log, sin, pow, ...) are not provided.
+Each gives glibc 2.39's result bit for bit, NaN payloads included, in every rounding mode, and sets errno (ca's last error) as glibc does, checked against it by `tests/sys_exact_math_libc.cpp`. One difference is deliberate: a zero remainder carries x's sign, as IEEE 754 requires, where glibc's remainder can give the other sign when rounding down or up, or for a double divisor below 2^-1020. Without the FMA instruction, fma computes the exact sum in 128-bit integers, rounds it to odd at 64 bits into a long double, then rounds that once to float or double.
+
+The transcendental functions (exp, log, sin, pow, erf, tgamma, ... C23's whole set) are correctly rounded, computed by 1-primitives/math; libca_runtime's symbols for them (src/runtime/transcendental.cpp, with GNU's sincos, and lgamma_r and signgam) go through `sys::impl::reported` (impl/math_status.hpp), which sets errno from their status: errc::out_of_domain (EDOM) for a domain error, errc::out_of_range (ERANGE) for a pole, an overflow or an underflow.
+
+## `math/impl/`
+
+errno for 1-primitives/math. math_status.hpp maps a function's status to ca's last error (errc::out_of_domain for EDOM, errc::out_of_range for ERANGE) and `reported(f, args...)` calls a function and sets it; exact_math.hpp wraps the exact functions (fmod, sqrt, floor, ...) with it under the `sys::impl` names libca_runtime's src/runtime/math.cpp calls.
 
 ## `math/impl/exact_math.hpp`
 
-The functions of libm whose result IEEE 754 fixes to the bit, without libm: what libca_runtime's fmod, floor, sqrt, ... are, and what compilers lower __builtin_fmod and the others to when no instruction does it. Each is a template instantiated for float, double and long double (x87 80-bit), behaving as glibc's: the same results, NaNs included, and errno set as glibc does (ca's last error). Transcendental functions (exp, sin, ...) are not exact and are not here. Linux x86-64 only, and absent from an integer-only build (no SSE2).
+The exact functions of libm with errno: 1-primitives/math's (impl/exact.hpp), the status of those that can fail set as errno (ca's last error) as glibc's wrappers set it. What libca_runtime's fmod, floor, sqrt, ... are (src/runtime/math.cpp). Linux x86-64 only, and absent from an integer-only build (no SSE2).
 
-### function `impl::fmod`
-
-```c++
-template <typename T>
-[[nodiscard]] auto fmod(T x, T y) noexcept -> T;
-```
-
-x - n y, n the quotient truncated: the x87 fprem loop, exact. errc::out_of_domain for y zero or x infinite.
-
-### function `impl::remainder`
+### function `fmod`
 
 ```c++
 template <typename T>
-[[nodiscard]] auto remainder(T x, T y) noexcept -> T;
+[[nodiscard]] inline auto fmod(const T x, const T y) noexcept -> T;
 ```
 
-x - n y, n the quotient rounded to even: the x87 fprem1 loop, exact. errc::out_of_domain as fmod.
+fmod, remainder and remquo; errc::out_of_domain for y zero or x infinite.
 
-### function `impl::remquo`
+### function `sqrt`
 
 ```c++
 template <typename T>
-[[nodiscard]] auto remquo(T x, T y, int* quotient) noexcept -> T;
+[[nodiscard]] inline auto sqrt(const T x) noexcept -> T;
 ```
 
-remainder, and in quotient the sign and the 3 low bits of n.
+sqrt; errc::out_of_domain below zero.
 
-### function `impl::sqrt`
+### function `floor`
 
 ```c++
 template <typename T>
-[[nodiscard]] auto sqrt(T x) noexcept -> T;
+[[nodiscard]] inline auto floor(const T x) noexcept -> T;
 ```
 
-The square root, correctly rounded. errc::out_of_domain below zero.
+The integral roundings, which never fail.
 
-### function `impl::floor`
+### function `fmin`
 
 ```c++
 template <typename T>
-[[nodiscard]] auto floor(T x) noexcept -> T;
+[[nodiscard]] inline auto fmin(const T x, const T y) noexcept -> T;
 ```
 
-The integer below x, as T.
+fmin, fmax and fdim; errc::out_of_range when fdim overflows.
 
-### function `impl::ceil`
+### function `fma`
 
 ```c++
 template <typename T>
-[[nodiscard]] auto ceil(T x) noexcept -> T;
+[[nodiscard]] inline auto fma(const T x, const T y, const T z) noexcept -> T;
 ```
 
-The integer above x, as T.
+fma, and fma without the instruction; float and double.
 
-### function `impl::trunc`
+### function `scalbln`
 
 ```c++
 template <typename T>
-[[nodiscard]] auto trunc(T x) noexcept -> T;
+[[nodiscard]] inline auto scalbln(const T x, const long n) noexcept -> T;
 ```
 
-x without its fraction.
+x 2^n; errc::out_of_range when finite nonzero x becomes zero or infinite.
 
-### function `impl::round`
+### function `frexp`
 
 ```c++
 template <typename T>
-[[nodiscard]] auto round(T x) noexcept -> T;
+[[nodiscard]] inline auto frexp(const T x, int* const exponent) noexcept -> T;
 ```
 
-The nearest integer, halves away from zero.
+The parts of x: frexp, modf, logb and ilogb (errc::out_of_domain for zero, infinite and NaN).
 
-### function `impl::roundeven`
+### function `nextafter`
 
 ```c++
 template <typename T>
-[[nodiscard]] auto roundeven(T x) noexcept -> T;
+[[nodiscard]] inline auto nextafter(const T x, const T y) noexcept -> T;
 ```
 
-The nearest integer, halves to even.
+The neighbor of x toward y; errc::out_of_range when it is infinite or subnormal.
 
-### function `impl::rint`
+## `math/impl/math_status.hpp`
+
+The status of a correctly rounded function as errno: what libca_runtime's transcendental libm symbols report.
+
+### function `set_math_error`
 
 ```c++
-template <typename T>
-[[nodiscard]] auto rint(T x) noexcept -> T;
+auto set_math_error(ca::math::impl::status s) noexcept -> void;
 ```
 
-The integer x rounds to in the current rounding mode, inexact raised.
+errc::out_of_domain (EDOM) for a domain error, errc::out_of_range (ERANGE) for a pole or a result out of range, as glibc's wrappers set them; errno untouched otherwise. Out of line, so no includer inlines the thread-local write.
 
-### function `impl::nearbyint`
+### function `reported`
 
 ```c++
-template <typename T>
-[[nodiscard]] auto nearbyint(T x) noexcept -> T;
+template <typename T, typename... P, typename... A>
+inline auto reported(T (*const f)(P...) noexcept, const A... args) noexcept -> T;
 ```
 
-rint, the floating-point exception flags left as they were.
-
-### function `impl::lrint`
-
-```c++
-template <typename T>
-[[nodiscard]] auto lrint(T x) noexcept -> ca::i64;
-```
-
-rint as an integer; out of range or NaN, the integer indefinite (-2^63).
-
-### function `impl::lround`
-
-```c++
-template <typename T>
-[[nodiscard]] auto lround(T x) noexcept -> ca::i64;
-```
-
-round as an integer; out of range or NaN as lrint.
-
-### function `impl::fmin`
-
-```c++
-template <typename T>
-[[nodiscard]] auto fmin(T x, T y) noexcept -> T;
-```
-
-The smaller; a quiet NaN only when both are.
-
-### function `impl::fmax`
-
-```c++
-template <typename T>
-[[nodiscard]] auto fmax(T x, T y) noexcept -> T;
-```
-
-The larger; a quiet NaN only when both are.
-
-### function `impl::fdim`
-
-```c++
-template <typename T>
-[[nodiscard]] auto fdim(T x, T y) noexcept -> T;
-```
-
-x - y when positive, else zero. errc::out_of_range when it overflows.
-
-### function `impl::fma`
-
-```c++
-template <typename T>
-[[nodiscard]] auto fma(T x, T y, T z) noexcept -> T;
-```
-
-x y + z, rounded once: the FMA instruction when the CPU has it, else exact integer arithmetic rounded to odd into long double, then to T. float and double.
-
-### function `impl::fma_software`
-
-```c++
-template <typename T>
-[[nodiscard]] auto fma_software(T x, T y, T z) noexcept -> T;
-```
-
-fma without the instruction, as on CPUs lacking it.
-
-### function `impl::scalbln`
-
-```c++
-template <typename T>
-[[nodiscard]] auto scalbln(T x, long n) noexcept -> T;
-```
-
-x 2^n, rounded once: ldexp, scalbn and scalbln. errc::out_of_range when finite nonzero x becomes zero or infinite.
-
-### function `impl::frexp`
-
-```c++
-template <typename T>
-[[nodiscard]] auto frexp(T x, int* exponent) noexcept -> T;
-```
-
-x as m 2^e, |m| in [0.5, 1); e in exponent.
-
-### function `impl::modf`
-
-```c++
-template <typename T>
-[[nodiscard]] auto modf(T x, T* whole) noexcept -> T;
-```
-
-The fraction of x, signed as x; the integer part in whole.
-
-### function `impl::logb`
-
-```c++
-template <typename T>
-[[nodiscard]] auto logb(T x) noexcept -> T;
-```
-
-The exponent of x as T, subnormals' true one; -inf for zero.
-
-### function `impl::ilogb`
-
-```c++
-template <typename T>
-[[nodiscard]] auto ilogb(T x) noexcept -> int;
-```
-
-The exponent of x as int; INT_MIN for zero and NaN, INT_MAX for infinities, each errc::out_of_domain.
-
-### function `impl::nextafter`
-
-```c++
-template <typename T>
-[[nodiscard]] auto nextafter(T x, T y) noexcept -> T;
-```
-
-The neighbor of x toward y. errc::out_of_range when it is infinite or subnormal.
+f(args..., status), the status set as errno.
 
 ## `memory/`
 

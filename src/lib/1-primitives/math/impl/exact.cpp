@@ -38,6 +38,7 @@
 #include "1-primitives/bit/bit_cast.hpp"
 #include "1-primitives/bit/countl_zero.hpp"
 #include "1-primitives/config/architecture.hpp"
+#include "1-primitives/config/compiler.hpp"
 #include "1-primitives/config/platform.hpp"
 #include "1-primitives/floats/f32.hpp"
 #include "1-primitives/floats/f64.hpp"
@@ -47,12 +48,18 @@
 #include "1-primitives/integers/u64.hpp"
 #include "1-primitives/integers/u8.hpp"
 #include "1-primitives/memory/impl/cpu_features.hpp"
+#include "1-primitives/math/impl/exact.hpp"
+#include "1-primitives/math/impl/functions.hpp"
 #include "1-primitives/traits/is_same.hpp"
-#include "3-system/error/errc.hpp"
-#include "3-system/error/last_error.hpp"
-#include "3-system/math/impl/exact_math.hpp"
 
-#if ca_platform(linux) && ca_architecture(x86_64) && ca_target_feature(sse2)
+#if ca_math_exact_available()
+
+/* Layer 1 calls nothing outside ca: no loop turned into memcpy or memset, no stack protector. */
+#if ca_compiler(clang)
+#	pragma clang attribute push(__attribute__((no_builtin, no_stack_protector)), apply_to = function)
+#else
+#	pragma GCC optimize("no-tree-loop-distribute-patterns", "no-stack-protector")
+#endif
 
 
 // -- CA NAMESPACE -----------------------------------------------------------
@@ -193,9 +200,9 @@ template <typename T>
 }
 
 template <typename T>
-[[gnu::always_inline]] static inline auto fail(const T value, const ca::error error) noexcept -> T {
+[[gnu::always_inline]] static inline auto fail(const T value, const ca::math::impl::status code, ca::math::impl::status& s) noexcept -> T {
 
-	ca::sys::set_last_error(error);
+	s = code;
 	return value;
 }
 
@@ -310,7 +317,7 @@ static auto rint_sse(const T x) noexcept -> T {
 }
 
 template <typename T>
-auto ca::sys::impl::floor(const T x) noexcept -> T {
+auto ca::math::impl::floor(const T x) noexcept -> T {
 
 	if constexpr (IS_EXTENDED<T>)
 		return integral_x87(x, ROUND_DOWN);
@@ -319,7 +326,7 @@ auto ca::sys::impl::floor(const T x) noexcept -> T {
 }
 
 template <typename T>
-auto ca::sys::impl::ceil(const T x) noexcept -> T {
+auto ca::math::impl::ceil(const T x) noexcept -> T {
 
 	if constexpr (IS_EXTENDED<T>)
 		return integral_x87(x, ROUND_UP);
@@ -328,7 +335,7 @@ auto ca::sys::impl::ceil(const T x) noexcept -> T {
 }
 
 template <typename T>
-auto ca::sys::impl::trunc(const T x) noexcept -> T {
+auto ca::math::impl::trunc(const T x) noexcept -> T {
 
 	if constexpr (IS_EXTENDED<T>)
 		return integral_x87(x, ROUND_ZERO);
@@ -337,7 +344,7 @@ auto ca::sys::impl::trunc(const T x) noexcept -> T {
 }
 
 template <typename T>
-auto ca::sys::impl::round(const T x) noexcept -> T {
+auto ca::math::impl::round(const T x) noexcept -> T {
 	if constexpr (IS_EXTENDED<T>) {
 		const long double whole = integral_x87(x, ROUND_ZERO);
 		const long double part = x - whole;
@@ -352,7 +359,7 @@ auto ca::sys::impl::round(const T x) noexcept -> T {
 }
 
 template <typename T>
-auto ca::sys::impl::roundeven(const T x) noexcept -> T {
+auto ca::math::impl::roundeven(const T x) noexcept -> T {
 
 	if constexpr (IS_EXTENDED<T>)
 		return integral_x87(x, ROUND_NEAREST);
@@ -361,7 +368,7 @@ auto ca::sys::impl::roundeven(const T x) noexcept -> T {
 }
 
 template <typename T>
-auto ca::sys::impl::rint(T x) noexcept -> T {
+auto ca::math::impl::rint(T x) noexcept -> T {
 	if constexpr (IS_EXTENDED<T>) {
 		asm("frndint" : "+t"(x));
 		return x;
@@ -371,7 +378,7 @@ auto ca::sys::impl::rint(T x) noexcept -> T {
 }
 
 template <typename T>
-auto ca::sys::impl::nearbyint(T x) noexcept -> T {
+auto ca::math::impl::nearbyint(T x) noexcept -> T {
 	if constexpr (IS_EXTENDED<T>) {
 		ca::impl::x87_environment saved;
 		asm volatile("fnstenv %1\n\t"
@@ -389,7 +396,7 @@ auto ca::sys::impl::nearbyint(T x) noexcept -> T {
 }
 
 template <typename T>
-auto ca::sys::impl::lrint(const T x) noexcept -> ca::i64 {
+auto ca::math::impl::lrint(const T x) noexcept -> ca::i64 {
 
 	ca::i64 r;
 	if constexpr (IS_EXTENDED<T>)
@@ -402,9 +409,9 @@ auto ca::sys::impl::lrint(const T x) noexcept -> ca::i64 {
 }
 
 template <typename T>
-auto ca::sys::impl::lround(const T x) noexcept -> ca::i64 {
+auto ca::math::impl::lround(const T x) noexcept -> ca::i64 {
 
-	const T whole = ca::sys::impl::round(x);
+	const T whole = ca::math::impl::round(x);
 	ca::i64 r;
 	if constexpr (IS_EXTENDED<T>)
 		asm("fistpll %0" : "=m"(r) : "t"(whole) : "st");
@@ -439,25 +446,25 @@ template <typename T>
 }
 
 template <typename T>
-auto ca::sys::impl::fmod(const T x, const T y) noexcept -> T {
+auto ca::math::impl::fmod(const T x, const T y, ca::math::impl::status& s) noexcept -> T {
 	if constexpr (IS_EXTENDED<T>) {
 		if (remainder_domain(x, y))
-			ca::sys::set_last_error(ca::errc::out_of_domain);
+			s = ca::math::impl::status::domain;
 		return partial_remainder(x, y);
 	} else {
 		if (y == T{0} || !__builtin_isfinite(x) || is_nan(y)) [[unlikely]] {
 			const T r = special_quotient(x, y);
-			return remainder_domain(x, y) ? fail(r, ca::errc::out_of_domain) : r;
+			return remainder_domain(x, y) ? fail(r, ca::math::impl::status::domain, s) : r;
 		}
 		return static_cast<T>(partial_remainder(x, y));
 	}
 }
 
 template <typename T>
-auto ca::sys::impl::remainder(const T x, const T y) noexcept -> T {
+auto ca::math::impl::remainder(const T x, const T y, ca::math::impl::status& s) noexcept -> T {
 
 	if (remainder_domain(x, y))
-		ca::sys::set_last_error(ca::errc::out_of_domain);
+		s = ca::math::impl::status::domain;
 	ca::u16 status;
 	if constexpr (IS_EXTENDED<T>) {
 		return nearest_remainder(x, y, status);
@@ -469,7 +476,7 @@ auto ca::sys::impl::remainder(const T x, const T y) noexcept -> T {
 }
 
 template <typename T>
-auto ca::sys::impl::remquo(const T x, const T y, int* const quotient) noexcept -> T {
+auto ca::math::impl::remquo(const T x, const T y, int* const quotient) noexcept -> T {
 
 	ca::u16 status;
 	if (y == T{0} || !__builtin_isfinite(x) || is_nan(y)) [[unlikely]] {
@@ -490,7 +497,7 @@ auto ca::sys::impl::remquo(const T x, const T y, int* const quotient) noexcept -
 // -- SQRT -------------------------------------------------------------------
 
 template <typename T>
-auto ca::sys::impl::sqrt(const T x) noexcept -> T {
+auto ca::math::impl::sqrt(const T x, ca::math::impl::status& s) noexcept -> T {
 
 	T r;
 	if constexpr (IS_EXTENDED<T>)
@@ -499,7 +506,7 @@ auto ca::sys::impl::sqrt(const T x) noexcept -> T {
 		asm("sqrtss %1, %0" : "=x"(r) : "x"(x));
 	else
 		asm("sqrtsd %1, %0" : "=x"(r) : "x"(x));
-	return __builtin_isless(x, T{0}) ? fail(r, ca::errc::out_of_domain) : r;
+	return __builtin_isless(x, T{0}) ? fail(r, ca::math::impl::status::domain, s) : r;
 }
 
 
@@ -543,7 +550,7 @@ static auto unordered_choice(const T x, const T y) noexcept -> T {
 
 /* Equal operands: SSE's minsd and maxsd give y, glibc's x87 fminl x and fmaxl y. */
 template <typename T>
-auto ca::sys::impl::fmin(const T x, const T y) noexcept -> T {
+auto ca::math::impl::fmin(const T x, const T y) noexcept -> T {
 
 	if (IS_EXTENDED<T> ? __builtin_islessequal(x, y) : __builtin_isless(x, y))
 		return x;
@@ -553,7 +560,7 @@ auto ca::sys::impl::fmin(const T x, const T y) noexcept -> T {
 }
 
 template <typename T>
-auto ca::sys::impl::fmax(const T x, const T y) noexcept -> T {
+auto ca::math::impl::fmax(const T x, const T y) noexcept -> T {
 
 	if (__builtin_isgreater(x, y))
 		return x;
@@ -563,13 +570,13 @@ auto ca::sys::impl::fmax(const T x, const T y) noexcept -> T {
 }
 
 template <typename T>
-auto ca::sys::impl::fdim(const T x, const T y) noexcept -> T {
+auto ca::math::impl::fdim(const T x, const T y, ca::math::impl::status& s) noexcept -> T {
 
 	if (__builtin_islessequal(x, y))
 		return T{0};
 	const T r = x - y;
 	if (__builtin_isinf(r) && !__builtin_isinf(x) && !__builtin_isinf(y))
-		return fail(r, ca::errc::out_of_range);
+		return fail(r, ca::math::impl::status::range, s);
 	return r;
 }
 
@@ -662,10 +669,10 @@ static auto fused_exact(const T x, const T y, const T z) noexcept -> T {
 }
 
 template <typename T>
-auto ca::sys::impl::fma(T x, const T y, const T z) noexcept -> T {
+auto ca::math::impl::fma(T x, const T y, const T z) noexcept -> T {
 
 	if (!has_fma_instruction()) [[unlikely]]
-		return ca::sys::impl::fma_software(x, y, z);
+		return ca::math::impl::fma_software(x, y, z);
 	if constexpr (sizeof(T) == 4U)
 		asm("vfmadd213ss %2, %1, %0" : "+x"(x) : "x"(y), "x"(z));
 	else
@@ -674,7 +681,7 @@ auto ca::sys::impl::fma(T x, const T y, const T z) noexcept -> T {
 }
 
 template <typename T>
-auto ca::sys::impl::fma_software(const T x, const T y, const T z) noexcept -> T {
+auto ca::math::impl::fma_software(const T x, const T y, const T z) noexcept -> T {
 
 	static_assert(!IS_EXTENDED<T>, "ca: fma of long double is not provided");
 	if (is_nan(y))
@@ -740,13 +747,13 @@ static auto scale(const T x, long n) noexcept -> T {
 }
 
 template <typename T>
-auto ca::sys::impl::scalbln(const T x, const long n) noexcept -> T {
+auto ca::math::impl::scalbln(const T x, const long n, ca::math::impl::status& s) noexcept -> T {
 
 	if (!__builtin_isfinite(x) || x == T{0})
 		return x + x;
 	const T r = scale(x, n);
 	if (!__builtin_isfinite(r) || r == T{0})
-		return fail(r, ca::errc::out_of_range);
+		return fail(r, ca::math::impl::status::range, s);
 	return r;
 }
 
@@ -754,7 +761,7 @@ auto ca::sys::impl::scalbln(const T x, const long n) noexcept -> T {
 // -- PARTS ------------------------------------------------------------------
 
 template <typename T>
-auto ca::sys::impl::frexp(const T x, int* const exponent) noexcept -> T {
+auto ca::math::impl::frexp(const T x, int* const exponent) noexcept -> T {
 
 	*exponent = 0;
 	if constexpr (IS_EXTENDED<T>) {
@@ -790,9 +797,9 @@ auto ca::sys::impl::frexp(const T x, int* const exponent) noexcept -> T {
 }
 
 template <typename T>
-auto ca::sys::impl::modf(const T x, T* const whole) noexcept -> T {
+auto ca::math::impl::modf(const T x, T* const whole) noexcept -> T {
 
-	const T integer = ca::sys::impl::trunc(x);
+	const T integer = ca::math::impl::trunc(x);
 	*whole = integer;
 	if (__builtin_isinf(x) || x == integer)
 		return signed_zero(x);
@@ -800,7 +807,7 @@ auto ca::sys::impl::modf(const T x, T* const whole) noexcept -> T {
 }
 
 template <typename T>
-auto ca::sys::impl::logb(const T x) noexcept -> T {
+auto ca::math::impl::logb(const T x) noexcept -> T {
 	if constexpr (IS_EXTENDED<T>) {
 		long double r;
 		asm("fxtract\n\t"
@@ -823,15 +830,15 @@ auto ca::sys::impl::logb(const T x) noexcept -> T {
 }
 
 template <typename T>
-auto ca::sys::impl::ilogb(const T x) noexcept -> int {
+auto ca::math::impl::ilogb(const T x, ca::math::impl::status& s) noexcept -> int {
 	if constexpr (IS_EXTENDED<T>) {
 		const ca::impl::x87_extended e = extended_of(x);
 		const int field = e._sign_exponent & 0x7FFF;
 		if (field == 0x7FFF)
-			return fail((e._significand << 1U) == 0U ? INT_HIGHEST : INT_LOWEST, ca::errc::out_of_domain);
+			return fail((e._significand << 1U) == 0U ? INT_HIGHEST : INT_LOWEST, ca::math::impl::status::domain, s);
 		if (field == 0) {
 			if (e._significand == 0U)
-				return fail(INT_LOWEST, ca::errc::out_of_domain);
+				return fail(INT_LOWEST, ca::math::impl::status::domain, s);
 			return -16382 - ca::countl_zero(e._significand);
 		}
 		return field - 16383;
@@ -840,11 +847,11 @@ auto ca::sys::impl::ilogb(const T x) noexcept -> int {
 		using U      = ca::impl::exact_math_bits<T>;
 		const U magnitude = to_bits(x) & ~SIGN<T>;
 		if (magnitude == 0U)
-			return fail(INT_LOWEST, ca::errc::out_of_domain);
+			return fail(INT_LOWEST, ca::math::impl::status::domain, s);
 		const int e = field_of<T>(magnitude);
 		if (e == format::TOP - format::BIAS) {
 			const U infinity = static_cast<U>(static_cast<U>(format::TOP) << format::MANTISSA);
-			return fail(magnitude == infinity ? INT_HIGHEST : INT_LOWEST, ca::errc::out_of_domain);
+			return fail(magnitude == infinity ? INT_HIGHEST : INT_LOWEST, ca::math::impl::status::domain, s);
 		}
 		if (e == -format::BIAS)
 			return 1 - format::BIAS - format::MANTISSA + static_cast<int>(sizeof(U) * 8U) - 1 - ca::countl_zero(magnitude);
@@ -853,7 +860,7 @@ auto ca::sys::impl::ilogb(const T x) noexcept -> int {
 }
 
 template <typename T>
-auto ca::sys::impl::nextafter(const T x, const T y) noexcept -> T {
+auto ca::math::impl::nextafter(const T x, const T y, ca::math::impl::status& s) noexcept -> T {
 
 	if (is_nan(x) || is_nan(y)) {
 		if constexpr (IS_EXTENDED<T>)
@@ -888,7 +895,7 @@ auto ca::sys::impl::nextafter(const T x, const T y) noexcept -> T {
 		}
 		const int field = e._sign_exponent & 0x7FFF;
 		const long double r = long_double_of(e);
-		return field == 0x7FFF || field == 0 ? fail(r, ca::errc::out_of_range) : r;
+		return field == 0x7FFF || field == 0 ? fail(r, ca::math::impl::status::range, s) : r;
 	} else {
 		using U      = ca::impl::exact_math_bits<T>;
 		U b = to_bits(x);
@@ -901,82 +908,86 @@ auto ca::sys::impl::nextafter(const T x, const T y) noexcept -> T {
 		const int e = field_of<T>(b);
 		using format = ca::impl::exact_math_format<T>;
 		const T r = from_bits<T>(b);
-		return e == format::TOP - format::BIAS || e == -format::BIAS ? fail(r, ca::errc::out_of_range) : r;
+		return e == format::TOP - format::BIAS || e == -format::BIAS ? fail(r, ca::math::impl::status::range, s) : r;
 	}
 }
 
 
 // -- INSTANTIATIONS ---------------------------------------------------------
 
-template auto ca::sys::impl::fmod(ca::f32, ca::f32) noexcept -> ca::f32;
-template auto ca::sys::impl::fmod(ca::f64, ca::f64) noexcept -> ca::f64;
-template auto ca::sys::impl::fmod(long double, long double) noexcept -> long double;
-template auto ca::sys::impl::remainder(ca::f32, ca::f32) noexcept -> ca::f32;
-template auto ca::sys::impl::remainder(ca::f64, ca::f64) noexcept -> ca::f64;
-template auto ca::sys::impl::remainder(long double, long double) noexcept -> long double;
-template auto ca::sys::impl::remquo(ca::f32, ca::f32, int*) noexcept -> ca::f32;
-template auto ca::sys::impl::remquo(ca::f64, ca::f64, int*) noexcept -> ca::f64;
-template auto ca::sys::impl::remquo(long double, long double, int*) noexcept -> long double;
-template auto ca::sys::impl::sqrt(ca::f32) noexcept -> ca::f32;
-template auto ca::sys::impl::sqrt(ca::f64) noexcept -> ca::f64;
-template auto ca::sys::impl::sqrt(long double) noexcept -> long double;
-template auto ca::sys::impl::floor(ca::f32) noexcept -> ca::f32;
-template auto ca::sys::impl::floor(ca::f64) noexcept -> ca::f64;
-template auto ca::sys::impl::floor(long double) noexcept -> long double;
-template auto ca::sys::impl::ceil(ca::f32) noexcept -> ca::f32;
-template auto ca::sys::impl::ceil(ca::f64) noexcept -> ca::f64;
-template auto ca::sys::impl::ceil(long double) noexcept -> long double;
-template auto ca::sys::impl::trunc(ca::f32) noexcept -> ca::f32;
-template auto ca::sys::impl::trunc(ca::f64) noexcept -> ca::f64;
-template auto ca::sys::impl::trunc(long double) noexcept -> long double;
-template auto ca::sys::impl::round(ca::f32) noexcept -> ca::f32;
-template auto ca::sys::impl::round(ca::f64) noexcept -> ca::f64;
-template auto ca::sys::impl::round(long double) noexcept -> long double;
-template auto ca::sys::impl::roundeven(ca::f32) noexcept -> ca::f32;
-template auto ca::sys::impl::roundeven(ca::f64) noexcept -> ca::f64;
-template auto ca::sys::impl::roundeven(long double) noexcept -> long double;
-template auto ca::sys::impl::rint(ca::f32) noexcept -> ca::f32;
-template auto ca::sys::impl::rint(ca::f64) noexcept -> ca::f64;
-template auto ca::sys::impl::rint(long double) noexcept -> long double;
-template auto ca::sys::impl::nearbyint(ca::f32) noexcept -> ca::f32;
-template auto ca::sys::impl::nearbyint(ca::f64) noexcept -> ca::f64;
-template auto ca::sys::impl::nearbyint(long double) noexcept -> long double;
-template auto ca::sys::impl::lrint(ca::f32) noexcept -> ca::i64;
-template auto ca::sys::impl::lrint(ca::f64) noexcept -> ca::i64;
-template auto ca::sys::impl::lrint(long double) noexcept -> ca::i64;
-template auto ca::sys::impl::lround(ca::f32) noexcept -> ca::i64;
-template auto ca::sys::impl::lround(ca::f64) noexcept -> ca::i64;
-template auto ca::sys::impl::lround(long double) noexcept -> ca::i64;
-template auto ca::sys::impl::fmin(ca::f32, ca::f32) noexcept -> ca::f32;
-template auto ca::sys::impl::fmin(ca::f64, ca::f64) noexcept -> ca::f64;
-template auto ca::sys::impl::fmin(long double, long double) noexcept -> long double;
-template auto ca::sys::impl::fmax(ca::f32, ca::f32) noexcept -> ca::f32;
-template auto ca::sys::impl::fmax(ca::f64, ca::f64) noexcept -> ca::f64;
-template auto ca::sys::impl::fmax(long double, long double) noexcept -> long double;
-template auto ca::sys::impl::fdim(ca::f32, ca::f32) noexcept -> ca::f32;
-template auto ca::sys::impl::fdim(ca::f64, ca::f64) noexcept -> ca::f64;
-template auto ca::sys::impl::fdim(long double, long double) noexcept -> long double;
-template auto ca::sys::impl::fma(ca::f32, ca::f32, ca::f32) noexcept -> ca::f32;
-template auto ca::sys::impl::fma(ca::f64, ca::f64, ca::f64) noexcept -> ca::f64;
-template auto ca::sys::impl::fma_software(ca::f32, ca::f32, ca::f32) noexcept -> ca::f32;
-template auto ca::sys::impl::fma_software(ca::f64, ca::f64, ca::f64) noexcept -> ca::f64;
-template auto ca::sys::impl::scalbln(ca::f32, long) noexcept -> ca::f32;
-template auto ca::sys::impl::scalbln(ca::f64, long) noexcept -> ca::f64;
-template auto ca::sys::impl::scalbln(long double, long) noexcept -> long double;
-template auto ca::sys::impl::frexp(ca::f32, int*) noexcept -> ca::f32;
-template auto ca::sys::impl::frexp(ca::f64, int*) noexcept -> ca::f64;
-template auto ca::sys::impl::frexp(long double, int*) noexcept -> long double;
-template auto ca::sys::impl::modf(ca::f32, ca::f32*) noexcept -> ca::f32;
-template auto ca::sys::impl::modf(ca::f64, ca::f64*) noexcept -> ca::f64;
-template auto ca::sys::impl::modf(long double, long double*) noexcept -> long double;
-template auto ca::sys::impl::logb(ca::f32) noexcept -> ca::f32;
-template auto ca::sys::impl::logb(ca::f64) noexcept -> ca::f64;
-template auto ca::sys::impl::logb(long double) noexcept -> long double;
-template auto ca::sys::impl::ilogb(ca::f32) noexcept -> int;
-template auto ca::sys::impl::ilogb(ca::f64) noexcept -> int;
-template auto ca::sys::impl::ilogb(long double) noexcept -> int;
-template auto ca::sys::impl::nextafter(ca::f32, ca::f32) noexcept -> ca::f32;
-template auto ca::sys::impl::nextafter(ca::f64, ca::f64) noexcept -> ca::f64;
-template auto ca::sys::impl::nextafter(long double, long double) noexcept -> long double;
+template auto ca::math::impl::fmod(ca::f32, ca::f32, ca::math::impl::status&) noexcept -> ca::f32;
+template auto ca::math::impl::fmod(ca::f64, ca::f64, ca::math::impl::status&) noexcept -> ca::f64;
+template auto ca::math::impl::fmod(long double, long double, ca::math::impl::status&) noexcept -> long double;
+template auto ca::math::impl::remainder(ca::f32, ca::f32, ca::math::impl::status&) noexcept -> ca::f32;
+template auto ca::math::impl::remainder(ca::f64, ca::f64, ca::math::impl::status&) noexcept -> ca::f64;
+template auto ca::math::impl::remainder(long double, long double, ca::math::impl::status&) noexcept -> long double;
+template auto ca::math::impl::remquo(ca::f32, ca::f32, int*) noexcept -> ca::f32;
+template auto ca::math::impl::remquo(ca::f64, ca::f64, int*) noexcept -> ca::f64;
+template auto ca::math::impl::remquo(long double, long double, int*) noexcept -> long double;
+template auto ca::math::impl::sqrt(ca::f32, ca::math::impl::status&) noexcept -> ca::f32;
+template auto ca::math::impl::sqrt(ca::f64, ca::math::impl::status&) noexcept -> ca::f64;
+template auto ca::math::impl::sqrt(long double, ca::math::impl::status&) noexcept -> long double;
+template auto ca::math::impl::floor(ca::f32) noexcept -> ca::f32;
+template auto ca::math::impl::floor(ca::f64) noexcept -> ca::f64;
+template auto ca::math::impl::floor(long double) noexcept -> long double;
+template auto ca::math::impl::ceil(ca::f32) noexcept -> ca::f32;
+template auto ca::math::impl::ceil(ca::f64) noexcept -> ca::f64;
+template auto ca::math::impl::ceil(long double) noexcept -> long double;
+template auto ca::math::impl::trunc(ca::f32) noexcept -> ca::f32;
+template auto ca::math::impl::trunc(ca::f64) noexcept -> ca::f64;
+template auto ca::math::impl::trunc(long double) noexcept -> long double;
+template auto ca::math::impl::round(ca::f32) noexcept -> ca::f32;
+template auto ca::math::impl::round(ca::f64) noexcept -> ca::f64;
+template auto ca::math::impl::round(long double) noexcept -> long double;
+template auto ca::math::impl::roundeven(ca::f32) noexcept -> ca::f32;
+template auto ca::math::impl::roundeven(ca::f64) noexcept -> ca::f64;
+template auto ca::math::impl::roundeven(long double) noexcept -> long double;
+template auto ca::math::impl::rint(ca::f32) noexcept -> ca::f32;
+template auto ca::math::impl::rint(ca::f64) noexcept -> ca::f64;
+template auto ca::math::impl::rint(long double) noexcept -> long double;
+template auto ca::math::impl::nearbyint(ca::f32) noexcept -> ca::f32;
+template auto ca::math::impl::nearbyint(ca::f64) noexcept -> ca::f64;
+template auto ca::math::impl::nearbyint(long double) noexcept -> long double;
+template auto ca::math::impl::lrint(ca::f32) noexcept -> ca::i64;
+template auto ca::math::impl::lrint(ca::f64) noexcept -> ca::i64;
+template auto ca::math::impl::lrint(long double) noexcept -> ca::i64;
+template auto ca::math::impl::lround(ca::f32) noexcept -> ca::i64;
+template auto ca::math::impl::lround(ca::f64) noexcept -> ca::i64;
+template auto ca::math::impl::lround(long double) noexcept -> ca::i64;
+template auto ca::math::impl::fmin(ca::f32, ca::f32) noexcept -> ca::f32;
+template auto ca::math::impl::fmin(ca::f64, ca::f64) noexcept -> ca::f64;
+template auto ca::math::impl::fmin(long double, long double) noexcept -> long double;
+template auto ca::math::impl::fmax(ca::f32, ca::f32) noexcept -> ca::f32;
+template auto ca::math::impl::fmax(ca::f64, ca::f64) noexcept -> ca::f64;
+template auto ca::math::impl::fmax(long double, long double) noexcept -> long double;
+template auto ca::math::impl::fdim(ca::f32, ca::f32, ca::math::impl::status&) noexcept -> ca::f32;
+template auto ca::math::impl::fdim(ca::f64, ca::f64, ca::math::impl::status&) noexcept -> ca::f64;
+template auto ca::math::impl::fdim(long double, long double, ca::math::impl::status&) noexcept -> long double;
+template auto ca::math::impl::fma(ca::f32, ca::f32, ca::f32) noexcept -> ca::f32;
+template auto ca::math::impl::fma(ca::f64, ca::f64, ca::f64) noexcept -> ca::f64;
+template auto ca::math::impl::fma_software(ca::f32, ca::f32, ca::f32) noexcept -> ca::f32;
+template auto ca::math::impl::fma_software(ca::f64, ca::f64, ca::f64) noexcept -> ca::f64;
+template auto ca::math::impl::scalbln(ca::f32, long, ca::math::impl::status&) noexcept -> ca::f32;
+template auto ca::math::impl::scalbln(ca::f64, long, ca::math::impl::status&) noexcept -> ca::f64;
+template auto ca::math::impl::scalbln(long double, long, ca::math::impl::status&) noexcept -> long double;
+template auto ca::math::impl::frexp(ca::f32, int*) noexcept -> ca::f32;
+template auto ca::math::impl::frexp(ca::f64, int*) noexcept -> ca::f64;
+template auto ca::math::impl::frexp(long double, int*) noexcept -> long double;
+template auto ca::math::impl::modf(ca::f32, ca::f32*) noexcept -> ca::f32;
+template auto ca::math::impl::modf(ca::f64, ca::f64*) noexcept -> ca::f64;
+template auto ca::math::impl::modf(long double, long double*) noexcept -> long double;
+template auto ca::math::impl::logb(ca::f32) noexcept -> ca::f32;
+template auto ca::math::impl::logb(ca::f64) noexcept -> ca::f64;
+template auto ca::math::impl::logb(long double) noexcept -> long double;
+template auto ca::math::impl::ilogb(ca::f32, ca::math::impl::status&) noexcept -> int;
+template auto ca::math::impl::ilogb(ca::f64, ca::math::impl::status&) noexcept -> int;
+template auto ca::math::impl::ilogb(long double, ca::math::impl::status&) noexcept -> int;
+template auto ca::math::impl::nextafter(ca::f32, ca::f32, ca::math::impl::status&) noexcept -> ca::f32;
+template auto ca::math::impl::nextafter(ca::f64, ca::f64, ca::math::impl::status&) noexcept -> ca::f64;
+template auto ca::math::impl::nextafter(long double, long double, ca::math::impl::status&) noexcept -> long double;
+
+#if ca_compiler(clang)
+#	pragma clang attribute pop
+#endif
 
 #endif

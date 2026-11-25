@@ -1,0 +1,51 @@
+The engine of the correctly rounded functions: multiprecision balls on integers, quick balls
+on doubles, and the exact functions (exact.hpp: fmod, floor, sqrt, ..., the x87 and SSE
+instructions and bit manipulation glibc's results come from, each reporting a status for errno).
+
+# Balls
+
+A `ball` is a midpoint, a binary number of n 64-bit limbs (n = 2, 4, ..., 32), and a radius, a
+32-bit significand times a power of two, rounded up. Every operation (add, mul, div, sqrt, by an
+integer, the constants pi, ln 2 and ln 10 of math_tables.hpp) truncates its midpoint to n limbs
+and adds to the radius what it dropped and what its operands' radii can change: the exact value
+is always inside, whatever cancellation happens on the way. An operation that cannot bound its
+result (a divisor or a square root's operand straddling zero, a series argument too wide) makes
+the ball invalid.
+
+# Elementary functions
+
+elementary.hpp builds exp, expm1, log, log1p, atan, atan2, sin and cos of a reduced argument,
+and the reduction of an exact number by pi / 2 (Payne and Hanek, over the 19200 bits of 2 / pi),
+on balls. Each series stops once its terms fall below the working precision and widens the sum
+by a bound of the rest (the next term of an alternating series, a geometric bound otherwise).
+
+# Quick balls
+
+quick.hpp: a `quick` ball is a double-double hi + lo and a double radius. Each operation adds
+its operands' radii as they propagate and several times the published error bound of its
+double-double algorithm (3 u^2 for a sum, 7 u^2 for a product), plus 2^-1060 for what an
+underflow loses; radii are computed to nearest and enlarged by 1 + 2^-45. Leaving the range of
+doubles makes the ball invalid (NaN throughout). quick.cpp's kernels use tables of
+quick_tables.hpp (2^(j/64), logs near 1 + j/64, atan, sin and cos of j/64), reduce by pi / 2 with
+pi / 2 in three parts below 2^20, and sum the high terms of their series in doubles, bounding
+that error from the coefficients, Horner's rounding and the ball's spread. Their rounding test
+scales the ball to units of the format's last place and decides when no boundary lies within
+the radius; tests/math_quick_round checks it on balls built on the boundaries.
+
+# Ziv's strategy
+
+`ziv(format, mode, f)` (quick.hpp) evaluates f on quick balls, MXCSR set to round to nearest,
+then at 128 bits, rounds both ends of the ball to the format in the rounding mode, and returns
+when they agree; else it doubles n. f is generic: its precision argument is `fast` or a limb
+count, and the same code builds both balls. That never ends when the exact
+value is a rounding boundary itself, a representable number in a directed mode or a midpoint to
+nearest, so functions.cpp catches those first: exact results (powers, roots of perfect powers,
+2^k, 10^k, the multiples of 1/2 for sinpi, ...), and results a hair from an exact number, which
+`nudge` stands for: the exact number moved by far less than any unit, toward the side the true
+value lies on.
+
+# Front end
+
+functions.cpp decodes float, double and x87 long double, reads the rounding mode (MXCSR, the x87
+control word), applies C23 Annex F's special values, and encodes the rounded result; the status
+it reports is what errno would say.

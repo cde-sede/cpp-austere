@@ -73,13 +73,13 @@ c++ -std=c++2c -nostdinc++ -fno-exceptions -fno-rtti -I src/lib prog.cpp -nostdl
 
 | Layer | Headers | Documented entities |
 |---|---|---|
-| [1-primitives](1-primitives.md) | 241 | 201/201 |
+| [1-primitives](1-primitives.md) | 317 | 201/201 |
 | [2-vocabulary](2-vocabulary.md) | 67 | 20/20 |
-| [3-system](3-system.md) | 276 | 5/5 |
+| [3-system](3-system.md) | 277 | 5/5 |
 | [4-lifecycle](4-lifecycle.md) | 46 | 69/69 |
 | [5-collections](5-collections.md) | 95 | 47/47 |
 | [6-resources](6-resources.md) | 30 | 4/4 |
-| [ca](ca.md) | 140 | 0/0 |
+| [ca](ca.md) | 141 | 0/0 |
 
 ## [1-primitives](1-primitives.md)
 
@@ -144,6 +144,82 @@ Layer 1: what the language and the compiler give, wrapped once.
 - [`integers/uint.hpp`](1-primitives.md#integersuinthpp) - Native unsigned int.
 - [`integers/uint_of.hpp`](1-primitives.md#integersuintofhpp) - Unsigned standard integer type of exactly B bits; fails to compile if there is none.
 - [`integers/usz.hpp`](1-primitives.md#integersuszhpp) - Unsigned type of sizeof.
+- [`math/acos.hpp`](1-primitives.md#mathacoshpp) - The arccosine, in [0, pi].
+- [`math/acosh.hpp`](1-primitives.md#mathacoshhpp) - The inverse hyperbolic cosine, x >= 1.
+- [`math/acospi.hpp`](1-primitives.md#mathacospihpp) - acos(x) / pi.
+- [`math/asin.hpp`](1-primitives.md#mathasinhpp) - The arcsine, in [-pi / 2, pi / 2].
+- [`math/asinh.hpp`](1-primitives.md#mathasinhhpp) - The inverse hyperbolic sine.
+- [`math/asinpi.hpp`](1-primitives.md#mathasinpihpp) - asin(x) / pi.
+- [`math/atan.hpp`](1-primitives.md#mathatanhpp) - The arctangent, in [-pi / 2, pi / 2].
+- [`math/atan2.hpp`](1-primitives.md#mathatan2hpp) - The angle of (x, y), in [-pi, pi], from both signs.
+- [`math/atan2pi.hpp`](1-primitives.md#mathatan2pihpp) - atan2(y, x) / pi.
+- [`math/atanh.hpp`](1-primitives.md#mathatanhhpp) - The inverse hyperbolic tangent, |x| <= 1.
+- [`math/atanpi.hpp`](1-primitives.md#mathatanpihpp) - atan(x) / pi.
+- [`math/cbrt.hpp`](1-primitives.md#mathcbrthpp) - The cube root, exact for cubes.
+- [`math/ceil.hpp`](1-primitives.md#mathceilhpp) - The least integer not below x.
+- [`math/compoundn.hpp`](1-primitives.md#mathcompoundnhpp) - (1 + x)^n, n an integer, x >= -1.
+- [`math/cos.hpp`](1-primitives.md#mathcoshpp) - The cosine of x radians.
+- [`math/cosh.hpp`](1-primitives.md#mathcoshhpp) - The hyperbolic cosine.
+- [`math/cospi.hpp`](1-primitives.md#mathcospihpp) - cos(pi x).
+- [`math/erf.hpp`](1-primitives.md#matherfhpp) - The error function, 2 / sqrt(pi) times the integral of e^(-t^2) from 0 to x.
+- [`math/erfc.hpp`](1-primitives.md#matherfchpp) - The complementary error function 1 - erf x, accurate where it is tiny (it underflows past x = 27...
+- [`math/exp.hpp`](1-primitives.md#mathexphpp) - e^x.
+- [`math/exp10.hpp`](1-primitives.md#mathexp10hpp) - 10^x.
+- [`math/exp10m1.hpp`](1-primitives.md#mathexp10m1hpp) - 10^x - 1.
+- [`math/exp2.hpp`](1-primitives.md#mathexp2hpp) - 2^x.
+- [`math/exp2m1.hpp`](1-primitives.md#mathexp2m1hpp) - 2^x - 1.
+- [`math/expm1.hpp`](1-primitives.md#mathexpm1hpp) - e^x - 1, exact to the last bit near 0 too.
+- [`math/fdim.hpp`](1-primitives.md#mathfdimhpp) - x - y when x is above y, else +0.
+- [`math/floor.hpp`](1-primitives.md#mathfloorhpp) - The largest integer not above x.
+- [`math/fma.hpp`](1-primitives.md#mathfmahpp) - x y + z rounded once: the FMA instruction when the processor has one, exact integer arithmetic ot...
+- [`math/fmax.hpp`](1-primitives.md#mathfmaxhpp) - The larger of x and y; NaN only when both are.
+- [`math/fmin.hpp`](1-primitives.md#mathfminhpp) - The smaller of x and y; NaN only when both are.
+- [`math/fmod.hpp`](1-primitives.md#mathfmodhpp) - x - n y, n the quotient x / y truncated: exact.
+- [`math/frexp.hpp`](1-primitives.md#mathfrexphpp) - x as m 2^e, |m| in [1/2, 1) (m = x for 0, infinities and NaN); e in exponent.
+- [`math/hypot.hpp`](1-primitives.md#mathhypothpp) - sqrt(x^2 + y^2), without overflow or underflow on the way.
+- [`math/ilogb.hpp`](1-primitives.md#mathilogbhpp) - The exponent of x as an int; INT_MIN at 0 and NaN, INT_MAX at the infinities.
+- [`math/ldexp.hpp`](1-primitives.md#mathldexphpp) - x 2^n, rounded once (only a subnormal result rounds).
+- [`math/lgamma.hpp`](1-primitives.md#mathlgammahpp) - ln |gamma x|, +inf at the poles (0 and the negative integers); with sign, the sign of gamma x too...
+- [`math/log.hpp`](1-primitives.md#mathloghpp) - The natural logarithm; -inf at 0, NaN below.
+- [`math/log10.hpp`](1-primitives.md#mathlog10hpp) - The base 10 logarithm.
+- [`math/log10p1.hpp`](1-primitives.md#mathlog10p1hpp) - log10(1 + x).
+- [`math/log1p.hpp`](1-primitives.md#mathlog1phpp) - ln(1 + x), exact to the last bit near 0 too.
+- [`math/log2.hpp`](1-primitives.md#mathlog2hpp) - The base 2 logarithm.
+- [`math/log2p1.hpp`](1-primitives.md#mathlog2p1hpp) - log2(1 + x).
+- [`math/logb.hpp`](1-primitives.md#mathlogbhpp) - The exponent of x, floor(log2 |x|), as a float; -inf at 0.
+- [`math/lrint.hpp`](1-primitives.md#mathlrinthpp) - rint as a 64-bit integer; -2^63 when out of range or NaN.
+- [`math/lround.hpp`](1-primitives.md#mathlroundhpp) - round as a 64-bit integer; -2^63 when out of range or NaN.
+- [`math/modf.hpp`](1-primitives.md#mathmodfhpp) - The fraction of x, signed as x; its integer part in whole.
+- [`math/nearbyint.hpp`](1-primitives.md#mathnearbyinthpp) - The integer x rounds to in the current rounding mode, the floating-point flags untouched.
+- [`math/nextafter.hpp`](1-primitives.md#mathnextafterhpp) - The neighbor of x toward y; y when they are equal.
+- [`math/pow.hpp`](1-primitives.md#mathpowhpp) - x^y, as C defines it for every x and y.
+- [`math/pown.hpp`](1-primitives.md#mathpownhpp) - x^n, n an integer.
+- [`math/powr.hpp`](1-primitives.md#mathpowrhpp) - e^(y ln x): x^y for x >= 0 only, NaN otherwise.
+- [`math/remainder.hpp`](1-primitives.md#mathremainderhpp) - x - n y, n the quotient x / y rounded to the nearest integer, ties to even: exact.
+- [`math/remquo.hpp`](1-primitives.md#mathremquohpp) - remainder, and in quotient the sign of x / y and its 3 low bits.
+- [`math/rint.hpp`](1-primitives.md#mathrinthpp) - The integer x rounds to in the current rounding mode, inexact raised when it is not x.
+- [`math/rootn.hpp`](1-primitives.md#mathrootnhpp) - x^(1/n), n an integer, the real root of a negative x for odd n.
+- [`math/round.hpp`](1-primitives.md#mathroundhpp) - The nearest integer, halves away from zero.
+- [`math/roundeven.hpp`](1-primitives.md#mathroundevenhpp) - The nearest integer, halves to even.
+- [`math/rsqrt.hpp`](1-primitives.md#mathrsqrthpp) - 1 / sqrt(x).
+- [`math/scalbln.hpp`](1-primitives.md#mathscalblnhpp) - x 2^n, n a long, as ldexp.
+- [`math/scalbn.hpp`](1-primitives.md#mathscalbnhpp) - x 2^n, as ldexp.
+- [`math/sin.hpp`](1-primitives.md#mathsinhpp) - The sine of x radians, any x (exact reduction by pi / 2).
+- [`math/sinh.hpp`](1-primitives.md#mathsinhhpp) - The hyperbolic sine.
+- [`math/sinpi.hpp`](1-primitives.md#mathsinpihpp) - sin(pi x): x in half-turns, exact at the multiples of 1/2.
+- [`math/sqrt.hpp`](1-primitives.md#mathsqrthpp) - The square root, correctly rounded; NaN below zero, -0 at -0.
+- [`math/tan.hpp`](1-primitives.md#mathtanhpp) - The tangent of x radians.
+- [`math/tanh.hpp`](1-primitives.md#mathtanhhpp) - The hyperbolic tangent.
+- [`math/tanpi.hpp`](1-primitives.md#mathtanpihpp) - tan(pi x); +-inf at the odd multiples of 1/2.
+- [`math/tgamma.hpp`](1-primitives.md#mathtgammahpp) - The gamma function, (x - 1)!
+- [`math/trunc.hpp`](1-primitives.md#mathtrunchpp) - x without its fraction: the integer toward zero.
+- [`math/impl/ball.hpp`](1-primitives.md#mathimplballhpp) - Ball arithmetic: the engine of the correctly rounded math.
+- [`math/impl/elementary.hpp`](1-primitives.md#mathimplelementaryhpp) - The elementary functions on balls, at n limbs, from which every correctly rounded function is bui...
+- [`math/impl/exact.hpp`](1-primitives.md#mathimplexacthpp) - The functions of libm whose result IEEE 754 fixes to the bit: what ca::math::floor, ca::math::sqr...
+- [`math/impl/functions.hpp`](1-primitives.md#mathimplfunctionshpp) - The correctly rounded functions, each a template instantiated for float, double and long double (...
+- [`math/impl/math_tables.hpp`](1-primitives.md#mathimplmathtableshpp) - Limbs of each constant but 2 / pi.
+- [`math/impl/quick.hpp`](1-primitives.md#mathimplquickhpp) - The fast tier of the correctly rounded math: a quick ball, its midpoint a double-double hi + lo a...
+- [`math/impl/quick_tables.hpp`](1-primitives.md#mathimplquicktableshpp) - Double-doubles {hi, lo}, each within 2^-105 |hi| of the exact value.
 - [`memory/compare_bytes.hpp`](1-primitives.md#memorycomparebyteshpp) - Lexicographic comparison of count chars, as unsigned: negative, 0 or positive.
 - [`memory/compare_units.hpp`](1-primitives.md#memorycompareunitshpp) - Lexicographic comparison of count code units, each as unsigned (code point order for UTF-8 and UT...
 - [`memory/construct_at.hpp`](1-primitives.md#memoryconstructathpp) - Constructs a T at address from args; returns it.
@@ -528,7 +604,8 @@ Layer 3: the boundary with the operating system.
 - [`machine/processor_count.hpp`](3-system.md#machineprocessorcounthpp) - Processors this process may run on now (its affinity mask, as nproc counts them on Linux; the onl...
 - [`machine/system_name.hpp`](3-system.md#machinesystemnamehpp) - What uname reports: the kernel, its release and version, the host and the hardware.
 - [`machine/uname.hpp`](3-system.md#machineunamehpp) - Names of the running system.
-- [`math/impl/exact_math.hpp`](3-system.md#mathimplexactmathhpp) - The functions of libm whose result IEEE 754 fixes to the bit, without libm: what libca_runtime's...
+- [`math/impl/exact_math.hpp`](3-system.md#mathimplexactmathhpp) - The exact functions of libm with errno: 1-primitives/math's (impl/exact.hpp), the status of those...
+- [`math/impl/math_status.hpp`](3-system.md#mathimplmathstatushpp) - The status of a correctly rounded function as errno: what libca_runtime's transcendental libm sym...
 - [`memory/advice.hpp`](3-system.md#memoryadvicehpp) - How a mapping will be used, for madvise.
 - [`memory/free.hpp`](3-system.md#memoryfreehpp) - Releases a block from mallocarray or reallocarray; nullptr does nothing.
 - [`memory/madvise.hpp`](3-system.md#memorymadvisehpp) - Tells the kernel how region, page-aligned, will be used.
@@ -941,6 +1018,7 @@ The include facade: what programs include.
 - [`make.hpp`](ca.md#makehpp) - `#include "ca/make.hpp"`: 4-lifecycle/make.hpp.
 - [`make_in.hpp`](ca.md#makeinhpp) - `#include "ca/make_in.hpp"`: 4-lifecycle/make_in.hpp.
 - [`map.hpp`](ca.md#maphpp) - `#include "ca/map.hpp"`: 5-collections/map/.
+- [`math.hpp`](ca.md#mathhpp) - `#include "ca/math.hpp"`: 1-primitives/math/.
 - [`memory.hpp`](ca.md#memoryhpp) - `#include "ca/memory.hpp"`: 1-primitives/memory/, 3-system/memory/, 4-lifecycle/memory/.
 - [`memory_reader.hpp`](ca.md#memoryreaderhpp) - `#include "ca/memory_reader.hpp"`: 5-collections/io/memory_reader.hpp.
 - [`memory_writer.hpp`](ca.md#memorywriterhpp) - `#include "ca/memory_writer.hpp"`: 5-collections/io/memory_writer.hpp.
