@@ -35,15 +35,16 @@ namespace ca {
 			/* @DOC struct sockaddr_in as the platform lays it out, checked against <netinet/in.h>:
 			   port and address in network order, byte by byte. */
 			struct sockaddr_ipv4 final {
+					using self = ca::sys::impl::sockaddr_ipv4;
 #if ca_platform(linux)
-				ca::u16 family;
+					ca::u16 _family;
 #else
-				ca::u8 length;
-				ca::u8 family;
+					ca::u8 _length;
+					ca::u8 _family;
 #endif
-				ca::u8 port[2];
-				ca::u8 address[4];
-				ca::u8 zero[8];
+					ca::u8 _port[2];
+					ca::u8 _address[4];
+					ca::u8 _zero[8];
 			}; // struct sockaddr_ipv4
 
 			/* @DOC endpoint as a sockaddr_ipv4. */
@@ -51,27 +52,27 @@ namespace ca {
 
 				ca::sys::impl::sockaddr_ipv4 out{};
 #if !ca_platform(linux)
-				out.length = static_cast<ca::u8>(sizeof(ca::sys::impl::sockaddr_ipv4));
+				out._length = static_cast<ca::u8>(sizeof(ca::sys::impl::sockaddr_ipv4));
 #endif
-				out.family = static_cast<decltype(out.family)>(ca::sys::impl::address_family_ipv4);
-				out.port[0] = static_cast<ca::u8>(endpoint.port() >> 8U);
-				out.port[1] = static_cast<ca::u8>(endpoint.port());
+				 out._family = static_cast<decltype(out._family)>(ca::sys::impl::address_family_ipv4);
+				out._port[0] = static_cast<ca::u8>(endpoint.port() >> 8U);
+				out._port[1] = static_cast<ca::u8>(endpoint.port());
 				for (ca::u32 i = 0U; i < 4U; ++i)
-					out.address[i] = endpoint.octet(i);
+					out._address[i] = endpoint.octet(i);
 				return out;
 			}
 
 			/* @DOC The endpoint a sockaddr_ipv4 holds. */
 			[[nodiscard]] constexpr auto from_sockaddr(const ca::sys::impl::sockaddr_ipv4& address) noexcept -> ca::sys::ipv4_endpoint {
-				return ca::sys::ipv4_endpoint{address.address[0], address.address[1], address.address[2], address.address[3],
-					static_cast<ca::u16>((static_cast<ca::u16>(address.port[0]) << 8U) | address.port[1])};
+				return ca::sys::ipv4_endpoint{address._address[0], address._address[1], address._address[2], address._address[3],
+					static_cast<ca::u16>((static_cast<ca::u16>(address._port[0]) << 8U) | address._port[1])};
 			}
 
 			/* @DOC The endpoint in address as the kernel filled length bytes of it; anything but a
 			   whole IPv4 address fails with errc::address_family_not_supported. */
 			[[nodiscard]] constexpr auto checked_endpoint(const ca::sys::impl::sockaddr_ipv4& address, const ca::usz length) noexcept -> ca::result<ca::sys::ipv4_endpoint> {
 
-				if (length != sizeof(address) || address.family != ca::sys::impl::address_family_ipv4) [[unlikely]]
+				if (length != sizeof(address) || address._family != ca::sys::impl::address_family_ipv4) [[unlikely]]
 					return ca::failure{ca::errc::address_family_not_supported};
 				return ca::sys::impl::from_sockaddr(address);
 			}

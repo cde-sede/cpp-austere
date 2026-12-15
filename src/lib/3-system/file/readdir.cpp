@@ -1,6 +1,7 @@
 #include "1-primitives/config/architecture.hpp"
 #include "1-primitives/config/platform.hpp"
 #include "1-primitives/integers/u16.hpp"
+#include "1-primitives/memory/copy_bytes.hpp"
 #include "2-vocabulary/failure.hpp"
 #include "3-system/error/last_error.hpp"
 #include "3-system/file/impl/directory_stream.hpp"
@@ -22,7 +23,7 @@ static constexpr ca::usz NAME = 19U;
 static auto record_length(const char* const entry) noexcept -> ca::u16 {
 
 	ca::u16 length;
-	__builtin_memcpy(&length, entry + RECORD_LENGTH, sizeof(length));
+	ca::copy_bytes(&length, entry + RECORD_LENGTH, sizeof(length));
 	return length;
 }
 

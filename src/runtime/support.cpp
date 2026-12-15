@@ -5,6 +5,7 @@
 
 #include "1-primitives/config/architecture.hpp"
 #include "1-primitives/config/platform.hpp"
+#include "1-primitives/debug/crash.hpp"
 #include "1-primitives/integers/usz.hpp"
 #include "3-system/error/last_error.hpp"
 #include "3-system/thread/impl/key_table.hpp"
@@ -14,7 +15,7 @@
 extern "C" {
 
 	[[noreturn, gnu::cold]] auto __stack_chk_fail(void) noexcept -> void { // ns-leak: ignore
-		__builtin_trap();
+		ca::crash();
 	}
 
 	auto __errno_location(void) noexcept -> int* { // ns-leak: ignore

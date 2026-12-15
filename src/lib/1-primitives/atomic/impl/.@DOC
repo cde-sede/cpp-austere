@@ -1,0 +1,5 @@
+Internals of `atomic/`. `is_atomic_value<T>` is what `ca::atomic` and `ca::atomic_ref` accept:
+trivially copyable, not const or volatile, and a scalar or a type without padding bytes.
+`atomic_load`, `atomic_store`, `atomic_exchange` and `atomic_compare_exchange` are the four
+operations both classes share, written once: the `_n` builtins for integers and pointers
+(`is_atomic_word`), the generic ones, through the value's address, for everything else.

@@ -1,5 +1,6 @@
 #include "1-primitives/config/architecture.hpp"
 #include "1-primitives/config/platform.hpp"
+#include "1-primitives/numeric/add_overflow.hpp"
 #include "2-vocabulary/failure.hpp"
 #include "3-system/error/errc.hpp"
 #include "3-system/time/impl/calendar_of.hpp"
@@ -15,7 +16,7 @@
 #if ca_platform(linux) && ca_architecture(x86_64)
 	const ca::sys::impl::zone_offset zone = ca::sys::impl::zone_offset_at(seconds);
 	ca::i64 shifted;
-	if (__builtin_add_overflow(seconds, static_cast<ca::i64>(zone._offset), &shifted)) [[unlikely]]
+	if (ca::add_overflow(shifted, seconds, static_cast<ca::i64>(zone._offset))) [[unlikely]]
 		return ca::failure{ca::errc::out_of_range};
 	const auto local = ca::sys::utc_time(shifted);
 	if (!local) [[unlikely]]

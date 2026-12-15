@@ -3,11 +3,15 @@
    not get: each block starts with a 16-byte header holding the allocation's size and the
    offset back to its start, the pointer handed out right after it (16-aligned, as glibc's). */
 
+#include "1-primitives/bit/has_single_bit.hpp"
 #include "1-primitives/config/architecture.hpp"
 #include "1-primitives/config/platform.hpp"
 #include "1-primitives/integers/u64.hpp"
 #include "1-primitives/integers/usz.hpp"
 #include "1-primitives/memory/copy_bytes.hpp"
+#include "1-primitives/numeric/add_overflow.hpp"
+#include "1-primitives/numeric/align_up.hpp"
+#include "1-primitives/numeric/mul_overflow.hpp"
 #include "3-system/error/errc.hpp"
 #include "3-system/error/last_error.hpp"
 #include "4-lifecycle/memory/allocation.hpp"
@@ -32,8 +36,8 @@ static auto out_of_memory(void) noexcept -> void* {
 static auto take(const ca::usz size, const ca::usz alignment, const bool zeroed) noexcept -> void* {
 
 	const ca::usz slack = alignment > HEADER ? alignment : 0U;
-	const ca::usz total = size + HEADER + slack;
-	if (total < size) [[unlikely]]
+	ca::usz total;
+	if (ca::add_overflow(total, size, HEADER, slack)) [[unlikely]]
 		return out_of_memory();
 	const ca::heap heap;
 	auto block = zeroed ? heap.allocate_zeroed(total, ca::heap::ALIGNMENT) : heap.allocate(total, ca::heap::ALIGNMENT);
@@ -41,8 +45,11 @@ static auto take(const ca::usz size, const ca::usz alignment, const bool zeroed)
 		return out_of_memory();
 	char* const start = static_cast<char*>(block->data());
 	ca::usz offset = HEADER;
-	if (slack != 0U)
-		offset = ((reinterpret_cast<ca::usz>(start) + HEADER + alignment - 1U) & ~(alignment - 1U)) - reinterpret_cast<ca::usz>(start);
+	if (slack != 0U) {
+		ca::usz aligned = reinterpret_cast<ca::usz>(start) + HEADER;
+		static_cast<void>(ca::align_up(aligned, alignment));
+		offset = aligned - reinterpret_cast<ca::usz>(start);
+	}
 	void* const user = start + offset;
 	header_of(user)[0] = block->size();
 	header_of(user)[1] = offset;
@@ -65,7 +72,7 @@ extern "C" {
 	auto calloc(const ca::usz count, const ca::usz size) noexcept -> void* { // ns-leak: ignore
 
 		ca::usz total;
-		if (__builtin_mul_overflow(count, size, &total)) [[unlikely]]
+		if (ca::mul_overflow(total, count, size)) [[unlikely]]
 			return out_of_memory();
 		return take(total, HEADER, true);
 	}
@@ -93,7 +100,7 @@ extern "C" {
 
 	auto aligned_alloc(const ca::usz alignment, const ca::usz size) noexcept -> void* { // ns-leak: ignore
 
-		if (alignment == 0U || (alignment & (alignment - 1U)) != 0U) [[unlikely]] {
+		if (!ca::has_single_bit(alignment)) [[unlikely]] {
 			ca::sys::set_last_error(ca::errc::invalid_argument);
 			return nullptr;
 		}
@@ -102,7 +109,7 @@ extern "C" {
 
 	auto posix_memalign(void** const out, const ca::usz alignment, const ca::usz size) noexcept -> int { // ns-leak: ignore
 
-		if (alignment < sizeof(void*) || (alignment & (alignment - 1U)) != 0U) [[unlikely]]
+		if (alignment < sizeof(void*) || !ca::has_single_bit(alignment)) [[unlikely]]
 			return ca::errc::invalid_argument.code();
 		void* const block = take(size, alignment > HEADER ? alignment : HEADER, false);
 		if (block == nullptr) [[unlikely]]

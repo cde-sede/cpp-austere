@@ -36,7 +36,7 @@
    | of its loop                           |                                      |        |       |
    | gcc kept a loop over the 4 vectors of | spelled out                          | 2.0x   | 1.2x  |
    | a block (1 - 4 KiB)                   |                                      |        |       |
-   | indexed VEX loads unlaminated (clang  | unlink(): two pointers               | 1.25x  | 1.0x  |
+   | indexed VEX loads unlaminated (clang  | bump(): two pointers               | 1.25x  | 1.0x  |
    | loop, 1 - 4 KiB)                      |                                      |        |       |
    | clang tested masks with vpxor+vptest, | mask through an empty asm            | 1.3x   | 1.08x |
    | then compared again (100 B)           |                                      |        |       |
@@ -235,7 +235,7 @@ template <typename V, bool LOCATE>
 /* Hides both cursors from the optimizer, so clang keeps two pointers instead of one index:
    an indexed memory operand of a VEX instruction is unlaminated on Intel, one more uop per
    compare. */
-[[gnu::always_inline]] static inline auto unlink(const char*& a, const char*& b) noexcept -> void {
+[[gnu::always_inline]] static inline auto bump(const char*& a, const char*& b) noexcept -> void {
 	asm("" : "+r"(a), "+r"(b));
 }
 
@@ -248,7 +248,7 @@ template <typename V, bool LOCATE>
 	for (; a < last; a += block, b += block) {
 		if (block_differs<V>(a, b)) [[unlikely]]
 			return found<LOCATE>(a, b, locate_block<V>(a, b));
-		unlink(a, b);
+		bump(a, b);
 	}
 	if (block_differs<V>(last, other))
 		return found<LOCATE>(last, other, locate_block<V>(last, other));

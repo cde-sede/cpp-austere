@@ -24,7 +24,7 @@ namespace ca {
 			/* @DOC What a reactor keeps of a ca::io::watcher: the descriptor, the interest and how to
 			   call the watcher. Its address is the word epoll hands back, so it stays put while
 			   watched. A copy is not watched: registrations belong to the place, not the value. */
-			class watch_node {
+			class watch_node { // final: ignore
 
 
 				private:

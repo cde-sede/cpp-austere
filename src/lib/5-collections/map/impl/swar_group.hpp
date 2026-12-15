@@ -47,7 +47,7 @@ namespace ca {
 				// -- public types -------------------------------------------
 
 				/* @DOC A set of slots of the group, as the matches return it. */
-				using bits = ca::u64;
+				using mask_type = ca::u64;
 
 
 				// -- public constants ---------------------------------------
@@ -84,31 +84,31 @@ namespace ca {
 
 				/* @DOC Full slots holding tag; rarely a false positive next to a true one, never on
 				   EMPTY or DELETED. */
-				[[nodiscard, gnu::always_inline]] auto match(const ca::u8 tag) const noexcept -> bits {
+				[[nodiscard, gnu::always_inline]] auto match(const ca::u8 tag) const noexcept -> mask_type {
 
 					const ca::u64 x = _bytes ^ (_lows * tag);
 					return (x - _lows) & ~x & _highs;
 				}
 
-				[[nodiscard, gnu::always_inline]] auto match_empty(void) const noexcept -> bits {
+				[[nodiscard, gnu::always_inline]] auto match_empty(void) const noexcept -> mask_type {
 					return _bytes & ~(_bytes << 6U) & _highs;
 				}
 
-				[[nodiscard, gnu::always_inline]] auto match_free(void) const noexcept -> bits {
+				[[nodiscard, gnu::always_inline]] auto match_free(void) const noexcept -> mask_type {
 					return _bytes & ~(_bytes << 7U) & _highs;
 				}
 
-				[[nodiscard, gnu::always_inline]] auto match_full(void) const noexcept -> bits {
+				[[nodiscard, gnu::always_inline]] auto match_full(void) const noexcept -> mask_type {
 					return ~_bytes & _highs;
 				}
 
 				/* @DOC Index in the group of the first slot of a non-empty set. */
-				[[nodiscard, gnu::always_inline]] static auto first(const bits set) noexcept -> ca::usz {
+				[[nodiscard, gnu::always_inline]] static auto first(const mask_type set) noexcept -> ca::usz {
 					return static_cast<ca::usz>(ca::countr_zero(set)) >> 3U;
 				}
 
 				/* @DOC The slots of set from index lane of the group on. */
-				[[nodiscard, gnu::always_inline]] static auto from(const bits set, const ca::usz lane) noexcept -> bits {
+				[[nodiscard, gnu::always_inline]] static auto from(const mask_type set, const ca::usz lane) noexcept -> mask_type {
 					return set & (~ca::u64{0U} << (lane << 3U));
 				}
 

@@ -1,5 +1,6 @@
 #include "1-primitives/atomic/atomic.hpp"
 #include "1-primitives/atomic/memory_order.hpp"
+#include "1-primitives/bit/bit_cast.hpp"
 #include "1-primitives/config/architecture.hpp"
 #include "1-primitives/config/platform.hpp"
 #include "3-system/syscall/syscalls.hpp"
@@ -40,7 +41,7 @@ static constinit ca::atomic<ca::sys::impl::clock_function> clock_variant{&resolv
 static auto resolve(const clockid_t id, timespec* const time) noexcept -> int {
 
 	void* const symbol = ca::syscall::vdso_symbol("__vdso_clock_gettime");
-	const ca::sys::impl::clock_function best = symbol != nullptr ? __builtin_bit_cast(ca::sys::impl::clock_function, symbol) : &by_syscall;
+	const ca::sys::impl::clock_function best = symbol != nullptr ? ca::bit_cast<ca::sys::impl::clock_function>(symbol) : &by_syscall;
 	clock_variant.store<ca::memory_order::relaxed>(best);
 	return best(id, time);
 }

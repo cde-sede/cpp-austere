@@ -70,7 +70,8 @@ read-only segments (DT_TEXTREL), copy relocations, binding to the program's thre
 variables. Lazy binding is not offered: every symbol is
 bound at load. `libc.so.6` uses initial-exec TLS, so objects needing libc cannot be loaded:
 this loader is for plugins built `-nostdlib` against what the host offers or exports, or
-against other such objects. One lock serializes loading and unloading, held while initializers and
+against other such objects. Libraries built against the host's libc go through
+`dl::foreign_library`, below. One lock serializes loading and unloading, held while initializers and
 finalizers run: they must not load or release libraries, nor make a symbolizer.
 
 ```c++
@@ -97,5 +98,87 @@ auto main(void) -> int {
 	if (text)
 		static_cast<void>(text->cleanup());
 	return why.error() == ca::errc::no_entry && explained && why.cleanup() ? 0 : 2;
+}
+```
+
+# Libraries of the host
+
+`dl::foreign_library` loads what `dl::library` cannot: a library built against the host's libc
+(a GPU driver, a toolkit, anything a distribution ships), with all it needs and whatever it
+loads itself later. It is a handle of the host's own `dlopen`, and `dl::foreign_call` calls the
+functions found in it.
+
+In a program libc started, that is the process's `dlopen`, and `foreign_call` the plain call.
+In a program ca's runtime started there is no libc, and loading glibc with `dl::library` cannot
+work: `libc.so.6` only runs in a process glibc's `ld.so` set up. It reads the loader's private
+state (`_rtld_global`: page size, CPU features, the TLS layout, the list of loaded objects),
+expects glibc's thread control block at `%fs`, and the drivers call `dlopen`, `dl_iterate_phdr`
+and the unwinder's `_dl_find_object`, which only know what `ld.so` loaded. So the first
+`foreign_library::make` starts the host's `ld.so` inside the process, once, the way the kernel
+starts it for a dynamic program:
+
+- `ld-linux-x86-64.so.2` is mapped from `/lib64` (or `/lib`, `/lib/x86_64-linux-gnu`,
+  `/usr/lib64`, `/usr/lib`);
+- it is handed a main program made up in memory, one page: program headers and a dynamic
+  section that needs `libc.so.6` and asks for `dlopen`, `dlsym`, `dlclose` and `dlerror`. No
+  file, no compiler, nothing to build or ship;
+- it runs on a stack of its own laid out as the kernel leaves one (arguments, the environment
+  as it is at that moment, the process's auxiliary vector with the made-up program's entries),
+  loads libc, gives the thread glibc's control block, runs libc's initializers and comes back.
+
+From then on the calling thread has two thread pointers, ca's and glibc's, and is the only one
+that may load foreign libraries or call into them:
+
+| | |
+|---|---|
+| `foreign_library::make(name, binding)` | `dlopen(name, RTLD_NOW)`, `RTLD_GLOBAL` with `foreign_binding::global`; searched as the host does, `ld.so.cache` included; the report carries `dlerror`'s text |
+| `find(name)`, `find_as<T>(name)` | `dlsym` |
+| `cleanup()` | `dlclose` |
+| `foreign_call(function, arguments...)` | sets glibc's thread pointer, calls, sets ca's back; any signature the C calling convention passes, variadic ones and arguments on the stack included |
+| `foreign_callable()` | whether the calling thread is that thread |
+| `foreign_section::make()`, `cleanup()` | blocks the signals once for every call in between |
+
+What to know:
+
+- One thread. `foreign_call` traps on any other, `make` fails there with
+  `errc::not_permitted`. Pick the thread before the first `make`: the one that draws. When it
+  ends, foreign code is out of reach for good.
+- Signals are blocked during a call (all but 32 and 33, glibc's own) and delivered when it
+  returns: a handler of ca's never runs under glibc's thread pointer. Threads the library
+  starts inherit the blocked mask, so a signal sent to the process only reaches ca's threads.
+  That is two `rt_sigprocmask` per call, most of its cost; the switch itself is `wrfsbase`
+  where the kernel allows it (`AT_HWCAP2`), two `arch_prctl` elsewhere. Code making many
+  calls in a row (a frame's drawing) opens a `dl::foreign_section` around them: the signals
+  are blocked once, until its `cleanup()`, and each call is the two switches alone.
+- No callbacks: foreign code must not be handed a ca function to call, it would run under
+  glibc's thread pointer, where ca's `thread_local` variables are glibc's memory. A callback
+  written without any (no `thread_local`, no ca call that fails, no stack protector) is the
+  caller's risk.
+- Two C libraries in one process: glibc has its own heap (free what it allocates with its
+  `free`, found with `find`), its own streams and its own environment, a snapshot: later
+  `sys::setenv` calls are not seen by it.
+- At the program's exit (`sys::exit`, the end of `main`), on that thread, the libraries'
+  finalizers run and glibc's streams are flushed, as its `exit` would; not on another thread,
+  nor with `sys::exit_immediately`.
+- A child made by `sys::fork` or `sys::posix_spawn` skips glibc's fork handlers: harmless when
+  it execs at once.
+- `ca::trace::symbolizer` does not see foreign objects: their frames show as addresses.
+- glibc 2.34 or later (`dlopen` in `libc.so.6`), x86-64 Linux. A loader that cannot start a
+  program at all (no `libc.so.6` beside it) ends the process with its own message, as it would
+  at a program's start. On a thread ca started rather than the main one, the kernel must offer
+  `PR_GET_TID_ADDRESS` (the word `thread::join` waits on is saved and restored around the
+  start), else `errc::not_supported`.
+
+```c++
+#include "ca/dl.hpp"
+#include "ca/report.hpp"
+
+auto main(void) -> int {
+	auto math = ca::dl::foreign_library::make("libm.so.6");
+	if (!math)
+		return math.error().cleanup() ? 1 : 2;
+	const auto power = math->find_as<double(double, double)>("pow");
+	const double result = power ? ca::dl::foreign_call(*power, 2.0, 10.0) : 0.0;
+	return math->cleanup() && result == 1024.0 ? 0 : 3;
 }
 ```

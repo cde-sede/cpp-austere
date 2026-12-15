@@ -365,7 +365,7 @@ static auto parse_tzif(const ca::u8* const data, const ca::usz size, ca::sys::im
 	return true;
 }
 
-static auto release(ca::sys::impl::loaded_zone& zone) noexcept -> void {
+static auto free_zone(ca::sys::impl::loaded_zone& zone) noexcept -> void {
 
 	if (zone._mapping.size() != 0U)
 		static_cast<void>(ca::sys::munmap(zone._mapping));
@@ -402,7 +402,7 @@ static auto read_zone(const char* const name, ca::sys::impl::loaded_zone& zone, 
 	const bool read = size != 0U && parse_tzif(reinterpret_cast<const ca::u8*>(buffer->data()), size, zone);
 	static_cast<void>(ca::sys::munmap(*buffer));
 	if (!read) {
-		release(zone);
+		free_zone(zone);
 		return false;
 	}
 	if (file != nullptr) {
@@ -430,7 +430,7 @@ static auto default_transitions(ca::sys::impl::loaded_zone& zone) noexcept -> vo
 	if (!read_zone("posixrules", rules, nullptr))
 		return;
 	if (rules._types < 2U) {
-		release(rules);
+		free_zone(rules);
 		return;
 	}
 	ca::i32 rule_standard = 0;
@@ -463,7 +463,7 @@ static auto default_transitions(ca::sys::impl::loaded_zone& zone) noexcept -> vo
 
 static auto load(const char* const tz, ca::sys::impl::loaded_zone& zone, ca::sys::impl::zone_file& file) noexcept -> void {
 
-	release(zone);
+	free_zone(zone);
 	file._valid = false;
 	const char* name = tz == nullptr ? "/etc/localtime" : tz;
 	if (*name == ':')

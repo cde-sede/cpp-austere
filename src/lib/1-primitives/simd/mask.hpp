@@ -46,28 +46,28 @@ namespace ca::simd {
 
 				private:
 
-					// -- private types ------------------------------------------
+					// -- private types --------------------------------------
 
 					using self = typename ca::simd::mask<N>::iterator;
 
 
 				private:
 
-					// -- private members ----------------------------------------
+					// -- private members ------------------------------------
 
 					word _rest;
 
 
 				public:
 
-					// -- public lifecycle ---------------------------------------
+					// -- public lifecycle -----------------------------------
 
 					constexpr explicit iterator(const word rest) noexcept
 					: _rest{rest} {
 					}
 
 
-					// -- element access -----------------------------------------
+					// -- element access -------------------------------------
 
 					/* @DOC The current lane. */
 					[[nodiscard, gnu::always_inline]] constexpr auto operator*(void) const noexcept -> ca::usz {
@@ -75,7 +75,7 @@ namespace ca::simd {
 					}
 
 
-					// -- methods ------------------------------------------------
+					// -- methods --------------------------------------------
 
 					[[gnu::always_inline]] constexpr auto operator++(void) noexcept -> self& {
 

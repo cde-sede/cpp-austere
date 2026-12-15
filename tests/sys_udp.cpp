@@ -16,7 +16,7 @@ static_assert(ca::sys::ipv4_endpoint{192, 168, 1, 20, 9000}.address() == 0xC0A80
 static_assert(ca::sys::ipv4_endpoint{192, 168, 1, 20, 9000}.octet(3U) == 20U);
 static_assert(ca::sys::ipv4_endpoint::loopback(7U) == ca::sys::ipv4_endpoint{127, 0, 0, 1, 7U});
 static_assert(ca::sys::impl::from_sockaddr(ca::sys::impl::to_sockaddr(ca::sys::ipv4_endpoint{10, 1, 2, 3, 0xABCDU})) == ca::sys::ipv4_endpoint{10, 1, 2, 3, 0xABCDU});
-static_assert(ca::sys::impl::to_sockaddr(ca::sys::ipv4_endpoint{10, 1, 2, 3, 0xABCDU}).port[0] == 0xABU);
+static_assert(ca::sys::impl::to_sockaddr(ca::sys::ipv4_endpoint{10, 1, 2, 3, 0xABCDU})._port[0] == 0xABU);
 
 namespace {
 
@@ -68,17 +68,17 @@ auto main(void) -> int {
 	}
 	ca::byte buffer[3];
 	auto cut = ca::sys::receive_from(*server, buffer);
-	if (!cut || cut->size != 3U || !cut->truncated || buffer[2] != 3U || cut->from.address() != 0x7F000001U || cut->from.port() == 0U)
+	if (!cut || cut->size() != 3U || !cut->truncated() || buffer[2] != 3U || cut->from().address() != 0x7F000001U || cut->from().port() == 0U)
 		return finish(7);
 	ca::byte whole[64];
 	auto second = ca::sys::receive_from(*server, whole);
-	if (!second || second->size != 5U || second->truncated || whole[4] != 1U)
+	if (!second || second->size() != 5U || second->truncated() || whole[4] != 1U)
 		return finish(8);
 	auto client_address = ca::sys::local_endpoint(*client);
-	if (!client_address || !(second->from.port() == client_address->port()))
+	if (!client_address || !(second->from().port() == client_address->port()))
 		return finish(9);
 	auto third = ca::sys::receive_from(*server, whole);
-	if (!third || third->size != 5U || third->truncated || whole[4] != 2U)
+	if (!third || third->size() != 5U || third->truncated() || whole[4] != 2U)
 		return finish(10);
 	auto odd = ca::sys::udp_socket(ca::fs::create_t::OPEN_VALUE);
 	if (odd) {

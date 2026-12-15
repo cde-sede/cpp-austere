@@ -8,7 +8,21 @@
 #include <fcntl.h>
 
 
-constinit const ca::elf::auxiliary_entry* ca::syscall::impl::auxiliary_vector = nullptr;
+namespace ca {
+
+
+	namespace syscall {
+
+
+		namespace impl {
+
+			constinit const ca::elf::auxiliary_entry* auxiliary_vector = nullptr;
+
+		} // namespace impl
+
+	} // namespace syscall
+
+} // namespace ca
 
 [[nodiscard]] auto ca::syscall::auxiliary(const ca::u64 type) noexcept -> ca::optional<ca::u64> {
 

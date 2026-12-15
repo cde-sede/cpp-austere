@@ -25,7 +25,7 @@ namespace ca {
 			/* @DOC What a reactor keeps of a ca::io::timer: its deadline, its place in the reactor's
 			   pairing heap (first child, next sibling, and the previous sibling or, for a first
 			   child, the parent) and how to call the timer. A copy is not scheduled. */
-			class timer_node {
+			class timer_node { // final: ignore
 
 
 				private:

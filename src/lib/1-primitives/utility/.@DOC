@@ -9,6 +9,7 @@ The `<utility>` basics, without the standard library:
 | `ca::addressof(x)` | the address of x, ignoring an overloaded `operator&` |
 | `ca::declval<T>()` | a T&& in unevaluated contexts (decltype, requires) |
 | `ca::initializer_list<E>` | what a braced list `{1, 2, 3}` binds to |
+| `ca_offset_of(T, member)` | offsetof: member's byte offset in the standard-layout T, a constant |
 
 `ca::exchange` is the idiom of every move constructor in ca: take the other object's members
 and leave it empty in one expression.
@@ -62,6 +63,29 @@ auto main(void) -> int {
 `initializer_list` is the one name ca defines in namespace std: the compiler looks up
 `std::initializer_list` by that exact name when it sees a braced list, so it is laid out as
 libstdc++ and libc++ lay it out, and used as `ca::initializer_list`.
+
+`ca_offset_of(T, member)` is the one macro here: a member is a name, which no function takes.
+It is what code at the system boundary checks a structure's layout with, against a C header's
+or the kernel's.
+
+```c++
+#include "ca/integers.hpp"
+#include "ca/utility.hpp"
+
+struct record final {
+	ca::u32 _kind;
+	ca::u16 _length;
+	char _name[10];
+};
+
+static_assert(ca_offset_of(record, _kind) == 0U);
+static_assert(ca_offset_of(record, _length) == 4U);
+static_assert(ca_offset_of(record, _name) == 6U);
+
+auto main(void) -> int {
+	return 0;
+}
+```
 
 `type_key.hpp` gives `ca::impl::type_key<T>`, an address unique to T in the whole program:
 type identity without RTTI, used where a context must recognize the error type it is given.

@@ -43,8 +43,8 @@ namespace ca {
 		   When both are ready, on_readable runs first, and on_writable only if
 		   on_readable left it watched. A copy of a watcher is not watched; unwatch one before
 		   destroying it. */
-		template <typename Self>
-		class watcher : public ca::io::impl::watch_node { // final: ignore
+		template <typename Self> // final: ignore
+		class watcher : public ca::io::impl::watch_node {
 
 
 			private:
@@ -53,6 +53,24 @@ namespace ca {
 
 				using self = ca::io::watcher<Self>;
 
+
+			public:
+
+				// -- public lifecycle ---------------------------------------
+
+				constexpr watcher(void) noexcept
+				: ca::io::impl::watch_node{&self::_dispatch_to} {
+				}
+
+				constexpr watcher(const self&) noexcept = default;
+
+
+				// -- assignment operators -----------------------------------
+
+				constexpr auto operator=(const self&) noexcept -> self& = default;
+
+
+			private:
 
 				// -- private methods ----------------------------------------
 
@@ -81,22 +99,6 @@ namespace ca {
 							handler.on_writable(r);
 					}
 				}
-
-
-			public:
-
-				// -- public lifecycle ---------------------------------------
-
-				constexpr watcher(void) noexcept
-				: ca::io::impl::watch_node{&self::_dispatch_to} {
-				}
-
-				constexpr watcher(const self&) noexcept = default;
-
-
-				// -- assignment operators -----------------------------------
-
-				constexpr auto operator=(const self&) noexcept -> self& = default;
 
 		}; // class watcher
 

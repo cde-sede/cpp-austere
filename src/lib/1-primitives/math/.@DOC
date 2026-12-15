@@ -21,6 +21,28 @@ fmod, remainder, remquo, sqrt, floor, ceil, trunc, round, roundeven, rint, nearb
 lround, fmin, fmax, fdim, fma (float and double), ldexp, scalbn, scalbln, frexp, modf, logb,
 ilogb and nextafter (impl/exact; Linux x86-64).
 
+The classification macros of C are constexpr templates over float, double and long double,
+one builtin each, needing nothing at run time (no `ca_math_exact_available` gate): `isnan`,
+`isinf`, `isfinite`, `isnormal`, `issubnormal`, `iszero`, `issignaling`, `signbit`,
+`fpclassify` (a `ca::math::fp_category`), and the comparisons that raise no invalid for a quiet
+NaN, `isgreater`, `isgreaterequal`, `isless`, `islessequal`, `islessgreater`, `isunordered`.
+clang evaluates neither signbit nor the comparisons at compile time, so there they are
+copysign and the plain operators, which give the same answers.
+
+```c++
+#include "ca/limits.hpp"
+#include "ca/math.hpp"
+
+constexpr double nan = ca::limits<double>::quiet_nan();
+
+static_assert(ca::math::isnan(nan) && !ca::math::issignaling(nan));
+static_assert(ca::math::issignaling(ca::limits<float>::signaling_nan()));
+static_assert(ca::math::signbit(-0.0) && !ca::math::signbit(0.0));
+static_assert(ca::math::fpclassify(ca::limits<double>::min() / 2.0) == ca::math::fp_category::subnormal);
+static_assert(ca::math::isunordered(nan, 1.0) && !ca::math::islessgreater(nan, 1.0));
+static_assert(ca::math::isless(-1.0L, 0.0L) && ca::math::isinf(-ca::limits<long double>::infinity()));
+```
+
 Special operands follow C23 Annex F: `pow(x, 0)` is 1 even for a NaN x, `atan2(+0, -0)` is pi,
 `sinpi(-3)` is -0, `tanpi(0.5)` is +inf. Exact results come out exact, in every rounding mode:
 `exp10(23)` is the double nearest 10^23, `pow(9, 0.5)` is 3, `cbrt(-27)` is -3,

@@ -4,7 +4,11 @@
 #define ca_include_debug_hpp
 
 #include "1-primitives/debug/assume.hpp"
+#include "1-primitives/debug/crash.hpp"
+#include "1-primitives/debug/expect.hpp"
+#include "1-primitives/debug/expect_with_probability.hpp"
 #include "1-primitives/debug/is_constant_folded.hpp"
+#include "1-primitives/debug/return_address.hpp"
 #include "1-primitives/debug/trap.hpp"
 #include "1-primitives/debug/unreachable.hpp"
 

@@ -89,7 +89,7 @@
    | unaligned data: aligned(1) on  | wrapper structs        |               |           |           |
    | a typedef is lost in templates |                        |               |           |           |
    |--------------------------------|------------------------|---------------|-----------|-----------|
-   | clang's loop stored through    | unlink() keeps two     | 4 KiB +1/+3   | 1.6       | 1.0       |
+   | clang's loop stored through    | bump() keeps two     | 4 KiB +1/+3   | 1.6       | 1.0       |
    | base + index; indexed stores   | pointers               |               |           |           |
    | cannot use Intel's port 7      |                        |               |           |           |
    |--------------------------------|------------------------|---------------|-----------|-----------|
@@ -225,7 +225,7 @@ template <ca::usz N>
 /* Hides both cursors from the optimizer, so clang keeps two pointers instead of one index:
    indexed stores cannot use the store address port on Intel and contend with the loads. */
 template <typename T, typename U>
-[[gnu::always_inline]] static inline auto unlink(T*& a, U*& b) noexcept -> void {
+[[gnu::always_inline]] static inline auto bump(T*& a, U*& b) noexcept -> void {
 	asm("" : "+r"(a), "+r"(b));
 }
 
@@ -249,7 +249,7 @@ template <ca::usz N>
 		store_aligned<vector>(to + N, v1);
 		store_aligned<vector>(to + 2U * N, v2);
 		store_aligned<vector>(to + 3U * N, v3);
-		unlink(to, from);
+		bump(to, from);
 	}
 }
 
@@ -293,7 +293,7 @@ template <ca::usz N>
 		store_block<N>(to, x);
 		to += 4U * N;
 		from += 4U * N;
-		unlink(to, from);
+		bump(to, from);
 		if (to + 8U * N >= stop) {
 			store_block<N>(to, y);
 			store_block<N>(to + 4U * N, z);
@@ -303,7 +303,7 @@ template <ca::usz N>
 		store_block<N>(to, y);
 		to += 4U * N;
 		from += 4U * N;
-		unlink(to, from);
+		bump(to, from);
 		if (to + 8U * N >= stop) {
 			store_block<N>(to, z);
 			store_block<N>(to + 4U * N, x);
@@ -313,7 +313,7 @@ template <ca::usz N>
 		store_block<N>(to, z);
 		to += 4U * N;
 		from += 4U * N;
-		unlink(to, from);
+		bump(to, from);
 	}
 	to += 8U * N;
 	from += 8U * N;
@@ -366,7 +366,7 @@ template <ca::usz N>
 		store_aligned<vector>(at + N, v1);
 		store_aligned<vector>(at + 2U * N, v2);
 		store_aligned<vector>(at + 3U * N, v3);
-		unlink(at, source);
+		bump(at, source);
 	}
 	store<vector>(to, h0);
 	store<vector>(to + N, h1);

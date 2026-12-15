@@ -29,6 +29,7 @@ namespace {
 
 	/* reported's size as epoll's maxevents, capped as the kernel caps it. */
 	[[nodiscard]] constexpr auto to_count(const ca::usz size) noexcept -> int {
+
 		constexpr ca::usz most = 0x7FFFFFFFU / sizeof(ca::sys::epoll_event);
 		return static_cast<int>(size > most ? most : size);
 	}

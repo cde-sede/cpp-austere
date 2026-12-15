@@ -100,5 +100,34 @@ auto main(void) -> int {
 }
 ```
 
+### Alignment, code and the thread pointer
+
+`assume_aligned<N>(p)` returns p, which the optimizer then takes as aligned to N bytes, so loads
+and stores through it may use aligned vector instructions (undefined when p is not). It is
+constexpr: at compile time it returns p unchanged. `clear_instruction_cache(begin, end)` makes
+instructions just written to that range the ones executed, for generated or patched code;
+nothing on x86-64, whose instruction fetch follows stores. `impl::thread_pointer()` is the
+base of the thread's static thread-local block (x86-64 `%fs`), for the code that lays out TLS.
+
+```c++
+#include "ca/memory.hpp"
+
+alignas(32) static float samples[64];
+
+static auto total(const float* const values) noexcept -> float {
+	const float* const aligned = ca::assume_aligned<32U>(values);
+	float sum = 0.0F;
+	for (int i = 0; i < 64; ++i)
+		sum += aligned[i];
+	return sum;
+}
+
+auto main(void) -> int {
+	for (int i = 0; i < 64; ++i)
+		samples[i] = 0.5F;
+	return total(samples) == 32.0F ? 0 : 1;
+}
+```
+
 `max_alignment` is the alignment `malloc` and `operator new` guarantee, `alignof(max_align_t)`,
 taken from the compiler and checked against `<stddef.h>` when the library builds.

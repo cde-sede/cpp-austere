@@ -1,4 +1,5 @@
 #include "1-primitives/config/platform.hpp"
+#include "1-primitives/utility/offset_of.hpp"
 #include "3-system/io/impl/terminal_layout.hpp"
 
 #if ca_platform(linux)
@@ -54,12 +55,12 @@ auto ca::sys::impl::terminal_layout::to_native(const ca::sys::terminal_settings&
 
 #if ca_platform(linux)
 	static_assert(sizeof(ca::sys::terminal_settings) == sizeof(::termios) && alignof(ca::sys::terminal_settings) == alignof(::termios));
-	static_assert(__builtin_offsetof(ca::sys::terminal_settings, _input) == __builtin_offsetof(::termios, c_iflag));
-	static_assert(__builtin_offsetof(ca::sys::terminal_settings, _output) == __builtin_offsetof(::termios, c_oflag));
-	static_assert(__builtin_offsetof(ca::sys::terminal_settings, _control) == __builtin_offsetof(::termios, c_cflag));
-	static_assert(__builtin_offsetof(ca::sys::terminal_settings, _local) == __builtin_offsetof(::termios, c_lflag));
-	static_assert(__builtin_offsetof(ca::sys::terminal_settings, _line) == __builtin_offsetof(::termios, c_line));
-	static_assert(__builtin_offsetof(ca::sys::terminal_settings, _characters) == __builtin_offsetof(::termios, c_cc));
+	static_assert(ca_offset_of(ca::sys::terminal_settings, _input) == ca_offset_of(::termios, c_iflag));
+	static_assert(ca_offset_of(ca::sys::terminal_settings, _output) == ca_offset_of(::termios, c_oflag));
+	static_assert(ca_offset_of(ca::sys::terminal_settings, _control) == ca_offset_of(::termios, c_cflag));
+	static_assert(ca_offset_of(ca::sys::terminal_settings, _local) == ca_offset_of(::termios, c_lflag));
+	static_assert(ca_offset_of(ca::sys::terminal_settings, _line) == ca_offset_of(::termios, c_line));
+	static_assert(ca_offset_of(ca::sys::terminal_settings, _characters) == ca_offset_of(::termios, c_cc));
 #endif
 	auto& to = *static_cast<::termios*>(native);
 	to.c_iflag = settings._input;

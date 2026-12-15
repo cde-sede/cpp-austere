@@ -69,7 +69,7 @@ static constexpr ca::usz PAGE = 4096U;
 
 /* Hides the cursor from the optimizer, which otherwise keeps a base and an index: an indexed
    memory operand of a VEX instruction is unlaminated on Intel, one more uop per load. */
-[[gnu::always_inline]] static inline auto unlink(const char*& at) noexcept -> void {
+[[gnu::always_inline]] static inline auto bump(const char*& at) noexcept -> void {
 	asm("" : "+r"(at));
 }
 
@@ -227,7 +227,7 @@ template <typename V>
 		const V high = least_at(at + 3U * n, load<V>(at + 2U * n));
 		any = matches(least(low, high), zero);
 		at += 4U * n;
-		unlink(at);
+		bump(at);
 	} while (any == 0U);
 	at -= 4U * n;
 	const ca::u64 m0 = byte_mask(equal_at(at, zero));
@@ -276,7 +276,7 @@ template <typename V>
 			const ca::usz index = first_of<n>(byte_mask(e0), byte_mask(e1), byte_mask(e2), byte_mask(e3));
 			return const_cast<char*>(at + index);
 		}
-		unlink(at);
+		bump(at);
 	}
 	const ca::usz left = static_cast<ca::usz>(end - at);
 	const ca::u64 first = byte_mask(equal_at(at, needle));

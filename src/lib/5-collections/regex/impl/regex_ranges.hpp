@@ -54,27 +54,27 @@ namespace ca {
 		/* @DOC Heapsort by first point: in place, O(n log n), no allocation. */
 		constexpr auto regex_sort_ranges(ca::impl::regex_range* const data, const ca::usz count) noexcept -> void {
 
-			const auto swap = [data](const ca::usz left, const ca::usz right) noexcept -> void {
+			const auto swap_at = [data](const ca::usz left, const ca::usz right) noexcept -> void {
 
 				const ca::impl::regex_range held = data[left];
 				 data[left] = data[right];
 				data[right] = held;
 			};
-			const auto sift = [data, &swap](ca::usz root, const ca::usz end) noexcept -> void {
+			const auto sift = [data, &swap_at](ca::usz root, const ca::usz end) noexcept -> void {
 				while (2U * root + 1U < end) {
 					ca::usz child = 2U * root + 1U;
 					if (child + 1U < end && ca::impl::regex_range_before(data[child], data[child + 1U]))
 						++child;
 					if (!ca::impl::regex_range_before(data[root], data[child]))
 						return;
-					swap(root, child);
+					swap_at(root, child);
 					root = child;
 				}
 			};
 			for (ca::usz i = count / 2U; i != 0U; --i)
 				sift(i - 1U, count);
 			for (ca::usz end = count; end > 1U; --end) {
-				swap(0U, end - 1U);
+				swap_at(0U, end - 1U);
 				sift(0U, end - 1U);
 			}
 		}

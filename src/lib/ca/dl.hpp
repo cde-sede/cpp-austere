@@ -3,6 +3,10 @@
 #ifndef ca_include_dl_hpp
 #define ca_include_dl_hpp
 
+#include "6-resources/dl/foreign_call.hpp"
+#include "6-resources/dl/foreign_callable.hpp"
+#include "6-resources/dl/foreign_library.hpp"
+#include "6-resources/dl/foreign_section.hpp"
 #include "6-resources/dl/library.hpp"
 
 #endif // ca_include_dl_hpp

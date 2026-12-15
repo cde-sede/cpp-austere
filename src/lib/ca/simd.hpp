@@ -3,6 +3,7 @@
 #ifndef ca_include_simd_hpp
 #define ca_include_simd_hpp
 
+#include "1-primitives/simd/convert.hpp"
 #include "1-primitives/simd/load.hpp"
 #include "1-primitives/simd/load_aligned.hpp"
 #include "1-primitives/simd/mask_of.hpp"

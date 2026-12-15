@@ -7,6 +7,7 @@
    both are here, and neither returns. */
 
 #include "1-primitives/config/sanitizer.hpp"
+#include "1-primitives/debug/crash.hpp"
 #include "1-primitives/debug/frame_address.hpp"
 #include "1-primitives/debug/recovery.hpp"
 #include "1-primitives/debug/source_location.hpp"
@@ -86,7 +87,7 @@ namespace {
 		append(m, where._column);
 		append(m, "\n");
 		static_cast<void>(ca::sys::write_all(2, ca::span<const ca::byte>{m._bytes, m._size}));
-		__builtin_trap();
+		ca::crash();
 	}
 
 	[[noreturn, gnu::cold, ca_no_sanitize(undefined)]] auto undefined(const void* const data, const char* const check) noexcept -> void {

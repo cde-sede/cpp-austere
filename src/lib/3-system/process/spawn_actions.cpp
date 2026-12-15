@@ -1,3 +1,4 @@
+#include "1-primitives/utility/offset_of.hpp"
 #include "2-vocabulary/error.hpp"
 #include "2-vocabulary/failure.hpp"
 #include "3-system/error/errc.hpp"
@@ -19,7 +20,7 @@ namespace ca {
 					using self = ca::sys::impl::spawn_actions_layout;
 					static_assert(sizeof(ca::sys::spawn_actions::_storage) == sizeof(::posix_spawn_file_actions_t));
 					static_assert(alignof(void*) == alignof(::posix_spawn_file_actions_t));
-					static_assert(__builtin_offsetof(ca::sys::spawn_actions, _storage) == 0U);
+					static_assert(ca_offset_of(ca::sys::spawn_actions, _storage) == 0U);
 			}; // struct spawn_actions_layout
 
 		} // namespace impl

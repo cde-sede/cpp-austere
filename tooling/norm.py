@@ -114,6 +114,9 @@ INIT_SAME_LINE = re.compile(r'\)\s*(?:noexcept\s*(?:\([^()]*\))?\s*)?:(?!:)\s*[A
 LAYER_DIR = re.compile(r'(\d+)-([^/\\]+)$')
 INCLUDE = re.compile(r'\s*#\s*include\s*([<"])([^>"]*)[>"]')
 TEMPLATE_HEAD = re.compile(r'(?<![\w.:>])template\s*<')
+BUILTIN = (r'\b(?:__builtin_\w+|__atomic_\w+|__sync_\w+|__has_builtin|__is_\w+|__has_(?:trivial|nothrow)_\w+'
+	r'|__has_virtual_destructor|__has_unique_object_representations|__reference_\w+|__remove_\w+'
+	r'|__add_\w+|__make_\w+|__underlying_type|__decay|__type_pack_element)\b')
 
 # -- lexing ------------------------------------------------------------------
 
@@ -783,6 +786,8 @@ rule('no-std', ERROR, Line, 'std:: is banned', banned(r'\bstd\s*::'))
 rule('no-exceptions', ERROR, Line, '`{token}`: exceptions are banned', banned(r'\b(throw|try|catch)\b'))
 rule('no-rtti', ERROR, Line, '`{token}`: RTTI is banned', banned(r'\b(dynamic_cast|typeid)\b'))
 rule('using-namespace', ERROR, Line, '`using namespace` is banned', banned(r'\busing\s+namespace\b'))
+rule('builtin-layer', ERROR, Line, '`{token}`: compiler builtins only in layer 1; call its wrapper, adding one there',
+	lambda l, c, found=banned(BUILTIN): found(l, c) if c.layout.layer not in (None, 1) else None)
 rule('literal-suffix', ERROR, Line, 'literal `{literal}`: uppercase suffix',
 	lambda l, c: [at(l.li, m.start(), literal=m.group()) for m in LITERAL.finditer(l.code)
 		if m.group(1) != m.group(1).upper()])

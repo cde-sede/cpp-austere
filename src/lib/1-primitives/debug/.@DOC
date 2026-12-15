@@ -3,9 +3,11 @@ How code says that something cannot or must not happen, and where it is written.
 | Name | Use |
 |---|---|
 | `ca::trap(reason)` | stop here: a broken invariant, an out-of-bounds index, an absent value read |
+| `ca::crash()` | stop the program here, no context consulted: a smashed stack, a corrupt runtime |
 | `ca::assume(cond)` | promise the optimizer cond holds; undefined if it does not |
 | `ca::unreachable()` | promise this point is never reached; undefined if it is |
 | `ca::is_constant_folded(v)` | whether the optimizer proved v constant at this call site |
+| `ca_expect(v, e)`, `ca_expect_with_probability(v, e, p)` | v, usually (or with probability p) equal to e: branch weights |
 | `ca::source_location` | file, function and line of a call, for error traces |
 
 ### Traps and contexts
@@ -42,12 +44,19 @@ The reason must outlive the context, so it is a string literal. The frames betwe
 the context are left without running destructors: what they owned leaks. Traps are for bugs,
 not for expected failures, which return `ca::result`.
 
+`ca::crash()` is the illegal instruction alone: no context is asked, nothing runs after it,
+not even a read of thread-local storage. It is for states where running a context's `leave`
+or resuming at one would be worse than stopping: the stack protector's failure, a runtime
+structure found corrupt.
+
 The machinery is `recovery.hpp`: each context pushes an `impl::recovery` point (a
 `__builtin_setjmp` buffer and the context's callbacks) on a per-thread list. `ca::trap` runs in
 two phases (`impl::raise`): it asks each point from the innermost outward for a `ca::verdict`
 while the trapping frames are still alive, runs the `leave` of every context passed, then jumps
-to the one that took it; with no taker, it stops right at the trap. Nothing below layer 4
-manipulates the list.
+to the one that took it; with no taker, it stops right at the trap. The jump's two ends are
+here too: `impl::enter_recovery` sets a point and runs a body (`__builtin_setjmp`),
+`impl::recover` lands back on it (`__builtin_longjmp`). Nothing below layer 4 calls them or
+otherwise manipulates the list.
 
 ### Optimizer hints
 
@@ -81,6 +90,26 @@ static_assert(corners(shape::square) == 4);
 `is_constant_folded(v)` is `__builtin_constant_p`, forced inline so the answer belongs to the
 caller after inlining: a function can pick a branch-free path for a constant argument and a
 general one otherwise. It is always false at -O0.
+
+`ca_expect(v, e)` is v, which the optimizer takes as usually equal to e;
+`ca_expect_with_probability(v, e, p)` gives the odds, a constant from 0 to 1. Both are macros:
+clang drops the hint of a builtin called through a function before that function is inlined.
+On a branch `[[likely]]` and `[[unlikely]]` say what ca_expect says; the probability form is the
+one that can say 0.5, a branch no predictor should count on.
+
+```c++
+#include "ca/debug.hpp"
+
+static auto classify(const int byte) noexcept -> int {
+	if (ca_expect(byte < 0x80, 1))
+		return 1;
+	return ca_expect_with_probability(byte >= 0xC0, 1, 0.5) ? 2 : 3;
+}
+
+auto main(void) -> int {
+	return classify('a') == 1 && classify(0xC3) == 2 && classify(0x80) == 3 ? 0 : 1;
+}
+```
 
 ### Source locations
 

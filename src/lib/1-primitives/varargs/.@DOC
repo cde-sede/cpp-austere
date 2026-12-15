@@ -1,0 +1,44 @@
+The arguments of a C-style variadic function (`...`), for what must have that shape: a
+function C code calls with a printf-like signature, a callback a foreign library expects.
+ca's own variadic code uses parameter packs instead, which keep the types.
+
+`ca::va_list` holds the position in the arguments. `ca_va_start(list, last)` starts it after
+`last`, the function's last named parameter, and `ca_va_end(list)` ends it in the same
+function: both are macros, since they work on the frame of the function they are written in
+(gcc refuses to inline any function that ends a list). `ca::va_arg<T>(list)` reads the next
+argument and `ca::va_copy(to, from)` starts a second list where the first one is, to read the
+rest twice.
+
+```c++
+#include "ca/varargs.hpp"
+
+static auto sum(const int count, ca::va_list list) noexcept -> long {
+	long total = 0;
+	for (int i = 0; i < count; ++i)
+		total += ca::va_arg<int>(list);
+	return total;
+}
+
+static auto sum_twice(const int count, ...) noexcept -> long {
+	ca::va_list list;
+	ca_va_start(list, count);
+	ca::va_list again;
+	ca::va_copy(again, list);
+	const long total = sum(count, list) + sum(count, again);
+	ca_va_end(again);
+	ca_va_end(list);
+	return total;
+}
+
+auto main(void) -> int {
+	return sum_twice(3, 1, 2, 3) == 12 ? 0 : 1;
+}
+```
+
+A `ca::va_list` passed to another function, as `sum` gets it, has another type on x86-64,
+where va_list is an array: the parameter is the pointer it decays to. `va_arg` and `va_copy`
+take either. The callee's reads advance the caller's list, as C's do.
+
+`va_arg` takes only what a call passes unconverted: `bool`, the character types, `short` and
+`float` arrive as `int`, `unsigned` or `double`, so asking for one of them does not compile.
+Reading a type other than the one passed, or past the last argument, is undefined.

@@ -214,7 +214,7 @@ namespace ca {
 					ca::usz at = static_cast<ca::usz>(hash >> 7U) & groups;
 					for (ca::usz step = 1U;; ++step) {
 						const group control{_control + (at << group::SHIFT)};
-						for (typename group::bits match = control.match(tag); match != 0U; match &= match - 1U) {
+						for (typename group::mask_type match = control.match(tag); match != 0U; match &= match - 1U) {
 							Slot* const slot = _slots + (at << group::SHIFT) + group::first(match);
 							if (ca::impl::key_view(self::key_of(*slot)) == key) [[likely]]
 								return slot;
@@ -236,13 +236,13 @@ namespace ca {
 					ca::usz free = self::_none;
 					for (ca::usz step = 1U;; ++step) {
 						const group control{_control + (at << group::SHIFT)};
-						for (typename group::bits match = control.match(tag); match != 0U; match &= match - 1U) {
+						for (typename group::mask_type match = control.match(tag); match != 0U; match &= match - 1U) {
 							const ca::usz index = (at << group::SHIFT) + group::first(match);
 							if (ca::impl::key_view(self::key_of(_slots[index])) == key) [[likely]]
 								return place{index, tag, true};
 						}
 						if (free == self::_none) {
-							const typename group::bits open = control.match_free();
+							const typename group::mask_type open = control.match_free();
 							if (open != 0U)
 								free = (at << group::SHIFT) + group::first(open);
 						}
@@ -287,7 +287,7 @@ namespace ca {
 					const ca::usz capacity = this->capacity();
 					while (from < capacity) {
 						const ca::usz base = from & ~(group::WIDTH - 1U);
-						const typename group::bits full = group::from(group{_control + base}.match_full(), from - base);
+						const typename group::mask_type full = group::from(group{_control + base}.match_full(), from - base);
 						if (full != 0U)
 							return base + group::first(full);
 						from = base + group::WIDTH;
@@ -460,7 +460,7 @@ namespace ca {
 					const ca::usz groups = mask >> group::SHIFT;
 					ca::usz at = static_cast<ca::usz>(hash >> 7U) & groups;
 					for (ca::usz step = 1U;; ++step) {
-						const typename group::bits open = group{control + (at << group::SHIFT)}.match_free();
+						const typename group::mask_type open = group{control + (at << group::SHIFT)}.match_free();
 						if (open != 0U)
 							return (at << group::SHIFT) + group::first(open);
 						at = (at + step) & groups;
@@ -474,7 +474,7 @@ namespace ca {
 					if (!block)
 						return block.propagate();
 					for (ca::usz base = 0U; base < capacity; base += group::WIDTH) {
-						for (typename group::bits full = group{control + base}.match_full(); full != 0U; full &= full - 1U) {
+						for (typename group::mask_type full = group{control + base}.match_full(); full != 0U; full &= full - 1U) {
 							Slot* const from = slots + base + group::first(full);
 							const ca::u64 hash = ca::hash(ca::impl::key_view(self::key_of(*from)));
 							const ca::usz index = self::_free_slot(block->_control, into - 1U, hash);

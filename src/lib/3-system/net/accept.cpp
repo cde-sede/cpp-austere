@@ -27,13 +27,13 @@
 	return static_cast<int>(*taken);
 #else
 	int peer{-1};
-	do
+	do {
 #	if ca_platform(linux)
 		peer = ::accept4(fd, nullptr, nullptr, flags);
 #	else
 		peer = ::accept(fd, nullptr, nullptr);
 #	endif
-	while (peer == -1 && errno == EINTR);
+	} while (peer == -1 && errno == EINTR);
 	if (peer == -1) [[unlikely]]
 		return ca::failure{ca::sys::impl::libc_error()};
 #	if !ca_platform(linux)

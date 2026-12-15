@@ -1,3 +1,4 @@
+#include "1-primitives/utility/offset_of.hpp"
 #include "3-system/elf/auxiliary_entry.hpp"
 #include "3-system/elf/dynamic_entry.hpp"
 #include "3-system/elf/file_header.hpp"
@@ -10,63 +11,63 @@
 
 
 static_assert(sizeof(ca::elf::file_header) == sizeof(Elf64_Ehdr) && alignof(ca::elf::file_header) == alignof(Elf64_Ehdr));
-static_assert(__builtin_offsetof(ca::elf::file_header, _identity) == __builtin_offsetof(Elf64_Ehdr, e_ident));
-static_assert(__builtin_offsetof(ca::elf::file_header, _type) == __builtin_offsetof(Elf64_Ehdr, e_type));
-static_assert(__builtin_offsetof(ca::elf::file_header, _machine) == __builtin_offsetof(Elf64_Ehdr, e_machine));
-static_assert(__builtin_offsetof(ca::elf::file_header, _version) == __builtin_offsetof(Elf64_Ehdr, e_version));
-static_assert(__builtin_offsetof(ca::elf::file_header, _entry) == __builtin_offsetof(Elf64_Ehdr, e_entry));
-static_assert(__builtin_offsetof(ca::elf::file_header, _segments_offset) == __builtin_offsetof(Elf64_Ehdr, e_phoff));
-static_assert(__builtin_offsetof(ca::elf::file_header, _sections_offset) == __builtin_offsetof(Elf64_Ehdr, e_shoff));
-static_assert(__builtin_offsetof(ca::elf::file_header, _flags) == __builtin_offsetof(Elf64_Ehdr, e_flags));
-static_assert(__builtin_offsetof(ca::elf::file_header, _header_size) == __builtin_offsetof(Elf64_Ehdr, e_ehsize));
-static_assert(__builtin_offsetof(ca::elf::file_header, _segment_size) == __builtin_offsetof(Elf64_Ehdr, e_phentsize));
-static_assert(__builtin_offsetof(ca::elf::file_header, _segment_count) == __builtin_offsetof(Elf64_Ehdr, e_phnum));
-static_assert(__builtin_offsetof(ca::elf::file_header, _section_size) == __builtin_offsetof(Elf64_Ehdr, e_shentsize));
-static_assert(__builtin_offsetof(ca::elf::file_header, _section_count) == __builtin_offsetof(Elf64_Ehdr, e_shnum));
-static_assert(__builtin_offsetof(ca::elf::file_header, _section_names) == __builtin_offsetof(Elf64_Ehdr, e_shstrndx));
+static_assert(ca_offset_of(ca::elf::file_header, _identity) == ca_offset_of(Elf64_Ehdr, e_ident));
+static_assert(ca_offset_of(ca::elf::file_header, _type) == ca_offset_of(Elf64_Ehdr, e_type));
+static_assert(ca_offset_of(ca::elf::file_header, _machine) == ca_offset_of(Elf64_Ehdr, e_machine));
+static_assert(ca_offset_of(ca::elf::file_header, _version) == ca_offset_of(Elf64_Ehdr, e_version));
+static_assert(ca_offset_of(ca::elf::file_header, _entry) == ca_offset_of(Elf64_Ehdr, e_entry));
+static_assert(ca_offset_of(ca::elf::file_header, _segments_offset) == ca_offset_of(Elf64_Ehdr, e_phoff));
+static_assert(ca_offset_of(ca::elf::file_header, _sections_offset) == ca_offset_of(Elf64_Ehdr, e_shoff));
+static_assert(ca_offset_of(ca::elf::file_header, _flags) == ca_offset_of(Elf64_Ehdr, e_flags));
+static_assert(ca_offset_of(ca::elf::file_header, _header_size) == ca_offset_of(Elf64_Ehdr, e_ehsize));
+static_assert(ca_offset_of(ca::elf::file_header, _segment_size) == ca_offset_of(Elf64_Ehdr, e_phentsize));
+static_assert(ca_offset_of(ca::elf::file_header, _segment_count) == ca_offset_of(Elf64_Ehdr, e_phnum));
+static_assert(ca_offset_of(ca::elf::file_header, _section_size) == ca_offset_of(Elf64_Ehdr, e_shentsize));
+static_assert(ca_offset_of(ca::elf::file_header, _section_count) == ca_offset_of(Elf64_Ehdr, e_shnum));
+static_assert(ca_offset_of(ca::elf::file_header, _section_names) == ca_offset_of(Elf64_Ehdr, e_shstrndx));
 
 static_assert(sizeof(ca::elf::program_header) == sizeof(Elf64_Phdr) && alignof(ca::elf::program_header) == alignof(Elf64_Phdr));
-static_assert(__builtin_offsetof(ca::elf::program_header, _type) == __builtin_offsetof(Elf64_Phdr, p_type));
-static_assert(__builtin_offsetof(ca::elf::program_header, _flags) == __builtin_offsetof(Elf64_Phdr, p_flags));
-static_assert(__builtin_offsetof(ca::elf::program_header, _offset) == __builtin_offsetof(Elf64_Phdr, p_offset));
-static_assert(__builtin_offsetof(ca::elf::program_header, _address) == __builtin_offsetof(Elf64_Phdr, p_vaddr));
-static_assert(__builtin_offsetof(ca::elf::program_header, _physical) == __builtin_offsetof(Elf64_Phdr, p_paddr));
-static_assert(__builtin_offsetof(ca::elf::program_header, _file_size) == __builtin_offsetof(Elf64_Phdr, p_filesz));
-static_assert(__builtin_offsetof(ca::elf::program_header, _memory_size) == __builtin_offsetof(Elf64_Phdr, p_memsz));
-static_assert(__builtin_offsetof(ca::elf::program_header, _align) == __builtin_offsetof(Elf64_Phdr, p_align));
+static_assert(ca_offset_of(ca::elf::program_header, _type) == ca_offset_of(Elf64_Phdr, p_type));
+static_assert(ca_offset_of(ca::elf::program_header, _flags) == ca_offset_of(Elf64_Phdr, p_flags));
+static_assert(ca_offset_of(ca::elf::program_header, _offset) == ca_offset_of(Elf64_Phdr, p_offset));
+static_assert(ca_offset_of(ca::elf::program_header, _address) == ca_offset_of(Elf64_Phdr, p_vaddr));
+static_assert(ca_offset_of(ca::elf::program_header, _physical) == ca_offset_of(Elf64_Phdr, p_paddr));
+static_assert(ca_offset_of(ca::elf::program_header, _file_size) == ca_offset_of(Elf64_Phdr, p_filesz));
+static_assert(ca_offset_of(ca::elf::program_header, _memory_size) == ca_offset_of(Elf64_Phdr, p_memsz));
+static_assert(ca_offset_of(ca::elf::program_header, _align) == ca_offset_of(Elf64_Phdr, p_align));
 
 static_assert(sizeof(ca::elf::section_header) == sizeof(Elf64_Shdr) && alignof(ca::elf::section_header) == alignof(Elf64_Shdr));
-static_assert(__builtin_offsetof(ca::elf::section_header, _name) == __builtin_offsetof(Elf64_Shdr, sh_name));
-static_assert(__builtin_offsetof(ca::elf::section_header, _type) == __builtin_offsetof(Elf64_Shdr, sh_type));
-static_assert(__builtin_offsetof(ca::elf::section_header, _flags) == __builtin_offsetof(Elf64_Shdr, sh_flags));
-static_assert(__builtin_offsetof(ca::elf::section_header, _address) == __builtin_offsetof(Elf64_Shdr, sh_addr));
-static_assert(__builtin_offsetof(ca::elf::section_header, _offset) == __builtin_offsetof(Elf64_Shdr, sh_offset));
-static_assert(__builtin_offsetof(ca::elf::section_header, _size) == __builtin_offsetof(Elf64_Shdr, sh_size));
-static_assert(__builtin_offsetof(ca::elf::section_header, _link) == __builtin_offsetof(Elf64_Shdr, sh_link));
-static_assert(__builtin_offsetof(ca::elf::section_header, _info) == __builtin_offsetof(Elf64_Shdr, sh_info));
-static_assert(__builtin_offsetof(ca::elf::section_header, _align) == __builtin_offsetof(Elf64_Shdr, sh_addralign));
-static_assert(__builtin_offsetof(ca::elf::section_header, _entry_size) == __builtin_offsetof(Elf64_Shdr, sh_entsize));
+static_assert(ca_offset_of(ca::elf::section_header, _name) == ca_offset_of(Elf64_Shdr, sh_name));
+static_assert(ca_offset_of(ca::elf::section_header, _type) == ca_offset_of(Elf64_Shdr, sh_type));
+static_assert(ca_offset_of(ca::elf::section_header, _flags) == ca_offset_of(Elf64_Shdr, sh_flags));
+static_assert(ca_offset_of(ca::elf::section_header, _address) == ca_offset_of(Elf64_Shdr, sh_addr));
+static_assert(ca_offset_of(ca::elf::section_header, _offset) == ca_offset_of(Elf64_Shdr, sh_offset));
+static_assert(ca_offset_of(ca::elf::section_header, _size) == ca_offset_of(Elf64_Shdr, sh_size));
+static_assert(ca_offset_of(ca::elf::section_header, _link) == ca_offset_of(Elf64_Shdr, sh_link));
+static_assert(ca_offset_of(ca::elf::section_header, _info) == ca_offset_of(Elf64_Shdr, sh_info));
+static_assert(ca_offset_of(ca::elf::section_header, _align) == ca_offset_of(Elf64_Shdr, sh_addralign));
+static_assert(ca_offset_of(ca::elf::section_header, _entry_size) == ca_offset_of(Elf64_Shdr, sh_entsize));
 
 static_assert(sizeof(ca::elf::symbol) == sizeof(Elf64_Sym) && alignof(ca::elf::symbol) == alignof(Elf64_Sym));
-static_assert(__builtin_offsetof(ca::elf::symbol, _name) == __builtin_offsetof(Elf64_Sym, st_name));
-static_assert(__builtin_offsetof(ca::elf::symbol, _info) == __builtin_offsetof(Elf64_Sym, st_info));
-static_assert(__builtin_offsetof(ca::elf::symbol, _other) == __builtin_offsetof(Elf64_Sym, st_other));
-static_assert(__builtin_offsetof(ca::elf::symbol, _section) == __builtin_offsetof(Elf64_Sym, st_shndx));
-static_assert(__builtin_offsetof(ca::elf::symbol, _value) == __builtin_offsetof(Elf64_Sym, st_value));
-static_assert(__builtin_offsetof(ca::elf::symbol, _size) == __builtin_offsetof(Elf64_Sym, st_size));
+static_assert(ca_offset_of(ca::elf::symbol, _name) == ca_offset_of(Elf64_Sym, st_name));
+static_assert(ca_offset_of(ca::elf::symbol, _info) == ca_offset_of(Elf64_Sym, st_info));
+static_assert(ca_offset_of(ca::elf::symbol, _other) == ca_offset_of(Elf64_Sym, st_other));
+static_assert(ca_offset_of(ca::elf::symbol, _section) == ca_offset_of(Elf64_Sym, st_shndx));
+static_assert(ca_offset_of(ca::elf::symbol, _value) == ca_offset_of(Elf64_Sym, st_value));
+static_assert(ca_offset_of(ca::elf::symbol, _size) == ca_offset_of(Elf64_Sym, st_size));
 
 static_assert(sizeof(ca::elf::dynamic_entry) == sizeof(Elf64_Dyn) && alignof(ca::elf::dynamic_entry) == alignof(Elf64_Dyn));
-static_assert(__builtin_offsetof(ca::elf::dynamic_entry, _tag) == __builtin_offsetof(Elf64_Dyn, d_tag));
-static_assert(__builtin_offsetof(ca::elf::dynamic_entry, _value) == __builtin_offsetof(Elf64_Dyn, d_un));
+static_assert(ca_offset_of(ca::elf::dynamic_entry, _tag) == ca_offset_of(Elf64_Dyn, d_tag));
+static_assert(ca_offset_of(ca::elf::dynamic_entry, _value) == ca_offset_of(Elf64_Dyn, d_un));
 
 static_assert(sizeof(ca::elf::relocation) == sizeof(Elf64_Rela) && alignof(ca::elf::relocation) == alignof(Elf64_Rela));
-static_assert(__builtin_offsetof(ca::elf::relocation, _offset) == __builtin_offsetof(Elf64_Rela, r_offset));
-static_assert(__builtin_offsetof(ca::elf::relocation, _info) == __builtin_offsetof(Elf64_Rela, r_info));
-static_assert(__builtin_offsetof(ca::elf::relocation, _addend) == __builtin_offsetof(Elf64_Rela, r_addend));
+static_assert(ca_offset_of(ca::elf::relocation, _offset) == ca_offset_of(Elf64_Rela, r_offset));
+static_assert(ca_offset_of(ca::elf::relocation, _info) == ca_offset_of(Elf64_Rela, r_info));
+static_assert(ca_offset_of(ca::elf::relocation, _addend) == ca_offset_of(Elf64_Rela, r_addend));
 
 static_assert(sizeof(ca::elf::auxiliary_entry) == sizeof(Elf64_auxv_t) && alignof(ca::elf::auxiliary_entry) == alignof(Elf64_auxv_t));
-static_assert(__builtin_offsetof(ca::elf::auxiliary_entry, _type) == __builtin_offsetof(Elf64_auxv_t, a_type));
-static_assert(__builtin_offsetof(ca::elf::auxiliary_entry, _value) == __builtin_offsetof(Elf64_auxv_t, a_un));
+static_assert(ca_offset_of(ca::elf::auxiliary_entry, _type) == ca_offset_of(Elf64_auxv_t, a_type));
+static_assert(ca_offset_of(ca::elf::auxiliary_entry, _value) == ca_offset_of(Elf64_auxv_t, a_un));
 
 static_assert(ca::elf::identity::size == EI_NIDENT);
 static_assert(ca::elf::identity::class_index == EI_CLASS);

@@ -7,6 +7,7 @@
 #include "1-primitives/utility/declval.hpp"
 #include "1-primitives/utility/exchange.hpp"
 #include "1-primitives/utility/initializer_list.hpp"
+#include "1-primitives/utility/offset_of.hpp"
 #include "1-primitives/utility/swap.hpp"
 #include "1-primitives/utility/type_key.hpp"
 

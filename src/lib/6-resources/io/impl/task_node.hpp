@@ -23,7 +23,7 @@ namespace ca {
 
 			/* @DOC What a reactor keeps of a ca::io::task: its link in the reactor's lock-free stack of
 			   posted tasks, whether it is in it, and how to call the task. A copy is not posted. */
-			class task_node {
+			class task_node { // final: ignore
 
 
 				private:

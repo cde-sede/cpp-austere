@@ -1,4 +1,4 @@
-#ifndef ca_primitives_integers_bits_hpp
+#ifndef ca_primitives_integers_bits_hpp // one-entity-extra: ignore
 #define ca_primitives_integers_bits_hpp
 
 #include "1-primitives/integers/byte.hpp"
@@ -15,6 +15,7 @@ namespace ca {
 	namespace impl {
 
 		consteval auto count_byte_bits(void) noexcept -> ca::usz {
+
 			ca::usz n = 0U;
 			for (ca::byte b = 1U; b != 0U; b = static_cast<ca::byte>(b << 1U))
 				++n;

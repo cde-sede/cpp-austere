@@ -3,6 +3,8 @@
 #ifndef ca_include_memory_hpp
 #define ca_include_memory_hpp
 
+#include "1-primitives/memory/assume_aligned.hpp"
+#include "1-primitives/memory/clear_instruction_cache.hpp"
 #include "1-primitives/memory/compare_bytes.hpp"
 #include "1-primitives/memory/compare_units.hpp"
 #include "1-primitives/memory/copy_construct_n.hpp"
@@ -15,6 +17,7 @@
 #include "1-primitives/memory/relocate_n.hpp"
 #include "1-primitives/memory/relocate_overlapping_n.hpp"
 #include "1-primitives/memory/string_length.hpp"
+#include "1-primitives/memory/thread_pointer.hpp"
 #include "3-system/memory/madvise.hpp"
 #include "3-system/memory/mmap_anonymous.hpp"
 #include "3-system/memory/mmap_anonymous_fixed.hpp"

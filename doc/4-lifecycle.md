@@ -558,7 +558,7 @@ ca::context_manager from callables, the state in what they capture: enter(args..
 
 `is_context_error<E>` admits the error types a context may fail with: `ca::error`, or a type made from one through `E::of(error)` (as `ca::report` is) or a constructor.
 
-`enter_recovery` is the function that calls `__builtin_setjmp`. It is `gnu::noipa` on gcc: when the body never returns normally, gcc's interprocedural analysis would otherwise conclude that the landing path is the only exit and drop the body's stores before a trap, which the caller then would not see. Clang only needs it out of line.
+The point is entered through layer 1's `impl::enter_recovery`, the function that calls `__builtin_setjmp` (its `__builtin_longjmp` counterpart, `impl::recover`, sits beside it). It is `gnu::noipa` on gcc: when the body never returns normally, gcc's interprocedural analysis would otherwise conclude that the landing path is the only exit and drop the body's stores before a trap, which the caller then would not see. Clang only needs it out of line.
 
 ## `impl/run_context.hpp`
 
@@ -572,20 +572,6 @@ concept is_context_error = ca::is_same<E, ca::error>
 ```
 
 Whether a context can fail with E: E is ca::error, or made from one by E::of(error) (ca::report) or a constructor.
-
-### function `impl::ca_compiler`
-
-```c++
-        template <typename F>
-#if ca_compiler(gcc)
-        [[gnu::noipa, ca_no_sanitize(address)]]
-#else
-        [[gnu::noinline, ca_no_sanitize(address)]]
-#endif
-        auto enter_recovery(ca::impl::recovery& point, F& body) noexcept -> bool;
-```
-
-Sets point, makes it the thread's innermost, runs body; true when a trap came back to point. Opaque to gcc's interprocedural analysis: when body never returns normally, gcc would otherwise take the landing path for the only exit and assume body's stores never reach the caller. Not instrumented by ASan: its frame cleanup, run again when the trap lands back here, writes the shadow of frames the jump already left.
 
 ### function `impl::traced_error`
 

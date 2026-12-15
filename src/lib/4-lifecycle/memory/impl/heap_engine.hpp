@@ -51,8 +51,8 @@ namespace ca {
 				}
 
 				template <typename Heap>
-				[[gnu::always_inline]] static auto settle(typename Heap::span_type* const span) noexcept -> void {
-					Heap::_settle(span);
+				[[gnu::always_inline]] static auto settle(typename Heap::span_type* const slab) noexcept -> void {
+					Heap::_settle(slab);
 				}
 		}; // struct heap_access
 
@@ -69,7 +69,7 @@ namespace ca {
 					using pages    = typename Heap::pages_type;
 					using geometry = typename Heap::geometry_type;
 					using binding  = typename Heap::binding_type;
-					using span     = typename Heap::span_type;
+					using slab     = typename Heap::span_type;
 					using state    = typename Heap::state_type;
 
 					static constexpr ca::usz CARVE_BYTES = 4096U;
@@ -83,7 +83,7 @@ namespace ca {
 					static constinit inline ca::atomic<ca::usz>  _large_blocks{0U};
 					static constinit inline ca::atomic<ca::usz>  _large_bytes{0U};
 
-					[[nodiscard]] static constexpr auto empty_span(void) noexcept -> span* {
+					[[nodiscard]] static constexpr auto empty_span(void) noexcept -> slab* {
 						return ca::impl::heap_access::empty_span<Heap>();
 					}
 
@@ -99,15 +99,15 @@ namespace ca {
 					static auto lock(void) noexcept -> void;
 					static auto unlock(void) noexcept -> void;
 
-					[[nodiscard]] static auto base_of(span* target) noexcept -> char*;
-					static auto link_front(state* heap, span* target) noexcept -> void;
-					static auto unlink(state* heap, span* target) noexcept -> void;
-					static auto release(state* heap, span* target) noexcept -> void;
-					[[nodiscard]] static auto fresh_span(state* heap, ca::u32 index) noexcept -> ca::result<span*>;
-					static auto collect(span* target, void* list) noexcept -> void;
-					[[nodiscard]] static auto carve(span* target) noexcept -> bool;
-					static auto local_free(span* target, void* block) noexcept -> void;
-					static auto remote_free(span* target, void* block) noexcept -> void;
+					[[nodiscard]] static auto base_of(slab* target) noexcept -> char*;
+					static auto link_front(state* heap, slab* target) noexcept -> void;
+					static auto unlink(state* heap, slab* target) noexcept -> void;
+					static auto release(state* heap, slab* target) noexcept -> void;
+					[[nodiscard]] static auto fresh_span(state* heap, ca::u32 index) noexcept -> ca::result<slab*>;
+					static auto collect(slab* target, void* list) noexcept -> void;
+					[[nodiscard]] static auto carve(slab* target) noexcept -> bool;
+					static auto local_free(slab* target, void* block) noexcept -> void;
+					static auto remote_free(slab* target, void* block) noexcept -> void;
 					static auto take_pending(state* heap) noexcept -> void;
 					[[nodiscard]] static auto allocate_from(state* heap, ca::u32 index) noexcept -> ca::result<ca::allocation>;
 
@@ -138,7 +138,7 @@ namespace ca {
 		return index;
 	}
 
-	/* @DOC The value of a span's remote list once its owner found it exhausted. */
+	/* @DOC The value of a slab's remote list once its owner found it exhausted. */
 	template <typename Heap>
 	[[nodiscard]] auto ca::impl::heap_engine<Heap>::full_mark(void) noexcept -> void* {
 		return reinterpret_cast<void*>(ca::usz{1U});
@@ -198,17 +198,17 @@ namespace ca {
 
 	// -- SPANS --------------------------------------------------------------
 
-	/* @DOC The first byte of target's span. */
+	/* @DOC The first byte of target's slab. */
 	template <typename Heap>
-	[[nodiscard]] auto ca::impl::heap_engine<Heap>::base_of(span* const target) noexcept -> char* {
+	[[nodiscard]] auto ca::impl::heap_engine<Heap>::base_of(slab* const target) noexcept -> char* {
 		return reinterpret_cast<char*>(target) - ca::impl::heap_span_header<geometry>;
 	}
 
 	/* @DOC Puts target first in its class's queue. */
 	template <typename Heap>
-	auto ca::impl::heap_engine<Heap>::link_front(state* const heap, span* const target) noexcept -> void {
+	auto ca::impl::heap_engine<Heap>::link_front(state* const heap, slab* const target) noexcept -> void {
 
-		span*& first = heap->_queues._spans[target->_class];
+		slab*& first = heap->_queues._spans[target->_class];
 		target->_previous = nullptr;
 		    target->_next = first == self::empty_span() ? nullptr : first;
 		if (target->_next != nullptr)
@@ -218,7 +218,7 @@ namespace ca {
 
 	/* @DOC Takes target out of its class's queue. */
 	template <typename Heap>
-	auto ca::impl::heap_engine<Heap>::unlink(state* const heap, span* const target) noexcept -> void {
+	auto ca::impl::heap_engine<Heap>::unlink(state* const heap, slab* const target) noexcept -> void {
 
 		if (target->_previous != nullptr)
 			target->_previous->_next = target->_next;
@@ -230,10 +230,10 @@ namespace ca {
 		target->_previous = nullptr;
 	}
 
-	/* @DOC An emptied span: kept as a spare while there is room, its blocks poisoned, else back to
+	/* @DOC An emptied slab: kept as a spare while there is room, its blocks poisoned, else back to
 	   pages, unpoisoned for whoever maps the range next. */
 	template <typename Heap>
-	auto ca::impl::heap_engine<Heap>::release(state* const heap, span* const target) noexcept -> void {
+	auto ca::impl::heap_engine<Heap>::release(state* const heap, slab* const target) noexcept -> void {
 
 		heap->_counters.remove_span(target->_class);
 		if (heap->_spare_count < geometry::SPARE_SPANS) {
@@ -247,10 +247,10 @@ namespace ca {
 		pages{}.deallocate(ca::allocation{self::base_of(target), geometry::SPAN_SIZE}, geometry::SPAN_SIZE);
 	}
 
-	/* @DOC A span for class index of heap: a spare, else new from pages, its marks cleared, its
+	/* @DOC A slab for class index of heap: a spare, else new from pages, its marks cleared, its
 	   blocks poisoned until carved. */
 	template <typename Heap>
-	[[nodiscard]] auto ca::impl::heap_engine<Heap>::fresh_span(state* const heap, const ca::u32 index) noexcept -> ca::result<span*> {
+	[[nodiscard]] auto ca::impl::heap_engine<Heap>::fresh_span(state* const heap, const ca::u32 index) noexcept -> ca::result<slab*> {
 
 		char* base = nullptr;
 		if (heap->_spare != nullptr) {
@@ -267,7 +267,7 @@ namespace ca {
 			if ((reinterpret_cast<ca::usz>(base) & (geometry::SPAN_SIZE - 1U)) != 0U) [[unlikely]]
 				ca::impl::heap_span_from_pages_misaligned();
 		}
-		span* const target = ca::construct_at(reinterpret_cast<span*>(base + ca::impl::heap_span_header<geometry>));
+		slab* const target = ca::construct_at(reinterpret_cast<slab*>(base + ca::impl::heap_span_header<geometry>));
 		if constexpr (geometry::CHECK_DOUBLE_FREE)
 			ca::fill_bytes(ca::impl::heap_marks_of<geometry>(target), 0U, ca::impl::heap_mark_words<geometry> * sizeof(ca::u64));
 		const ca::usz size = ca::impl::heap_class_size(index);
@@ -283,7 +283,7 @@ namespace ca {
 
 	/* @DOC Takes back list, blocks of target other heaps freed. */
 	template <typename Heap>
-	auto ca::impl::heap_engine<Heap>::collect(span* const target, void* const list) noexcept -> void {
+	auto ca::impl::heap_engine<Heap>::collect(slab* const target, void* const list) noexcept -> void {
 
 		ca::u32 count = 1U;
 		void* tail = list;
@@ -303,7 +303,7 @@ namespace ca {
 
 	/* @DOC Links a page of target's untouched blocks into its free list; false when none is left. */
 	template <typename Heap>
-	[[nodiscard]] auto ca::impl::heap_engine<Heap>::carve(span* const target) noexcept -> bool {
+	[[nodiscard]] auto ca::impl::heap_engine<Heap>::carve(slab* const target) noexcept -> bool {
 
 		char* const start = target->_unused;
 		if (start == target->_limit)
@@ -325,7 +325,7 @@ namespace ca {
 
 	/* @DOC Frees block into target, by its owner. */
 	template <typename Heap>
-	auto ca::impl::heap_engine<Heap>::local_free(span* const target, void* const block) noexcept -> void {
+	auto ca::impl::heap_engine<Heap>::local_free(slab* const target, void* const block) noexcept -> void {
 
 		if constexpr (geometry::CHECK_DOUBLE_FREE)
 			ca::impl::heap_unmark<geometry>(target, block);
@@ -339,9 +339,9 @@ namespace ca {
 			ca::impl::heap_access::settle<Heap>(target);
 	}
 
-	/* @DOC Frees block of target from another heap: onto the span's list, or its heap's once full. */
+	/* @DOC Frees block of target from another heap: onto the slab's list, or its heap's once full. */
 	template <typename Heap>
-	auto ca::impl::heap_engine<Heap>::remote_free(span* const target, void* const block) noexcept -> void {
+	auto ca::impl::heap_engine<Heap>::remote_free(slab* const target, void* const block) noexcept -> void {
 
 		ca::impl::poison_bytes(block, target->_size);
 		void* old = target->_remote.template load<ca::memory_order::relaxed>();
@@ -372,11 +372,11 @@ namespace ca {
 		}
 	}
 
-	/* @DOC A block of class index: remote frees, else carving, else the next span or a new one. */
+	/* @DOC A block of class index: remote frees, else carving, else the next slab or a new one. */
 	template <typename Heap>
 	[[nodiscard]] auto ca::impl::heap_engine<Heap>::allocate_from(state* const heap, const ca::u32 index) noexcept -> ca::result<ca::allocation> {
 		for (;;) {
-			span* const target = heap->_queues._spans[index];
+			slab* const target = heap->_queues._spans[index];
 			if (target != self::empty_span()) {
 				if (target->_free == nullptr) {
 					void* const remote = target->_remote.template exchange<ca::memory_order::acquire>(nullptr);
@@ -489,54 +489,54 @@ namespace ca {
 				engine::count_large(0U - ca::usz{1U}, 0U - engine::usable_size(block.size(), alignment));
 			return;
 		}
-		span_type* const span = ca::impl::heap_span_of<G>(block.data());
+		span_type* const slab = ca::impl::heap_span_of<G>(block.data());
 		if constexpr (ca_memory_poisoning)
 			self::_check_live(block);
 		if constexpr (ca_debug != 0)
-			self::_check(span, block, alignment);
+			self::_check(slab, block, alignment);
 		const auto pin = binding_type::pin();
-		if (span->_heap == binding_type::current())
-			engine::local_free(span, block.data());
+		if (slab->_heap == binding_type::current())
+			engine::local_free(slab, block.data());
 		else
-			engine::remote_free(span, block.data());
+			engine::remote_free(slab, block.data());
 		binding_type::unpin(pin);
 	}
 
-	/* @DOC After a free: a full span back in its queue, an emptied one released, the class's first
-	   span too once emptied and passed. */
+	/* @DOC After a free: a full slab back in its queue, an emptied one released, the class's first
+	   slab too once emptied and passed. */
 	template <ca::is_stateless_allocator Pages, ca::is_heap_geometry G, template <typename> typename Binding>
-	[[gnu::noinline]] auto ca::basic_heap<Pages, G, Binding>::_settle(span_type* const span) noexcept -> void {
+	[[gnu::noinline]] auto ca::basic_heap<Pages, G, Binding>::_settle(span_type* const slab) noexcept -> void {
 
 		using engine = ca::impl::heap_engine<self>;
-		state_type* const heap = span->_heap;
-		if (span->_remote.template load<ca::memory_order::relaxed>() == engine::full_mark()) {
-			span->_remote.template store<ca::memory_order::relaxed>(nullptr);
-			span_type* const first = heap->_queues._spans[span->_class];
-			engine::link_front(heap, span);
+		state_type* const heap = slab->_heap;
+		if (slab->_remote.template load<ca::memory_order::relaxed>() == engine::full_mark()) {
+			slab->_remote.template store<ca::memory_order::relaxed>(nullptr);
+			span_type* const first = heap->_queues._spans[slab->_class];
+			engine::link_front(heap, slab);
 			if (first != &self::_empty_span && first->_used == 0U) {
 				engine::unlink(heap, first);
 				engine::release(heap, first);
 			}
 			return;
 		}
-		if (span->_used == 0U && heap->_queues._spans[span->_class] != span) {
-			engine::unlink(heap, span);
-			engine::release(heap, span);
+		if (slab->_used == 0U && heap->_queues._spans[slab->_class] != slab) {
+			engine::unlink(heap, slab);
+			engine::release(heap, slab);
 		}
 	}
 
-	/* @DOC Debug: block starts a block of span, has its class, and is poisoned. */
+	/* @DOC Debug: block starts a block of slab, has its class, and is poisoned. */
 	template <ca::is_stateless_allocator Pages, ca::is_heap_geometry G, template <typename> typename Binding>
-	auto ca::basic_heap<Pages, G, Binding>::_check(const span_type* const span, const ca::allocation block, const ca::usz alignment) noexcept -> void {
+	auto ca::basic_heap<Pages, G, Binding>::_check(const span_type* const slab, const ca::allocation block, const ca::usz alignment) noexcept -> void {
 
 		using engine = ca::impl::heap_engine<self>;
 		char* const data = static_cast<char*>(block.data());
-		const char* const base = reinterpret_cast<const char*>(span) - ca::impl::heap_span_header<G>;
-		if (data >= span->_limit || static_cast<ca::usz>(data - base) % span->_size != 0U) [[unlikely]]
+		const char* const base = reinterpret_cast<const char*>(slab) - ca::impl::heap_span_header<G>;
+		if (data >= slab->_limit || static_cast<ca::usz>(data - base) % slab->_size != 0U) [[unlikely]]
 			ca::impl::heap_pointer_freed_is_no_heap_block();
-		if (span->_class != engine::class_for(block.size(), alignment)) [[unlikely]]
+		if (slab->_class != engine::class_for(block.size(), alignment)) [[unlikely]]
 			ca::impl::heap_block_freed_with_another_size_class();
-		ca::fill_bytes(data + sizeof(void*), engine::POISON_BYTE, span->_size - sizeof(void*));
+		ca::fill_bytes(data + sizeof(void*), engine::POISON_BYTE, slab->_size - sizeof(void*));
 	}
 
 	/* @DOC Under ca_memory_poisoning: block, small, is in use, its first byte not poisoned; else
@@ -587,9 +587,9 @@ namespace ca {
 			}
 		}
 		if (was_small && stays_small) {
-			const span_type* const span = ca::impl::heap_span_of<G>(block.data());
-			if (engine::class_for(size, alignment) == span->_class)
-				return ca::allocation{block.data(), span->_size};
+			const span_type* const slab = ca::impl::heap_span_of<G>(block.data());
+			if (engine::class_for(size, alignment) == slab->_class)
+				return ca::allocation{block.data(), slab->_size};
 		}
 		return ca::nullopt;
 	}
@@ -633,14 +633,14 @@ namespace ca {
 		using engine = ca::impl::heap_engine<self>;
 		const auto pin = binding_type::pin();
 		engine::take_pending(heap);
-		for (span_type* span : heap->_queues._spans)
-			while (span != &self::_empty_span && span != nullptr) {
-				span_type* const next = span->_next;
-				if (span->_used == 0U) {
-					engine::unlink(heap, span);
-					engine::release(heap, span);
+		for (span_type* slab : heap->_queues._spans)
+			while (slab != &self::_empty_span && slab != nullptr) {
+				span_type* const next = slab->_next;
+				if (slab->_used == 0U) {
+					engine::unlink(heap, slab);
+					engine::release(heap, slab);
 				}
-				span = next;
+				slab = next;
 			}
 		engine::lock();
 		heap->_next_idle = engine::_idle;

@@ -8225,6 +8225,14 @@ auto futex_wait(const ca::atomic<ca::u32>& word, ca::u32 expected) noexcept -> v
 
 Sleeps while word holds expected, until a futex_wake on it. Returns at once when it holds something else, and may return early (a signal, a stale wake): callers read word again in a loop. Process-private words only. Outside linux it yields once instead.
 
+### function `futex_wait`
+
+```c++
+auto futex_wait(ca::atomic_ref<ca::u32> word, ca::u32 expected) noexcept -> void;
+```
+
+The same on a word held elsewhere (an ABI's guard, a structure shared with C).
+
 ## `thread/futex_wait_until.hpp`
 
 ### function `futex_wait_until`
@@ -8244,6 +8252,14 @@ auto futex_wake(const ca::atomic<ca::u32>& word, ca::u32 count) noexcept -> void
 ```
 
 Wakes up to count threads sleeping in futex_wait on word; ca::limits\<u32>::max() wakes all. Always a syscall: skip it when no thread can be waiting.
+
+### function `futex_wake`
+
+```c++
+auto futex_wake(ca::atomic_ref<ca::u32> word, ca::u32 count) noexcept -> void;
+```
+
+The same on a word held elsewhere (an ABI's guard, a structure shared with C).
 
 ## `thread/thread.hpp`
 

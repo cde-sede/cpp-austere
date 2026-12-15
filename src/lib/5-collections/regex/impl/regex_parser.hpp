@@ -46,7 +46,7 @@ namespace ca {
 				using self = ca::impl::regex_parser<Sink>;
 				using kind = ca::regex_error::kind;
 
-				enum class item : ca::u8 {
+				enum class element : ca::u8 {
 					none,
 					atom,
 					look,
@@ -67,7 +67,7 @@ namespace ca {
 						ca::u32         _alternatives;
 						ca::u32         _capture;
 						ca::regex_flags _flags;
-						item            _item;
+						element            _item;
 
 				}; // struct frame
 
@@ -229,10 +229,10 @@ namespace ca {
 					         f._alternatives = 0U;
 					              f._capture = capture;
 					                f._flags = flags;
-					                 f._item = item::none;
+					                 f._item = element::none;
 				}
 
-				constexpr auto _append(const ca::u32 handle, const item what) noexcept -> void {
+				constexpr auto _append(const ca::u32 handle, const element what) noexcept -> void {
 
 					frame& f = _frames[_depth];
 					if (f._count == 0U) {
@@ -256,7 +256,7 @@ namespace ca {
 					else if (f._count > 1U)
 						branch = _sink.concat(f._first);
 					f._count = 0U;
-					 f._item = item::none;
+					 f._item = element::none;
 					return branch;
 				}
 
@@ -304,17 +304,17 @@ namespace ca {
 							return;
 						case '.':
 							++_at;
-							this->_append(_sink.any(this->_flags()), item::atom);
+							this->_append(_sink.any(this->_flags()), element::atom);
 							return;
 						case '^':
 							++_at;
 							this->_append(_sink.look(ca::impl::has_flag(this->_flags(), ca::regex_flags::multiline)
-								? ca::impl::regex_look::begin_line : ca::impl::regex_look::begin_text), item::look);
+								? ca::impl::regex_look::begin_line : ca::impl::regex_look::begin_text), element::look);
 							return;
 						case '$':
 							++_at;
 							this->_append(_sink.look(ca::impl::has_flag(this->_flags(), ca::regex_flags::multiline)
-								? ca::impl::regex_look::end_line : ca::impl::regex_look::end_text_or_newline), item::look);
+								? ca::impl::regex_look::end_line : ca::impl::regex_look::end_text_or_newline), element::look);
 							return;
 						case '\\':
 							this->_escape();
@@ -324,7 +324,7 @@ namespace ca {
 					}
 					const char32_t point = this->_decode();
 					if (!_failed)
-						this->_append(_sink.literal(point, this->_flags()), item::atom);
+						this->_append(_sink.literal(point, this->_flags()), element::atom);
 				}
 
 				constexpr auto _close_group(void) noexcept -> void {
@@ -339,7 +339,7 @@ namespace ca {
 					if (f._capture != 0U)
 						handle = _sink.group(handle, f._capture);
 					--_depth;
-					this->_append(handle, item::atom);
+					this->_append(handle, element::atom);
 				}
 
 				constexpr auto _push(const ca::usz open, const ca::u32 capture, const ca::regex_flags flags) noexcept -> void {
@@ -562,51 +562,51 @@ namespace ca {
 					const ca::usz start = _at;
 					const char c = _text[_at++];
 					ca::u32 min = 0U;
-					ca::u32 max = ca::impl::regex_infinite;
+					ca::u32 most = ca::impl::regex_infinite;
 					if (c == '+')
 						min = 1U;
 					else if (c == '?')
-						max = 1U;
+						most = 1U;
 					else if (c == '{') {
 						if (this->_peek() == '}') {
-							this->_append(_sink.literal(U'{', this->_flags()), item::atom);
+							this->_append(_sink.literal(U'{', this->_flags()), element::atom);
 							return;
 						}
 						const bool low = this->_number(min);
 						bool high = false;
 						if (this->_peek() == ',') {
 							++_at;
-							high = this->_number(max);
+							high = this->_number(most);
 							if (!high)
-								max = ca::impl::regex_infinite;
+								most = ca::impl::regex_infinite;
 						}
 						else {
-							  max = min;
+							 most = min;
 							 high = low;
 						}
 						if (this->_peek() != '}') {
 							_at = start + 1U;
-							this->_append(_sink.literal(U'{', this->_flags()), item::atom);
+							this->_append(_sink.literal(U'{', this->_flags()), element::atom);
 							return;
 						}
 						++_at;
 						if (!low)
 							min = 0U;
-						if (min > ca::impl::regex_max_repeat || (high && max > ca::impl::regex_max_repeat)) {
+						if (min > ca::impl::regex_max_repeat || (high && most > ca::impl::regex_max_repeat)) {
 							this->_fail(kind::repeat_too_large, start);
 							return;
 						}
-						if (high && max < min) {
+						if (high && most < min) {
 							this->_fail(kind::min_over_max, start);
 							return;
 						}
 					}
 					frame& f = _frames[_depth];
-					if (f._item == item::none || f._item == item::look) {
+					if (f._item == element::none || f._item == element::look) {
 						this->_fail(kind::nothing_to_repeat, start);
 						return;
 					}
-					if (f._item == item::repeated) {
+					if (f._item == element::repeated) {
 						this->_fail(kind::multiple_repeat, start);
 						return;
 					}
@@ -619,13 +619,13 @@ namespace ca {
 						this->_fail(kind::atomic, _at);
 						return;
 					}
-					const ca::u32 handle = _sink.repeat(f._last, min, max, greedy);
+					const ca::u32 handle = _sink.repeat(f._last, min, most, greedy);
 					if (f._before_last == ca::impl::regex_none)
 						f._first = handle;
 					else
 						_sink.link(f._before_last, handle);
 					f._last = handle;
-					f._item = item::repeated;
+					f._item = element::repeated;
 				}
 
 				[[nodiscard]] constexpr auto _hex(const ca::usz digits, const ca::usz start) noexcept -> char32_t {
@@ -788,19 +788,19 @@ namespace ca {
 					}
 					if (is_look) {
 						_at += 2U;
-						this->_append(_sink.look(look), item::look);
+						this->_append(_sink.look(look), element::look);
 						return;
 					}
 					set_item escaped{U'\0', ca::impl::regex_class::word, false, false};
 					if (!this->_escape_item(false, escaped))
 						return;
 					if (!escaped._named) {
-						this->_append(_sink.literal(escaped._point, this->_flags()), item::atom);
+						this->_append(_sink.literal(escaped._point, this->_flags()), element::atom);
 						return;
 					}
 					_sink.set_begin();
 					_sink.set_class(escaped._class, escaped._negated, this->_flags());
-					this->_append(_sink.set_end(false, this->_flags()), item::atom);
+					this->_append(_sink.set_end(false, this->_flags()), element::atom);
 				}
 
 				[[nodiscard]] constexpr auto _set_item(set_item& out) noexcept -> bool {
@@ -867,7 +867,7 @@ namespace ca {
 						}
 						_sink.set_range(first._point, last._point);
 					}
-					this->_append(_sink.set_end(negated, this->_flags()), item::atom);
+					this->_append(_sink.set_end(negated, this->_flags()), element::atom);
 				}
 
 		}; // class regex_parser

@@ -1,5 +1,6 @@
 #include "1-primitives/config/architecture.hpp"
 #include "1-primitives/config/platform.hpp"
+#include "1-primitives/utility/offset_of.hpp"
 #include "2-vocabulary/failure.hpp"
 #include "3-system/error/last_error.hpp"
 #include "3-system/io/poll.hpp"
@@ -20,9 +21,9 @@ namespace ca {
 			struct poll_layout final {
 					using self = ca::sys::impl::poll_layout;
 					static_assert(sizeof(ca::sys::poll_entry) == sizeof(::pollfd) && alignof(ca::sys::poll_entry) == alignof(::pollfd));
-					static_assert(__builtin_offsetof(ca::sys::poll_entry, _fd) == __builtin_offsetof(::pollfd, fd));
-					static_assert(__builtin_offsetof(ca::sys::poll_entry, _events) == __builtin_offsetof(::pollfd, events));
-					static_assert(__builtin_offsetof(ca::sys::poll_entry, _reported) == __builtin_offsetof(::pollfd, revents));
+					static_assert(ca_offset_of(ca::sys::poll_entry, _fd) == ca_offset_of(::pollfd, fd));
+					static_assert(ca_offset_of(ca::sys::poll_entry, _events) == ca_offset_of(::pollfd, events));
+					static_assert(ca_offset_of(ca::sys::poll_entry, _reported) == ca_offset_of(::pollfd, revents));
 			}; // struct poll_layout
 
 		} // namespace impl

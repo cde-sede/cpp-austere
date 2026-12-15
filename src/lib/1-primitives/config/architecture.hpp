@@ -32,7 +32,8 @@
 /* @DOC 1 if the code is built to use the instructions `feature`, else 0. `sse2`: 0 on another
    CPU, and on x86-64 under -mgeneral-regs-only or -mno-sse. `floats`, floating-point
    registers: 0 only in an integer-only build (x86-64 without SSE2, aarch64 under
-   -mgeneral-regs-only, riscv64 without F), 1 on another CPU. */
+   -mgeneral-regs-only, riscv64 without F), 1 on another CPU. `f16`, `f128`: the compiler
+   has the binary16 type `_Float16`, the binary128 type `__float128` (ca::f16, ca::f128). */
 #define ca_target_feature(feature) (ca_target_feature_impl_##feature())
 
 #if defined(__SSE2__)
@@ -49,6 +50,18 @@
 #	define ca_target_feature_impl_floats() 0
 #else
 #	define ca_target_feature_impl_floats() 1
+#endif
+
+#if defined(__FLT16_MANT_DIG__) && ca_target_feature_impl_floats()
+#	define ca_target_feature_impl_f16() 1
+#else
+#	define ca_target_feature_impl_f16() 0
+#endif
+
+#if defined(__SIZEOF_FLOAT128__) && ca_target_feature_impl_floats()
+#	define ca_target_feature_impl_f128() 1
+#else
+#	define ca_target_feature_impl_f128() 0
 #endif
 
 #endif // ca_primitives_config_architecture_hpp

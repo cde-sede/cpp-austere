@@ -29,14 +29,14 @@
 #else
 	struct iovec part{buffer.data(), buffer.size()};
 	struct msghdr message{};
-	message.msg_name = &address;
-	message.msg_iov = &part;
+	  message.msg_name = &address;
+	   message.msg_iov = &part;
 	message.msg_iovlen = 1;
 	ssize_t done{-1};
 	do {
 		message.msg_namelen = sizeof(address);
-		message.msg_flags = 0;
-		done = ::recvmsg(fd, &message, 0);
+		  message.msg_flags = 0;
+		               done = ::recvmsg(fd, &message, 0);
 	} while (done == -1 && errno == EINTR);
 	if (done == -1) [[unlikely]]
 		return ca::failure{ca::sys::impl::libc_error()};

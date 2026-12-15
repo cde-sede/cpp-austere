@@ -10,15 +10,15 @@
 using swar   = ca::impl::swar_group;
 using vector = ca::impl::vector_group;
 
-static auto slots(const swar::bits set) noexcept -> ca::u32 {
+static auto slots(const swar::mask_type set) noexcept -> ca::u32 {
 
 	ca::u32 lanes = 0U;
-	for (swar::bits rest = set; rest != 0U; rest &= rest - 1U)
+	for (swar::mask_type rest = set; rest != 0U; rest &= rest - 1U)
 		lanes |= 1U << swar::first(rest);
 	return lanes;
 }
 
-static auto slots(const vector::bits set) noexcept -> ca::u32 {
+static auto slots(const vector::mask_type set) noexcept -> ca::u32 {
 	return set;
 }
 

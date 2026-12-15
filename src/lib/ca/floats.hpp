@@ -3,6 +3,8 @@
 #ifndef ca_include_floats_hpp
 #define ca_include_floats_hpp
 
+#include "1-primitives/floats/f128.hpp"
+#include "1-primitives/floats/f16.hpp"
 #include "1-primitives/floats/f32.hpp"
 #include "1-primitives/floats/f64.hpp"
 

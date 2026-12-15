@@ -7,6 +7,7 @@
 
 #include "1-primitives/atomic/atomic.hpp"
 #include "1-primitives/atomic/memory_order.hpp"
+#include "1-primitives/atomic/spin_pause.hpp"
 #include "1-primitives/config/architecture.hpp"
 #include "1-primitives/config/platform.hpp"
 #include "1-primitives/integers/usz.hpp"
@@ -48,35 +49,35 @@ static ca::runtime::impl::exit_handler handlers[HANDLERS]; // file-state: ignore
 static ca::usz registered = 0U; // file-state: ignore
 static constinit ca::atomic<int> registering{0}; // file-state: ignore
 
-static auto lock(void) noexcept -> void {
-	while (registering.exchange<ca::memory_order::acquire>(1) != 0) {
-	}
+static auto lock_handlers(void) noexcept -> void {
+	while (registering.exchange<ca::memory_order::acquire>(1) != 0)
+		ca::spin_pause();
 }
 
-static auto unlock(void) noexcept -> void {
+static auto unlock_handlers(void) noexcept -> void {
 	registering.store<ca::memory_order::release>(0);
 }
 
 static auto add(ca::runtime::impl::exit_handler* const list, ca::usz& count, const ca::runtime::impl::exit_handler handler) noexcept -> int {
 
-	lock();
+	lock_handlers();
 	const bool room = count < HANDLERS;
 	if (room)
 		list[count++] = handler;
-	unlock();
+	unlock_handlers();
 	return room ? 0 : -1;
 }
 
 /* Runs the handlers of list in reverse, those they register too. */
 static auto run(ca::runtime::impl::exit_handler* const list, ca::usz& count) noexcept -> void {
 	for (;;) {
-		lock();
+		lock_handlers();
 		if (count == 0U) {
-			unlock();
+			unlock_handlers();
 			return;
 		}
 		const ca::runtime::impl::exit_handler handler = list[--count];
-		unlock();
+		unlock_handlers();
 		if (handler._plain != nullptr)
 			handler._plain();
 		else

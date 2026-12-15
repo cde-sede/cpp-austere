@@ -4,6 +4,7 @@
    the same way, a carry making the leading digit 2 as glibc does. %g picks its style from the
    %e exponent after rounding to the precision, then rounds again in that style, as C requires. */
 
+#include "1-primitives/bit/bit_cast.hpp"
 #include "1-primitives/config/architecture.hpp"
 #include "1-primitives/floats/impl/exact_decimal.hpp"
 #include "1-primitives/integers/i64.hpp"
@@ -147,7 +148,7 @@ auto ca::sys::format_float(const ca::span<char> buffer, const ca::f64 value, con
 	if (buffer.size() == 0U) [[unlikely]]
 		return 0U;
 	ca::sys::impl::float_sink sink{buffer.data(), buffer.size(), 0U};
-	const ca::u64 bits = __builtin_bit_cast(ca::u64, value);
+	const ca::u64 bits = ca::bit_cast<ca::u64>(value);
 	const bool negative = (bits >> 63U) != 0U;
 	const bool upper = conversion >= 'A' && conversion <= 'Z';
 	const char style = lower(conversion);

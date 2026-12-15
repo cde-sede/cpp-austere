@@ -10,17 +10,24 @@
 #endif
 
 
-auto ca::sys::futex_wait(const ca::atomic<ca::u32>& word, const ca::u32 expected) noexcept -> void {
+static auto wait_on(ca::u32* const address, const ca::u32 expected) noexcept -> void {
 
 #if ca_platform(linux)
-	ca::u32* const address = const_cast<ca::u32*>(reinterpret_cast<const ca::u32*>(&word));
 #	if ca_architecture(x86_64)
 	static_cast<void>(ca::syscall::futex(address, FUTEX_WAIT_PRIVATE, expected, nullptr, nullptr, 0));
 #	else
 	static_cast<void>(ca::syscall::invoke(SYS_futex, address, FUTEX_WAIT_PRIVATE, expected, nullptr, nullptr, 0));
 #	endif
 #else
-	if (word.load<ca::memory_order::relaxed>() == expected)
+	if (ca::atomic_ref<ca::u32>{*address}.load<ca::memory_order::relaxed>() == expected)
 		ca::sys::yield();
 #endif
+}
+
+auto ca::sys::futex_wait(const ca::atomic<ca::u32>& word, const ca::u32 expected) noexcept -> void {
+	wait_on(const_cast<ca::u32*>(reinterpret_cast<const ca::u32*>(&word)), expected);
+}
+
+auto ca::sys::futex_wait(const ca::atomic_ref<ca::u32> word, const ca::u32 expected) noexcept -> void {
+	wait_on(word.address(), expected);
 }

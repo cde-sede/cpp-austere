@@ -40,7 +40,7 @@ static constinit ca::atomic<ca::usz> cached_page_size{0U}; // file-state: ignore
 	return ca::span<ca::byte>{static_cast<ca::byte*>(data), size};
 }
 
-static auto release(void* const data, const ca::usz size) noexcept -> void {
+static auto return_pages(void* const data, const ca::usz size) noexcept -> void {
 
 	if (ca::sys::munmap(pages(data, size))) [[likely]]
 		return;
@@ -65,9 +65,9 @@ static auto release(void* const data, const ca::usz size) noexcept -> void {
 	const ca::usz head = start - base;
 	const ca::usz tail = span - head - size;
 	if (head != 0U)
-		release(mapped->data(), head);
+		return_pages(mapped->data(), head);
 	if (tail != 0U)
-		release(reinterpret_cast<void*>(start + size), tail);
+		return_pages(reinterpret_cast<void*>(start + size), tail);
 	return reinterpret_cast<void*>(start);
 }
 
@@ -82,7 +82,7 @@ static auto release(void* const data, const ca::usz size) noexcept -> void {
 	ca::copy_bytes(*moved, block.data(), ca::min(block.size(), size));
 	ca::usz old = block.size();
 	static_cast<void>(ca::align_up(old, page));
-	release(block.data(), old);
+	return_pages(block.data(), old);
 	return ca::allocation{*moved, bytes};
 }
 
@@ -110,7 +110,7 @@ auto ca::page_allocator::deallocate(const ca::allocation block, const ca::usz) c
 		return;
 	ca::usz bytes = block.size();
 	static_cast<void>(ca::align_up(bytes, page_size()));
-	release(block.data(), bytes);
+	return_pages(block.data(), bytes);
 }
 
 [[nodiscard]] auto ca::page_allocator::expand(const ca::allocation block, const ca::usz size, const ca::usz) const noexcept -> ca::optional<ca::allocation> {

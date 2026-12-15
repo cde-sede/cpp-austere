@@ -1,6 +1,8 @@
 #ifndef ca_primitives_debug_recovery_hpp
 #define ca_primitives_debug_recovery_hpp
 
+#include "1-primitives/config/compiler.hpp"
+#include "1-primitives/config/sanitizer.hpp"
 #include "1-primitives/debug/frame_address.hpp"
 #include "1-primitives/debug/source_location.hpp"
 #include "1-primitives/debug/verdict.hpp"
@@ -71,6 +73,27 @@ namespace ca {
 		/* @DOC The thread's innermost recovery point, nullptr outside every context, and while
 		   contexts decide on a trap or leave on its way: a trap there stops the program. */
 		inline constinit thread_local ca::impl::recovery* current_recovery{nullptr};
+
+		/* @DOC Sets point, makes it the thread's innermost, runs body; true when a trap came back
+		   to point (recover). Opaque to gcc's interprocedural analysis: when body never returns
+		   normally, gcc would otherwise take the landing path for the only exit and assume body's
+		   stores never reach the caller. Not instrumented by ASan: its frame cleanup, run again
+		   when the trap lands back here, writes the shadow of frames the jump already left. The
+		   caller restores current_recovery after; only contexts (layer 4) call it. */
+		template <typename F>
+#if ca_compiler(gcc)
+		[[gnu::noipa, ca_no_sanitize(address)]]
+#else
+		[[gnu::noinline, ca_no_sanitize(address)]]
+#endif
+		auto enter_recovery(ca::impl::recovery& point, F& body) noexcept -> bool {
+
+			if (__builtin_setjmp(point._buffer) != 0)
+				return true;
+			ca::impl::current_recovery = &point;
+			body();
+			return false;
+		}
 
 		/* @DOC Resumes at point, in the function that set it with __builtin_setjmp. A function of
 		   its own: __builtin_longjmp may not be called from the function that called

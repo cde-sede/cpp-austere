@@ -163,8 +163,8 @@ template <typename T>
 template <typename T>
 [[gnu::always_inline]] static inline auto field_of(const ca::impl::exact_math_bits<T> b) noexcept -> int {
 
-	using format = ca::impl::exact_math_format<T>;
-	return static_cast<int>(b >> format::MANTISSA & static_cast<ca::impl::exact_math_bits<T>>(format::TOP)) - format::BIAS;
+	using layout = ca::impl::exact_math_format<T>;
+	return static_cast<int>(b >> layout::MANTISSA & static_cast<ca::impl::exact_math_bits<T>>(layout::TOP)) - layout::BIAS;
 }
 
 [[gnu::always_inline]] static inline auto extended_of(const long double x) noexcept -> ca::impl::x87_extended {
@@ -186,10 +186,10 @@ template <typename T>
 		const ca::impl::x87_extended e = extended_of(x);
 		return (e._sign_exponent & 0x7FFFU) == 0x7FFFU && (e._significand >> 62U & 1U) == 0U && (e._significand << 1U) != 0U;
 	} else {
-		using format = ca::impl::exact_math_format<T>;
+		using layout = ca::impl::exact_math_format<T>;
 		const ca::impl::exact_math_bits<T> magnitude = to_bits(x) & ~SIGN<T>;
-		const ca::impl::exact_math_bits<T> infinity = static_cast<ca::impl::exact_math_bits<T>>(static_cast<ca::impl::exact_math_bits<T>>(format::TOP) << format::MANTISSA);
-		const ca::impl::exact_math_bits<T> quiet = static_cast<ca::impl::exact_math_bits<T>>(static_cast<ca::impl::exact_math_bits<T>>(1U) << (format::MANTISSA - 1));
+		const ca::impl::exact_math_bits<T> infinity = static_cast<ca::impl::exact_math_bits<T>>(static_cast<ca::impl::exact_math_bits<T>>(layout::TOP) << layout::MANTISSA);
+		const ca::impl::exact_math_bits<T> quiet = static_cast<ca::impl::exact_math_bits<T>>(static_cast<ca::impl::exact_math_bits<T>>(1U) << (layout::MANTISSA - 1));
 		return magnitude > infinity && (magnitude & quiet) == 0U;
 	}
 }
@@ -200,7 +200,7 @@ template <typename T>
 }
 
 template <typename T>
-[[gnu::always_inline]] static inline auto fail(const T value, const ca::math::impl::status code, ca::math::impl::status& s) noexcept -> T {
+[[gnu::always_inline]] static inline auto saturate(const T value, const ca::math::impl::status code, ca::math::impl::status& s) noexcept -> T {
 
 	s = code;
 	return value;
@@ -253,12 +253,12 @@ static auto integral_x87(long double x, const ca::u16 rounding) noexcept -> long
 template <typename T>
 static auto integral_bits(const T x, const int toward) noexcept -> T {
 
-	using format = ca::impl::exact_math_format<T>;
+	using layout = ca::impl::exact_math_format<T>;
 	using U      = ca::impl::exact_math_bits<T>;
 	const U b = to_bits(x);
 	const int e = field_of<T>(b);
-	if (e >= format::MANTISSA)
-		return e == format::TOP - format::BIAS ? x + x : x;
+	if (e >= layout::MANTISSA)
+		return e == layout::TOP - layout::BIAS ? x + x : x;
 	const bool negative = (b & SIGN<T>) != 0U;
 	const bool away = (toward < 0 && negative) || (toward > 0 && !negative);
 	if (e < 0) {
@@ -266,7 +266,7 @@ static auto integral_bits(const T x, const int toward) noexcept -> T {
 			return x;
 		return away ? (negative ? T{-1} : T{1}) : signed_zero(x);
 	}
-	const U fraction = static_cast<U>((static_cast<U>(1U) << (format::MANTISSA - e)) - 1U);
+	const U fraction = static_cast<U>((static_cast<U>(1U) << (layout::MANTISSA - e)) - 1U);
 	if ((b & fraction) == 0U)
 		return x;
 	return from_bits<T>(static_cast<U>((away ? b + fraction : b) & ~fraction));
@@ -276,12 +276,12 @@ static auto integral_bits(const T x, const int toward) noexcept -> T {
 template <typename T>
 static auto nearest_bits(const T x, const bool even) noexcept -> T {
 
-	using format = ca::impl::exact_math_format<T>;
+	using layout = ca::impl::exact_math_format<T>;
 	using U      = ca::impl::exact_math_bits<T>;
 	const U b = to_bits(x);
 	const int e = field_of<T>(b);
-	if (e >= format::MANTISSA)
-		return e == format::TOP - format::BIAS ? x + x : x;
+	if (e >= layout::MANTISSA)
+		return e == layout::TOP - layout::BIAS ? x + x : x;
 	const U sign = b & SIGN<T>;
 	if (e < -1)
 		return from_bits<T>(sign);
@@ -290,7 +290,7 @@ static auto nearest_bits(const T x, const bool even) noexcept -> T {
 			return from_bits<T>(sign);
 		return from_bits<T>(sign | to_bits(T{1}));
 	}
-	const U unit = static_cast<U>(static_cast<U>(1U) << (format::MANTISSA - e));
+	const U unit = static_cast<U>(static_cast<U>(1U) << (layout::MANTISSA - e));
 	const U fraction = static_cast<U>(unit - 1U);
 	const U part = b & fraction;
 	if (part == 0U)
@@ -305,12 +305,12 @@ static auto nearest_bits(const T x, const bool even) noexcept -> T {
 template <typename T>
 static auto rint_sse(const T x) noexcept -> T {
 
-	using format = ca::impl::exact_math_format<T>;
+	using layout = ca::impl::exact_math_format<T>;
 	const ca::impl::exact_math_bits<T> b = to_bits(x);
 	const int e = field_of<T>(b);
-	if (e >= format::MANTISSA)
-		return e == format::TOP - format::BIAS ? x + x : x;
-	const T shift = static_cast<T>(static_cast<ca::impl::exact_math_bits<T>>(1U) << format::MANTISSA);
+	if (e >= layout::MANTISSA)
+		return e == layout::TOP - layout::BIAS ? x + x : x;
+	const T shift = static_cast<T>(static_cast<ca::impl::exact_math_bits<T>>(1U) << layout::MANTISSA);
 	const T signed_shift = (b & SIGN<T>) != 0U ? -shift : shift;
 	const T r = (x + signed_shift) - signed_shift;
 	return from_bits<T>((to_bits(r) & ~SIGN<T>) | (b & SIGN<T>));
@@ -454,7 +454,7 @@ auto ca::math::impl::fmod(const T x, const T y, ca::math::impl::status& s) noexc
 	} else {
 		if (y == T{0} || !__builtin_isfinite(x) || is_nan(y)) [[unlikely]] {
 			const T r = special_quotient(x, y);
-			return remainder_domain(x, y) ? fail(r, ca::math::impl::status::domain, s) : r;
+			return remainder_domain(x, y) ? saturate(r, ca::math::impl::status::domain, s) : r;
 		}
 		return static_cast<T>(partial_remainder(x, y));
 	}
@@ -506,7 +506,7 @@ auto ca::math::impl::sqrt(const T x, ca::math::impl::status& s) noexcept -> T {
 		asm("sqrtss %1, %0" : "=x"(r) : "x"(x));
 	else
 		asm("sqrtsd %1, %0" : "=x"(r) : "x"(x));
-	return __builtin_isless(x, T{0}) ? fail(r, ca::math::impl::status::domain, s) : r;
+	return __builtin_isless(x, T{0}) ? saturate(r, ca::math::impl::status::domain, s) : r;
 }
 
 
@@ -576,7 +576,7 @@ auto ca::math::impl::fdim(const T x, const T y, ca::math::impl::status& s) noexc
 		return T{0};
 	const T r = x - y;
 	if (__builtin_isinf(r) && !__builtin_isinf(x) && !__builtin_isinf(y))
-		return fail(r, ca::math::impl::status::range, s);
+		return saturate(r, ca::math::impl::status::range, s);
 	return r;
 }
 
@@ -598,13 +598,13 @@ static auto has_fma_instruction(void) noexcept -> bool {
 template <typename T>
 static auto unpack(const T x) noexcept -> ca::impl::exact_math_unpacked {
 
-	using format = ca::impl::exact_math_format<T>;
+	using layout = ca::impl::exact_math_format<T>;
 	const ca::impl::exact_math_bits<T> b = to_bits(x);
 	const int e = field_of<T>(b);
-	const ca::u64 mantissa = b & ((static_cast<ca::impl::exact_math_bits<T>>(1U) << format::MANTISSA) - 1U);
-	if (e == -format::BIAS)
-		return {mantissa, 1 - format::BIAS - format::MANTISSA, (b & SIGN<T>) != 0U};
-	return {mantissa | static_cast<ca::u64>(1U) << format::MANTISSA, e - format::MANTISSA, (b & SIGN<T>) != 0U};
+	const ca::u64 mantissa = b & ((static_cast<ca::impl::exact_math_bits<T>>(1U) << layout::MANTISSA) - 1U);
+	if (e == -layout::BIAS)
+		return {mantissa, 1 - layout::BIAS - layout::MANTISSA, (b & SIGN<T>) != 0U};
+	return {mantissa | static_cast<ca::u64>(1U) << layout::MANTISSA, e - layout::MANTISSA, (b & SIGN<T>) != 0U};
 }
 
 static auto leading_zeros(const ca::impl::exact_math_wide v) noexcept -> int {
@@ -715,13 +715,13 @@ static auto scale(const T x, long n) noexcept -> T {
 		asm("fscale" : "=t"(r) : "0"(x), "u"(static_cast<long double>(n)));
 		return r;
 	} else {
-		using format = ca::impl::exact_math_format<T>;
+		using layout = ca::impl::exact_math_format<T>;
 		using U      = ca::impl::exact_math_bits<T>;
-		constexpr long highest = format::BIAS;
-		constexpr long lowest = 1 - format::BIAS;
-		constexpr long step = format::BIAS - 1 - (format::MANTISSA + 1);
-		const T up = from_bits<T>(static_cast<U>(static_cast<U>(2 * format::BIAS) << format::MANTISSA));
-		const T down = from_bits<T>(static_cast<U>(static_cast<U>(format::MANTISSA + 2) << format::MANTISSA));
+		constexpr long highest = layout::BIAS;
+		constexpr long lowest = 1 - layout::BIAS;
+		constexpr long step = layout::BIAS - 1 - (layout::MANTISSA + 1);
+		const T up = from_bits<T>(static_cast<U>(static_cast<U>(2 * layout::BIAS) << layout::MANTISSA));
+		const T down = from_bits<T>(static_cast<U>(static_cast<U>(layout::MANTISSA + 2) << layout::MANTISSA));
 		T y = x;
 		if (n > highest) {
 			y *= up;
@@ -742,7 +742,7 @@ static auto scale(const T x, long n) noexcept -> T {
 					n = lowest;
 			}
 		}
-		return y * from_bits<T>(static_cast<U>(static_cast<U>(format::BIAS + n) << format::MANTISSA));
+		return y * from_bits<T>(static_cast<U>(static_cast<U>(layout::BIAS + n) << layout::MANTISSA));
 	}
 }
 
@@ -753,7 +753,7 @@ auto ca::math::impl::scalbln(const T x, const long n, ca::math::impl::status& s)
 		return x + x;
 	const T r = scale(x, n);
 	if (!__builtin_isfinite(r) || r == T{0})
-		return fail(r, ca::math::impl::status::range, s);
+		return saturate(r, ca::math::impl::status::range, s);
 	return r;
 }
 
@@ -779,20 +779,20 @@ auto ca::math::impl::frexp(const T x, int* const exponent) noexcept -> T {
 		e._sign_exponent = static_cast<ca::u16>((e._sign_exponent & 0x8000U) | 0x3FFEU);
 		return long_double_of(e);
 	} else {
-		using format = ca::impl::exact_math_format<T>;
+		using layout = ca::impl::exact_math_format<T>;
 		using U      = ca::impl::exact_math_bits<T>;
-		constexpr U exponent_bits = static_cast<U>(static_cast<U>(format::TOP) << format::MANTISSA);
+		constexpr U exponent_bits = static_cast<U>(static_cast<U>(layout::TOP) << layout::MANTISSA);
 		U b = to_bits(x);
 		if ((b & exponent_bits) == exponent_bits || (b & ~SIGN<T>) == 0U)
 			return x + x;
 		int adjust = 0;
 		if ((b & exponent_bits) == 0U) {
-			const T scale = from_bits<T>(static_cast<U>(static_cast<U>(format::BIAS + format::MANTISSA + 2) << format::MANTISSA));
+			const T scale = from_bits<T>(static_cast<U>(static_cast<U>(layout::BIAS + layout::MANTISSA + 2) << layout::MANTISSA));
 			     b = to_bits(static_cast<T>(x * scale));
-			adjust = -(format::MANTISSA + 2);
+			adjust = -(layout::MANTISSA + 2);
 		}
 		*exponent = field_of<T>(b) + 1 + adjust;
-		return from_bits<T>(static_cast<U>((b & ~exponent_bits) | static_cast<U>(static_cast<U>(format::BIAS - 1) << format::MANTISSA)));
+		return from_bits<T>(static_cast<U>((b & ~exponent_bits) | static_cast<U>(static_cast<U>(layout::BIAS - 1) << layout::MANTISSA)));
 	}
 }
 
@@ -815,16 +815,16 @@ auto ca::math::impl::logb(const T x) noexcept -> T {
 		    : "=t"(r) : "0"(x));
 		return r;
 	} else {
-		using format = ca::impl::exact_math_format<T>;
+		using layout = ca::impl::exact_math_format<T>;
 		using U      = ca::impl::exact_math_bits<T>;
 		const U magnitude = to_bits(x) & ~SIGN<T>;
 		if (magnitude == 0U)
 			return T{-1} / __builtin_fabs(x);
 		const int e = field_of<T>(magnitude);
-		if (e == format::TOP - format::BIAS)
+		if (e == layout::TOP - layout::BIAS)
 			return x * x;
-		if (e == -format::BIAS)
-			return static_cast<T>(1 - format::BIAS - format::MANTISSA + static_cast<int>(sizeof(U) * 8U) - 1 - ca::countl_zero(magnitude));
+		if (e == -layout::BIAS)
+			return static_cast<T>(1 - layout::BIAS - layout::MANTISSA + static_cast<int>(sizeof(U) * 8U) - 1 - ca::countl_zero(magnitude));
 		return static_cast<T>(e);
 	}
 }
@@ -835,26 +835,26 @@ auto ca::math::impl::ilogb(const T x, ca::math::impl::status& s) noexcept -> int
 		const ca::impl::x87_extended e = extended_of(x);
 		const int field = e._sign_exponent & 0x7FFF;
 		if (field == 0x7FFF)
-			return fail((e._significand << 1U) == 0U ? INT_HIGHEST : INT_LOWEST, ca::math::impl::status::domain, s);
+			return saturate((e._significand << 1U) == 0U ? INT_HIGHEST : INT_LOWEST, ca::math::impl::status::domain, s);
 		if (field == 0) {
 			if (e._significand == 0U)
-				return fail(INT_LOWEST, ca::math::impl::status::domain, s);
+				return saturate(INT_LOWEST, ca::math::impl::status::domain, s);
 			return -16382 - ca::countl_zero(e._significand);
 		}
 		return field - 16383;
 	} else {
-		using format = ca::impl::exact_math_format<T>;
+		using layout = ca::impl::exact_math_format<T>;
 		using U      = ca::impl::exact_math_bits<T>;
 		const U magnitude = to_bits(x) & ~SIGN<T>;
 		if (magnitude == 0U)
-			return fail(INT_LOWEST, ca::math::impl::status::domain, s);
+			return saturate(INT_LOWEST, ca::math::impl::status::domain, s);
 		const int e = field_of<T>(magnitude);
-		if (e == format::TOP - format::BIAS) {
-			const U infinity = static_cast<U>(static_cast<U>(format::TOP) << format::MANTISSA);
-			return fail(magnitude == infinity ? INT_HIGHEST : INT_LOWEST, ca::math::impl::status::domain, s);
+		if (e == layout::TOP - layout::BIAS) {
+			const U infinity = static_cast<U>(static_cast<U>(layout::TOP) << layout::MANTISSA);
+			return saturate(magnitude == infinity ? INT_HIGHEST : INT_LOWEST, ca::math::impl::status::domain, s);
 		}
-		if (e == -format::BIAS)
-			return 1 - format::BIAS - format::MANTISSA + static_cast<int>(sizeof(U) * 8U) - 1 - ca::countl_zero(magnitude);
+		if (e == -layout::BIAS)
+			return 1 - layout::BIAS - layout::MANTISSA + static_cast<int>(sizeof(U) * 8U) - 1 - ca::countl_zero(magnitude);
 		return e;
 	}
 }
@@ -895,7 +895,7 @@ auto ca::math::impl::nextafter(const T x, const T y, ca::math::impl::status& s) 
 		}
 		const int field = e._sign_exponent & 0x7FFF;
 		const long double r = long_double_of(e);
-		return field == 0x7FFF || field == 0 ? fail(r, ca::math::impl::status::range, s) : r;
+		return field == 0x7FFF || field == 0 ? saturate(r, ca::math::impl::status::range, s) : r;
 	} else {
 		using U      = ca::impl::exact_math_bits<T>;
 		U b = to_bits(x);
@@ -906,9 +906,9 @@ auto ca::math::impl::nextafter(const T x, const T y, ca::math::impl::status& s) 
 		else
 			--b;
 		const int e = field_of<T>(b);
-		using format = ca::impl::exact_math_format<T>;
+		using layout = ca::impl::exact_math_format<T>;
 		const T r = from_bits<T>(b);
-		return e == format::TOP - format::BIAS || e == -format::BIAS ? fail(r, ca::math::impl::status::range, s) : r;
+		return e == layout::TOP - layout::BIAS || e == -layout::BIAS ? saturate(r, ca::math::impl::status::range, s) : r;
 	}
 }
 

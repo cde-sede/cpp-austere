@@ -44,7 +44,7 @@ namespace ca {
 				// -- public types -------------------------------------------
 
 				/* @DOC A set of slots of the group, as the matches return it. */
-				using bits = ca::u32;
+				using mask_type = ca::u32;
 
 
 				// -- public constants ---------------------------------------
@@ -77,36 +77,36 @@ namespace ca {
 				// -- methods ------------------------------------------------
 
 				/* @DOC Full slots holding tag; never EMPTY or DELETED, whose high bit tag lacks. */
-				[[nodiscard, gnu::always_inline]] auto match(const ca::u8 tag) const noexcept -> bits {
+				[[nodiscard, gnu::always_inline]] auto match(const ca::u8 tag) const noexcept -> mask_type {
 
 					lanes needle;
 					ca::simd::splat(tag, needle);
 					return ca::simd::mask_of(_bytes == needle).bits();
 				}
 
-				[[nodiscard, gnu::always_inline]] auto match_empty(void) const noexcept -> bits {
+				[[nodiscard, gnu::always_inline]] auto match_empty(void) const noexcept -> mask_type {
 
 					lanes empty;
 					ca::simd::splat(EMPTY, empty);
 					return ca::simd::mask_of(_bytes == empty).bits();
 				}
 
-				[[nodiscard, gnu::always_inline]] auto match_free(void) const noexcept -> bits {
+				[[nodiscard, gnu::always_inline]] auto match_free(void) const noexcept -> mask_type {
 					return ca::simd::mask_of(_bytes).bits();
 				}
 
-				[[nodiscard, gnu::always_inline]] auto match_full(void) const noexcept -> bits {
+				[[nodiscard, gnu::always_inline]] auto match_full(void) const noexcept -> mask_type {
 					return ca::simd::mask_of(_bytes).bits() ^ 0xFFFFU;
 				}
 
 				/* @DOC Index in the group of the first slot of a non-empty set. */
-				[[nodiscard, gnu::always_inline]] static auto first(const bits set) noexcept -> ca::usz {
+				[[nodiscard, gnu::always_inline]] static auto first(const mask_type set) noexcept -> ca::usz {
 					return static_cast<ca::usz>(ca::countr_zero(set));
 				}
 
 				/* @DOC The slots of set from index lane of the group on. */
-				[[nodiscard, gnu::always_inline]] static auto from(const bits set, const ca::usz lane) noexcept -> bits {
-					return set & (~bits{0U} << lane);
+				[[nodiscard, gnu::always_inline]] static auto from(const mask_type set, const ca::usz lane) noexcept -> mask_type {
+					return set & (~mask_type{0U} << lane);
 				}
 
 		}; // class vector_group

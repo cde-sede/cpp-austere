@@ -10,10 +10,9 @@
 #endif
 
 
-auto ca::sys::futex_wake(const ca::atomic<ca::u32>& word, const ca::u32 count) noexcept -> void {
+static auto wake_on(ca::u32* const address, const ca::u32 count) noexcept -> void {
 
 #if ca_platform(linux)
-	ca::u32* const address = const_cast<ca::u32*>(reinterpret_cast<const ca::u32*>(&word));
 	const int wake = count > static_cast<ca::u32>(INT_MAX) ? INT_MAX : static_cast<int>(count);
 #	if ca_architecture(x86_64)
 	static_cast<void>(ca::syscall::futex(address, FUTEX_WAKE_PRIVATE, wake, nullptr, nullptr, 0));
@@ -21,7 +20,15 @@ auto ca::sys::futex_wake(const ca::atomic<ca::u32>& word, const ca::u32 count) n
 	static_cast<void>(ca::syscall::invoke(SYS_futex, address, FUTEX_WAKE_PRIVATE, wake, nullptr, nullptr, 0));
 #	endif
 #else
-	static_cast<void>(word);
+	static_cast<void>(address);
 	static_cast<void>(count);
 #endif
+}
+
+auto ca::sys::futex_wake(const ca::atomic<ca::u32>& word, const ca::u32 count) noexcept -> void {
+	wake_on(const_cast<ca::u32*>(reinterpret_cast<const ca::u32*>(&word)), count);
+}
+
+auto ca::sys::futex_wake(const ca::atomic_ref<ca::u32> word, const ca::u32 count) noexcept -> void {
+	wake_on(word.address(), count);
 }

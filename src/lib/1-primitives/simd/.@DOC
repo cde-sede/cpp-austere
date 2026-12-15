@@ -15,6 +15,7 @@ the unicode validators use these inside, and stay the one name to call.
 | `mask<N>` | one bit per lane: `any`, `all`, `none`, `count`, `first`, `last`, `test`, `below`, `from`, the bitwise operators; `for (ca::usz lane : m)` walks the set lanes |
 | `mask_of(v)` | the lanes whose high bit is set: of a comparison, the lanes where it holds (pmovmskb for byte lanes) |
 | `splat(value, v)` | value in every lane |
+| `convert(from, to)` | each lane of from converted to to's lane type, as static_cast; lane counts equal, widths free |
 | `load(p, v)`, `store(p, v)` | sizeof(V) bytes at p, any alignment, any type of memory there |
 | `load_aligned`, `store_aligned` | the same at p aligned to sizeof(V) |
 | `peek(p, v)`, `peek_aligned(p, v)` | x86-64: a load the compiler does not see, which may read past the caller's range, never past p's page |
@@ -58,6 +59,34 @@ function, on the first call (cpuid). Helpers such as `mask_of` for 32 lanes are 
 AVX2 functions, not `always_inline`: a generic template calling them builds without AVX2, and
 an AVX2 caller marked `[[gnu::flatten]]` inlines them.
 
+`convert` changes the lane type and keeps the count, so the width changes with it: 4 lanes of
+`i32` become 4 `float`s in place (cvtdq2ps), 4 `double`s across 32 bytes, 4 `i16` in 8 bytes.
+Floats convert to integers truncated toward zero, undefined out of range; integers narrow
+modulo the width.
+
+```c++
+#include "ca/bit.hpp"
+#include "ca/integers.hpp"
+#include "ca/simd.hpp"
+
+using ints   = ca::simd::vec<ca::i32, 4U>;
+using floats = ca::simd::vec<float, 4U>;
+
+struct four final {
+	ca::i32 _lanes[4];
+};
+
+auto main(void) -> int {
+	floats f;
+	ca::simd::convert(ints{1, -2, 3, 40}, f);
+	ints back;
+	ca::simd::convert(f * 0.5F, back);
+	const four lanes = ca::bit_cast<four>(back);
+	return lanes._lanes[0] == 0 && lanes._lanes[1] == -1 && lanes._lanes[3] == 20 ? 0 : 1;
+}
+```
+
+`convert` is constexpr, lane by lane at compile time, where clang 18 cannot convert a vector.
 `mask_of` and `splat` are constexpr: at compile time, and for lanes no instruction gathers
 (16-bit lanes, a CPU other than x86-64, or an integer-only build), they go lane by lane. `peek`
 exists only on x86-64 with SSE2, where its asm is written; elsewhere read only what is in range.

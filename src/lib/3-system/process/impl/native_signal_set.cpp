@@ -1,6 +1,7 @@
 #include "1-primitives/config/architecture.hpp"
 #include "1-primitives/config/platform.hpp"
 #include "1-primitives/integers/u64.hpp"
+#include "1-primitives/memory/copy_bytes.hpp"
 #include "3-system/process/impl/native_signal_set.hpp"
 
 #include <signal.h>
@@ -18,13 +19,13 @@ auto ca::sys::impl::to_native(const ca::sys::signal_set& set, void* const native
 			bits |= ca::u64{1U} << (signal - 1);
 	}
 	*static_cast<sigset_t*>(native) = sigset_t{};
-	__builtin_memcpy(native, &bits, sizeof(bits));
+	ca::copy_bytes(native, &bits, sizeof(bits));
 }
 
 [[nodiscard]] auto ca::sys::impl::from_native(const void* const native) noexcept -> ca::sys::signal_set {
 
 	ca::u64 bits;
-	__builtin_memcpy(&bits, native, sizeof(bits));
+	ca::copy_bytes(&bits, native, sizeof(bits));
 	ca::sys::signal_set set;
 	for (int signal = 1; signal <= 64; ++signal) {
 		if ((bits >> (signal - 1) & 1U) != 0U)

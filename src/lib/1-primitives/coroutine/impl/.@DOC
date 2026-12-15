@@ -1,0 +1,5 @@
+Internals of `coroutine/`. `std_coroutine.hpp` holds the definitions the compiler looks up in
+std, `std::coroutine_traits` and `std::coroutine_handle` (and its `<void>` form), each one frame
+pointer wide. It defines them only when no standard library's `<coroutine>` came first, and
+then sets that header's guards, as `utility/initializer_list.hpp` does for braced lists. Code
+includes the public headers and spells them `ca::coroutine_traits` and `ca::coroutine_handle`.

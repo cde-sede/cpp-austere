@@ -8,7 +8,7 @@ The two structures under the maps, and what they share.
   no vector unit needed). A full
   slot holds the low 7 bits of its key's hash; EMPTY and DELETED have the high bit set.
   `match(tag)` returns the slots whose tag is equal, so a lookup compares a key only on a tag hit,
-  about 1 in 128 slots. Both give the same interface (`WIDTH`, `SHIFT`, `bits`, `first`, `from`),
+  about 1 in 128 slots. Both give the same interface (`WIDTH`, `SHIFT`, `mask_type`, `first`, `from`),
   so the table is written once. `empty_control` is one shared group of EMPTY bytes that every
   table without storage points at, so lookups need no branch for the empty case.
 - `hash_table.hpp`: the table itself, over slots of any type: one block holding the control bytes

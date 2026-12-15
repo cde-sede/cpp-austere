@@ -1,0 +1,5 @@
+Internals of `varargs/`. `va_list_handle` is the one parameter type `va_arg` and `va_copy`
+take for a list, whether the caller holds a `ca::va_list` variable or received one as a
+parameter: on x86-64, where va_list is an array, the pointer it decays to, a reference
+elsewhere (two overloads would be ambiguous for a variable). `is_promoted<T>` refuses the types
+a variadic call never passes as they are.

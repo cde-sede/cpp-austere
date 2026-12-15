@@ -12,7 +12,14 @@ std, so `popcount('a')` does not compile.
 | `bit_floor(x)`, `bit_ceil(x)` | power of two at or below, at or above x |
 | `rotl(x, s)`, `rotr(x, s)` | rotation; a negative s rotates the other way |
 | `byteswap(x)` | x with its bytes reversed, any integer |
+| `bit_reverse(x)` | x with its bits reversed |
+| `parity(x)` | whether x has an odd number of 1 bits |
+| `redundant_sign_bits(x)` | bits after the sign bit equal to it; signed integers only |
 | `bit_cast<To>(x)` | the bytes of x read as a To of the same size |
+
+Beyond std: `bit_reverse`, `parity` and `redundant_sign_bits` (GCC's clrsb). Each is one
+compiler builtin where that builtin never becomes a libgcc call: gcc has no bitreverse and
+calls `__clrsbdi2` for clrsb, so those two are written out, as clang expands them.
 
 ```c++
 #include "ca/bit.hpp"
@@ -28,6 +35,9 @@ static_assert(ca::bit_floor(100U) == 64U);
 static_assert(ca::has_single_bit(4096U) && !ca::has_single_bit(4095U));
 static_assert(ca::rotl(ca::u8{0b1000'0001U}, 1) == 0b0000'0011U);
 static_assert(ca::byteswap(ca::u32{0x11223344U}) == 0x44332211U);
+static_assert(ca::bit_reverse(ca::u8{0b0000'0110U}) == 0b0110'0000U);
+static_assert(ca::parity(0b0111U) && !ca::parity(0b0011U));
+static_assert(ca::redundant_sign_bits(ca::i16{-1}) == 15 && ca::redundant_sign_bits(ca::i32{1}) == 30);
 static_assert(ca::bit_cast<ca::u32>(ca::f32{1.0F}) == 0x3F80'0000U);
 ```
 

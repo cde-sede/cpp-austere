@@ -99,10 +99,10 @@ namespace ca {
 						if (first > last)
 							return false;
 						bool split = false;
-						for (const ca::u32 max : _encoding_limits) {
-							if (first <= max && max < last) {
-								this->_push(max + 1U, last);
-								 last = max;
+						for (const ca::u32 limit : _encoding_limits) {
+							if (first <= limit && limit < last) {
+								this->_push(limit + 1U, last);
+								 last = limit;
 								split = true;
 								break;
 							}

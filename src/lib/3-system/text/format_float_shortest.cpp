@@ -3,6 +3,7 @@
    version printed by trying %.15g, %.16g, %.17g (%.6g ... %.9g) until strtod read the value
    back, since a correctly rounded %.Ng is the shortest form whenever N digits suffice. */
 
+#include "1-primitives/bit/bit_cast.hpp"
 #include "1-primitives/config/architecture.hpp"
 #include "1-primitives/floats/impl/shortest_decimal.hpp"
 #include "1-primitives/integers/i64.hpp"
@@ -57,7 +58,7 @@ auto ca::sys::format_float_shortest(const ca::span<char> buffer, const ca::f64 v
 
 	if (buffer.size() == 0U) [[unlikely]]
 		return 0U;
-	const bool negative = (__builtin_bit_cast(ca::u64, value) >> 63U) != 0U;
+	const bool negative = (ca::bit_cast<ca::u64>(value) >> 63U) != 0U;
 	if (value != value || value - value != 0.0 || value == 0.0)
 		return put_simple(buffer, negative, value == 0.0, value == value);
 	return put_shortest(buffer, negative, ca::impl::shortest_decimal(value), 15);
@@ -67,7 +68,7 @@ auto ca::sys::format_float_shortest(const ca::span<char> buffer, const ca::f32 v
 
 	if (buffer.size() == 0U) [[unlikely]]
 		return 0U;
-	const bool negative = (__builtin_bit_cast(ca::u32, value) >> 31U) != 0U;
+	const bool negative = (ca::bit_cast<ca::u32>(value) >> 31U) != 0U;
 	if (value != value || value - value != 0.0F || value == 0.0F)
 		return put_simple(buffer, negative, value == 0.0F, value == value);
 	return put_shortest(buffer, negative, ca::impl::shortest_decimal(value), 6);

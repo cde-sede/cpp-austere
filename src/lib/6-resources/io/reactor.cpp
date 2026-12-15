@@ -108,8 +108,8 @@ ca::io::reactor::reactor(self&& other) noexcept
 	const auto added = ca::sys::epoll_add(_epoll, fd, interest, word_of(w));
 	if (!added) [[unlikely]]
 		return added.propagate();
-	w._reactor = this;
-	w._fd = fd;
+	 w._reactor = this;
+	      w._fd = fd;
 	w._interest = interest;
 	++_watched;
 	return ca::result<void>{};
@@ -133,8 +133,8 @@ ca::io::reactor::reactor(self&& other) noexcept
 	if (w._reactor != this) [[unlikely]]
 		return ca::failure{ca::errc::invalid_argument};
 	const auto removed = ca::sys::epoll_remove(_epoll, w._fd);
-	w._reactor = nullptr;
-	w._fd = -1;
+	 w._reactor = nullptr;
+	      w._fd = -1;
 	w._interest = 0U;
 	--_watched;
 	if (_current == &w)
@@ -191,11 +191,11 @@ auto ca::io::reactor::cancel(ca::io::impl::timer_node& t) noexcept -> bool {
 		a = first;
 	}
 	b->_previous = a;
-	b->_next = a->_child;
+	    b->_next = a->_child;
 	if (a->_child != nullptr)
 		a->_child->_previous = b;
-	a->_child = b;
-	a->_next = nullptr;
+	   a->_child = b;
+	    a->_next = nullptr;
 	a->_previous = nullptr;
 	return a;
 }
@@ -206,34 +206,34 @@ auto ca::io::reactor::cancel(ca::io::impl::timer_node& t) noexcept -> bool {
 	while (first != nullptr) {
 		ca::io::impl::timer_node* const a = first;
 		ca::io::impl::timer_node* const b = a->_next;
-		first = b != nullptr ? b->_next : nullptr;
-		a->_next = nullptr;
+		       first = b != nullptr ? b->_next : nullptr;
+		    a->_next = nullptr;
 		a->_previous = nullptr;
 		if (b != nullptr) {
-			b->_next = nullptr;
+			    b->_next = nullptr;
 			b->_previous = nullptr;
 		}
 		ca::io::impl::timer_node* const melded = _meld(a, b);
 		melded->_next = pairs;
-		pairs = melded;
+		        pairs = melded;
 	}
 	ca::io::impl::timer_node* root = nullptr;
 	while (pairs != nullptr) {
 		ca::io::impl::timer_node* const next = pairs->_next;
 		pairs->_next = nullptr;
-		root = _meld(root, pairs);
-		pairs = next;
+		        root = _meld(root, pairs);
+		       pairs = next;
 	}
 	return root;
 }
 
 auto ca::io::reactor::_insert(ca::io::impl::timer_node& t) noexcept -> void {
 
-	t._child = nullptr;
-	t._next = nullptr;
+	   t._child = nullptr;
+	    t._next = nullptr;
 	t._previous = nullptr;
-	_timers = _meld(_timers, &t);
-	t._reactor = this;
+	    _timers = _meld(_timers, &t);
+	 t._reactor = this;
 	++_scheduled;
 }
 
@@ -251,10 +251,10 @@ auto ca::io::reactor::_remove(ca::io::impl::timer_node& t) noexcept -> void {
 			t._next->_previous = previous;
 		_timers = _meld(_timers, _merge_pairs(t._child));
 	}
-	t._child = nullptr;
-	t._next = nullptr;
+	   t._child = nullptr;
+	    t._next = nullptr;
 	t._previous = nullptr;
-	t._reactor = nullptr;
+	 t._reactor = nullptr;
 	--_scheduled;
 }
 
@@ -317,8 +317,8 @@ auto ca::io::reactor::stop(void) noexcept -> void {
 	while (stack != nullptr) {
 		ca::io::impl::task_node* const next = stack->_next;
 		stack->_next = ordered;
-		ordered = stack;
-		stack = next;
+		     ordered = stack;
+		       stack = next;
 	}
 	ca::usz ran = 0U;
 	while (ordered != nullptr) {
@@ -336,7 +336,6 @@ auto ca::io::reactor::stop(void) noexcept -> void {
 // -- RUNNING ----------------------------------------------------------------
 
 [[nodiscard]] auto ca::io::reactor::run(void) noexcept -> ca::result<void> {
-
 	for (;;) {
 		if (_stopped.exchange(false))
 			return ca::result<void>{};
@@ -384,7 +383,7 @@ auto ca::io::reactor::stop(void) noexcept -> void {
 		++ran;
 	}
 	_batch_size = 0U;
-	_batch_at = 0U;
+	  _batch_at = 0U;
 	ran += this->_fire_timers();
 	ran += this->_run_posted();
 	if (!got) [[unlikely]]

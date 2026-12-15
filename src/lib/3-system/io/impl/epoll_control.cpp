@@ -1,5 +1,6 @@
 #include "1-primitives/config/architecture.hpp"
 #include "1-primitives/config/platform.hpp"
+#include "1-primitives/utility/offset_of.hpp"
 #include "2-vocabulary/failure.hpp"
 #include "3-system/error/errc.hpp"
 #include "3-system/error/last_error.hpp"
@@ -19,9 +20,10 @@ namespace ca {
 		namespace impl {
 
 			struct epoll_layout final {
+					using self = ca::sys::impl::epoll_layout;
 					static_assert(sizeof(ca::sys::epoll_event) == sizeof(::epoll_event) && alignof(ca::sys::epoll_event) == alignof(::epoll_event));
-					static_assert(__builtin_offsetof(ca::sys::epoll_event, _events) == __builtin_offsetof(::epoll_event, events));
-					static_assert(__builtin_offsetof(ca::sys::epoll_event, _data) == __builtin_offsetof(::epoll_event, data));
+					static_assert(ca_offset_of(ca::sys::epoll_event, _events) == ca_offset_of(::epoll_event, events));
+					static_assert(ca_offset_of(ca::sys::epoll_event, _data) == ca_offset_of(::epoll_event, data));
 					static_assert(sizeof(ca::sys::epoll_event::_data) == sizeof(::epoll_data_t));
 			}; // struct epoll_layout
 

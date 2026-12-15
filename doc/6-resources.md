@@ -78,7 +78,7 @@ Thread-local storage works as the general and local dynamic models (what `-fPIC`
 
 Loaded objects are visible to `ca::trace::symbolizer`: one made while they are loaded maps their files too, so a backtrace through plugin code shows its functions, files and lines.
 
-Not supported, each refused with `errc::not_supported` rather than loaded wrong: the initial-exec TLS model (R_X86_64_TPOFF64, DF_STATIC_TLS: it needs room next to the thread pointer reserved before threads start), TLS descriptors (`-mtls-dialect=gnu2`), relocations in read-only segments (DT_TEXTREL), copy relocations, binding to the program's thread-local variables. Lazy binding is not offered: every symbol is bound at load. `libc.so.6` uses initial-exec TLS, so objects needing libc cannot be loaded: this loader is for plugins built `-nostdlib` against what the host offers or exports, or against other such objects. One lock serializes loading and unloading, held while initializers and finalizers run: they must not load or release libraries, nor make a symbolizer.
+Not supported, each refused with `errc::not_supported` rather than loaded wrong: the initial-exec TLS model (R_X86_64_TPOFF64, DF_STATIC_TLS: it needs room next to the thread pointer reserved before threads start), TLS descriptors (`-mtls-dialect=gnu2`), relocations in read-only segments (DT_TEXTREL), copy relocations, binding to the program's thread-local variables. Lazy binding is not offered: every symbol is bound at load. `libc.so.6` uses initial-exec TLS, so objects needing libc cannot be loaded: this loader is for plugins built `-nostdlib` against what the host offers or exports, or against other such objects. Libraries built against the host's libc go through `dl::foreign_library`, below. One lock serializes loading and unloading, held while initializers and finalizers run: they must not load or release libraries, nor make a symbolizer.
 
 ```c++
 #include "ca/dl.hpp"
@@ -106,6 +106,208 @@ auto main(void) -> int {
 	return why.error() == ca::errc::no_entry && explained && why.cleanup() ? 0 : 2;
 }
 ```
+
+### Libraries of the host
+
+`dl::foreign_library` loads what `dl::library` cannot: a library built against the host's libc (a GPU driver, a toolkit, anything a distribution ships), with all it needs and whatever it loads itself later. It is a handle of the host's own `dlopen`, and `dl::foreign_call` calls the functions found in it.
+
+In a program libc started, that is the process's `dlopen`, and `foreign_call` the plain call. In a program ca's runtime started there is no libc, and loading glibc with `dl::library` cannot work: `libc.so.6` only runs in a process glibc's `ld.so` set up. It reads the loader's private state (`_rtld_global`: page size, CPU features, the TLS layout, the list of loaded objects), expects glibc's thread control block at `%fs`, and the drivers call `dlopen`, `dl_iterate_phdr` and the unwinder's `_dl_find_object`, which only know what `ld.so` loaded. So the first `foreign_library::make` starts the host's `ld.so` inside the process, once, the way the kernel starts it for a dynamic program:
+
+- `ld-linux-x86-64.so.2` is mapped from `/lib64` (or `/lib`, `/lib/x86_64-linux-gnu`, `/usr/lib64`, `/usr/lib`);
+- it is handed a main program made up in memory, one page: program headers and a dynamic section that needs `libc.so.6` and asks for `dlopen`, `dlsym`, `dlclose` and `dlerror`. No file, no compiler, nothing to build or ship;
+- it runs on a stack of its own laid out as the kernel leaves one (arguments, the environment as it is at that moment, the process's auxiliary vector with the made-up program's entries), loads libc, gives the thread glibc's control block, runs libc's initializers and comes back.
+
+From then on the calling thread has two thread pointers, ca's and glibc's, and is the only one that may load foreign libraries or call into them:
+
+| | |
+|---|---|
+| `foreign_library::make(name, binding)` | `dlopen(name, RTLD_NOW)`, `RTLD_GLOBAL` with `foreign_binding::global`; searched as the host does, `ld.so.cache` included; the report carries `dlerror`'s text |
+| `find(name)`, `find_as<T>(name)` | `dlsym` |
+| `cleanup()` | `dlclose` |
+| `foreign_call(function, arguments...)` | sets glibc's thread pointer, calls, sets ca's back; any signature the C calling convention passes, variadic ones and arguments on the stack included |
+| `foreign_callable()` | whether the calling thread is that thread |
+| `foreign_section::make()`, `cleanup()` | blocks the signals once for every call in between |
+
+What to know:
+
+- One thread. `foreign_call` traps on any other, `make` fails there with `errc::not_permitted`. Pick the thread before the first `make`: the one that draws. When it ends, foreign code is out of reach for good.
+- Signals are blocked during a call (all but 32 and 33, glibc's own) and delivered when it returns: a handler of ca's never runs under glibc's thread pointer. Threads the library starts inherit the blocked mask, so a signal sent to the process only reaches ca's threads. That is two `rt_sigprocmask` per call, most of its cost; the switch itself is `wrfsbase` where the kernel allows it (`AT_HWCAP2`), two `arch_prctl` elsewhere. Code making many calls in a row (a frame's drawing) opens a `dl::foreign_section` around them: the signals are blocked once, until its `cleanup()`, and each call is the two switches alone.
+- No callbacks: foreign code must not be handed a ca function to call, it would run under glibc's thread pointer, where ca's `thread_local` variables are glibc's memory. A callback written without any (no `thread_local`, no ca call that fails, no stack protector) is the caller's risk.
+- Two C libraries in one process: glibc has its own heap (free what it allocates with its `free`, found with `find`), its own streams and its own environment, a snapshot: later `sys::setenv` calls are not seen by it.
+- At the program's exit (`sys::exit`, the end of `main`), on that thread, the libraries' finalizers run and glibc's streams are flushed, as its `exit` would; not on another thread, nor with `sys::exit_immediately`.
+- A child made by `sys::fork` or `sys::posix_spawn` skips glibc's fork handlers: harmless when it execs at once.
+- `ca::trace::symbolizer` does not see foreign objects: their frames show as addresses.
+- glibc 2.34 or later (`dlopen` in `libc.so.6`), x86-64 Linux. A loader that cannot start a program at all (no `libc.so.6` beside it) ends the process with its own message, as it would at a program's start. On a thread ca started rather than the main one, the kernel must offer `PR_GET_TID_ADDRESS` (the word `thread::join` waits on is saved and restored around the start), else `errc::not_supported`.
+
+```c++
+#include "ca/dl.hpp"
+#include "ca/report.hpp"
+
+auto main(void) -> int {
+	auto math = ca::dl::foreign_library::make("libm.so.6");
+	if (!math)
+		return math.error().cleanup() ? 1 : 2;
+	const auto power = math->find_as<double(double, double)>("pow");
+	const double result = power ? ca::dl::foreign_call(*power, 2.0, 10.0) : 0.0;
+	return math->cleanup() && result == 1024.0 ? 0 : 3;
+}
+```
+
+## `dl/foreign_binding.hpp`
+
+### enum `foreign_binding`
+
+```c++
+enum class foreign_binding;
+```
+
+Who may bind to the symbols of a dl::foreign_library: local, only what it loads itself (RTLD_LOCAL); global, every library the host's loader loads later (RTLD_GLOBAL).
+
+## `dl/foreign_call.hpp`
+
+ca::dl::foreign_call: calls a function of a library the host's loader loaded (dl::foreign_library), under the thread pointer its libc expects.
+
+### function `foreign_call`
+
+```c++
+template <typename R, typename... As, bool N>
+auto foreign_call(R (*const function)(As...) noexcept(N), const ca::type_identity<As>... arguments) noexcept -> R;
+```
+
+function(arguments...), function being code of a dl::foreign_library or of what it loaded: a symbol found in one, or a pointer such a function returned. In a program libc started it is the plain call. In one ca's runtime started, the thread pointer is switched to the one the host's libc set up, the function called and ca's put back, with every signal blocked meanwhile (but 32 and 33, which glibc keeps for itself): a handler of ca's never runs under the foreign thread pointer, and threads the library starts inherit the blocked mask, so signals sent to the process only reach ca's threads. A dl::foreign_section blocks them once for many calls. Only the thread that loaded the first foreign library may call: it traps on another one (dl::foreign_callable() tells), and from a function foreign code called back. Arguments convert to the parameter types before the switch; the arguments of a variadic function are passed as given, the named ones converted by the call. Nothing unwinds through it.
+
+## `dl/foreign_callable.hpp`
+
+### function `foreign_callable`
+
+```c++
+[[nodiscard]] inline auto foreign_callable(void) noexcept -> bool;
+```
+
+Whether the calling thread may call foreign code (dl::foreign_call): any thread in a program libc started; in one ca's runtime started, the thread that loaded the first dl::foreign_library, once it has.
+
+## `dl/foreign_library.hpp`
+
+ca::dl::foreign_library: a shared object loaded by the host's dynamic loader, for libraries that need the host's libc; owned until cleanup.
+
+### class `foreign_library`
+
+```c++
+class foreign_library final;
+```
+
+A handle of the host's dlopen (RTLD_NOW): a library built against the host's libc, which dl::library cannot load, with everything it needs and whatever it loads itself later. In a program libc started it is the process's own dlopen. In one ca's runtime started (no libc), the first make starts the host's dynamic loader (glibc's ld-linux-x86-64.so.2, 2.34 or later) inside the process, once: it loads libc.so.6 and gives the calling thread a second thread pointer, glibc's. From then on that thread, and only it, loads foreign libraries and calls their functions, each call through dl::foreign_call, which switches thread pointers. The host's libc is a second C library in the process: it has its own heap, its own environment (a copy of the pointers taken at the start) and its own streams, and what it allocates is freed by it. Foreign code is not handed ca functions to call back. At the program's exit, on that thread, the libraries' finalizers run and the host's streams are flushed. A loader that cannot start a program (no libc.so.6 next to it) ends the process, as it would at a program's start.
+
+### function `foreign_library::foreign_library`
+
+```c++
+constexpr foreign_library(void) noexcept
+: _handle{nullptr};
+```
+
+Owning nothing.
+
+### function `foreign_library::make`
+
+```c++
+[[nodiscard]] static auto make(const ca::sv::str name, const ca::dl::foreign_binding binding = ca::dl::foreign_binding::local) noexcept -> ca::result<self, ca::report<>>;
+```
+
+Loads name as the host's dlopen does: a path when it has a slash, else searched for in LD_LIBRARY_PATH, ld.so.cache and the host's directories. binding says whether later libraries may bind to its symbols (foreign_binding::global, RTLD_GLOBAL). The report carries the loader's own message; errc::no_entry for a missing file, errc::not_supported when the host has no usable loader, errc::not_permitted on a thread other than the one that loaded the first foreign library.
+
+### function `foreign_library::open`
+
+```c++
+[[nodiscard]] static auto open(const ca::sv::str name, const ca::dl::foreign_binding binding = ca::dl::foreign_binding::local) noexcept -> ca::result<self, ca::report<>>;
+```
+
+make, named for what it does.
+
+### function `foreign_library::operator=`
+
+```c++
+auto operator=(self&& other) noexcept -> self&;
+```
+
+Takes other's library. Traps when this one is still open: cleanup() first.
+
+### function `foreign_library::native`
+
+```c++
+[[nodiscard]] constexpr auto native(void) const noexcept -> void*;
+```
+
+The handle dlopen gave, for the host's own functions taking one; null when not open.
+
+### function `foreign_library::find`
+
+```c++
+[[nodiscard]] auto find(const ca::sv::str name) const noexcept -> ca::optional<void*>;
+```
+
+The address of the symbol named name, as the host's dlsym finds it in the library and what it needs; a function among them is called through dl::foreign_call. None when it is undefined, the library is not open, or the calling thread may not call foreign code.
+
+### function `foreign_library::find_as`
+
+```c++
+template <typename T>
+[[nodiscard]] auto find_as(const ca::sv::str name) const noexcept -> ca::optional<T*>;
+```
+
+find, as a pointer to T: a function type (`find_as<int(int)>("f")`) or an object type.
+
+### function `foreign_library::cleanup`
+
+```c++
+[[nodiscard]] auto cleanup(void) noexcept -> ca::result<void>;
+```
+
+Gives the handle back (dlclose): the host's loader unloads the library when nothing else holds it. Not open afterwards, whatever the result; errc::not_permitted on a thread that may not call foreign code.
+
+## `dl/foreign_section.hpp`
+
+ca::dl::foreign_section: a run of dl::foreign_call with the signals blocked once for all of them.
+
+### class `foreign_section`
+
+```c++
+class foreign_section final;
+```
+
+While one is open, dl::foreign_call no longer blocks and restores the signal mask around each call: make() blocks the thread's signals (all but 32 and 33) and cleanup() puts back the mask they had, so a call costs the two thread pointer switches alone. For code making many calls in a row, a frame's drawing: the thread's signals wait until cleanup(), ca's own code in between included. They nest: the mask comes back when the last one open is cleaned up. Opened and cleaned up on the thread that may call foreign code, it traps on another; nothing happens in a program libc started, where calls are plain. A section never cleaned up leaves the signals blocked.
+
+### function `foreign_section::foreign_section`
+
+```c++
+constexpr foreign_section(void) noexcept
+: _open{false};
+```
+
+Not open.
+
+### function `foreign_section::make`
+
+```c++
+[[nodiscard]] static auto make(void) noexcept -> self;
+```
+
+Opens one: blocks the calling thread's signals unless a section is open already. Traps on a thread that may not call foreign code.
+
+### function `foreign_section::operator=`
+
+```c++
+auto operator=(self&& other) noexcept -> self&;
+```
+
+Takes other's section. Traps when this one is still open: cleanup() first.
+
+### function `foreign_section::cleanup`
+
+```c++
+[[nodiscard]] auto cleanup(void) noexcept -> ca::result<void>;
+```
+
+Closes it: the last section open puts the signal mask back, and what was sent meanwhile is delivered. Never fails; nothing when not open.
 
 ## `dl/host_symbol.hpp`
 
@@ -218,6 +420,90 @@ The loader's internals. `impl::object` is one mapped shared object: its path, a 
 The objects live in one registry (an array of `ca::unique<object>` on `ca::heap`, so an object never moves) behind one mutex. The running program's `elf::image` is read under that mutex on the first load and kept (the program never moves; no global constructor), and every load's session points at it for symbol resolution. A load works in phases on the objects it maps, in the order it mapped them, breadth first from the root: map, resolve DT_NEEDED, build each scope, apply the relative relocations of all, then the symbolic ones from the last mapped to the first (so a dependency's indirect functions are callable when its users bind to them), protect RELRO, and run the initializers depth first. Any failure releases the root, which unmaps every object the load made and gives back every reference it took.
 
 `impl::tls` is the dynamic thread vector. A fixed table of `tls_modules` entries, each the image, sizes and alignment of one PT_TLS segment, and a generation that changes at every registration and release, published last; each thread has a `thread_local` array of slots indexed by module id, each a block and the generation it was made for. `tls_get_addr`, the loader's `__tls_get_addr`, compares the two and makes a fresh block on a mismatch, so a module id handed to another object never shows the old one's data. It takes no lock: the table only changes under the loader's lock, and code reaching a module's variables runs while the module is loaded. The first registration creates a thread key whose exit callback frees the thread's blocks. `walk_objects` lets the symbolizer visit what is loaded (`ca::trace::impl::loaded_objects`), set on the first load so a program that never loads anything does not link the loader through the symbolizer.
+
+`impl::foreign_open`, `foreign_find` and `foreign_close` are what `dl::foreign_library` calls: the host's `dlopen` family, the process's own in a program libc started, else found by starting the host's `ld.so` (`foreign.cpp` tells how: the loader mapped, a main program made up in memory, a kernel-like stack, and a landing pad it jumps to once libc is up). `foreign_enter`, `foreign_trampoline` and `foreign_leave` are one `dl::foreign_call`: the signal mask, then the assembly that switches `%fs`, calls and switches back without touching an argument register or the stack arguments, then the mask again. The state they share is one block the assembly addresses by offset; there is one, since one thread owns foreign code.
+
+## `dl/impl/foreign.hpp`
+
+### function `impl::foreign_direct`
+
+```c++
+[[nodiscard]] inline auto foreign_direct(void) noexcept -> bool;
+```
+
+Whether foreign code runs as it is, with no thread pointer to switch: in a program libc started, where the host's loader and its libc are the process's own.
+
+### function `impl::foreign_open`
+
+```c++
+[[nodiscard]] auto foreign_open(ca::sv::str name, bool global) noexcept -> ca::result<void*, ca::report<>>;
+```
+
+dlopen(name, RTLD_NOW, plus RTLD_GLOBAL when global) by the host's loader, started on the first call; the report carries dlerror's text.
+
+### function `impl::foreign_find`
+
+```c++
+[[nodiscard]] auto foreign_find(void* handle, ca::sv::str name) noexcept -> ca::optional<void*>;
+```
+
+dlsym(handle, name); none when it gives null.
+
+### function `impl::foreign_close`
+
+```c++
+[[nodiscard]] auto foreign_close(void* handle) noexcept -> ca::result<void>;
+```
+
+dlclose(handle).
+
+### function `impl::foreign_callable`
+
+```c++
+[[nodiscard]] auto foreign_callable(void) noexcept -> bool;
+```
+
+Whether the calling thread may call foreign code: any thread when foreign_direct, else only the one that started the host's loader.
+
+### function `impl::foreign_enter`
+
+```c++
+[[nodiscard]] auto foreign_enter(void (*target)(void)) noexcept -> ca::u64;
+```
+
+Before a call through foreign_trampoline, never when foreign_direct: traps unless foreign_callable, makes target what the trampoline calls, blocks the thread's signals and returns the mask they had, for foreign_leave (untouched under foreign_hold).
+
+### function `impl::foreign_leave`
+
+```c++
+auto foreign_leave(ca::u64 mask) noexcept -> void;
+```
+
+After the call: puts the signal mask back.
+
+### function `impl::foreign_hold`
+
+```c++
+auto foreign_hold(void) noexcept -> void;
+```
+
+Opens a dl::foreign_section: traps unless foreign_callable; the first one open blocks the thread's signals and keeps the mask they had, and foreign_enter and foreign_leave leave the mask alone while one is open. Nothing when foreign_direct.
+
+### function `impl::foreign_release`
+
+```c++
+auto foreign_release(void) noexcept -> void;
+```
+
+Closes one: the last one open puts the kept mask back.
+
+### function `impl::foreign_trampoline`
+
+```c++
+auto foreign_trampoline(void) noexcept -> void;
+```
+
+Called as the function given to foreign_enter would be, with its arguments: sets the thread pointer the host's libc expects, calls it, sets ca's back and returns what it returned. Written in assembly: it touches no argument or result register and leaves the stack arguments where the callee looks for them.
 
 ## `dl/impl/loader.hpp`
 

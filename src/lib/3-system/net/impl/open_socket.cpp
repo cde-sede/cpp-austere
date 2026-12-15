@@ -45,6 +45,7 @@ static_assert(SOCK_NONBLOCK == O_NONBLOCK && SOCK_CLOEXEC == O_CLOEXEC);
 }
 
 auto ca::sys::impl::discard_socket(const int fd) noexcept -> void {
+
 #if ca_platform(linux) && ca_architecture(x86_64)
 	(void)ca::syscall::close(fd);
 #else

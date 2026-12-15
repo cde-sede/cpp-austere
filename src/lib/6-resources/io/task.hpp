@@ -22,8 +22,8 @@ namespace ca {
 		   on_posted(ca::io::reactor&), no longer posted by then, so it may be posted again. The
 		   way other threads reach a reactor's watchers and timers. A copy of a task is not posted;
 		   a posted one stays alive until it has run. */
-		template <typename Self>
-		class task : public ca::io::impl::task_node { // final: ignore
+		template <typename Self> // final: ignore
+		class task : public ca::io::impl::task_node {
 
 
 			private:
@@ -31,13 +31,6 @@ namespace ca {
 				// -- private types ------------------------------------------
 
 				using self = ca::io::task<Self>;
-
-
-				// -- private methods ----------------------------------------
-
-				static auto _dispatch_to(ca::io::impl::task_node& node, ca::io::reactor& r) noexcept -> void {
-					static_cast<Self&>(static_cast<self&>(node)).on_posted(r);
-				}
 
 
 			public:
@@ -54,6 +47,15 @@ namespace ca {
 				// -- assignment operators -----------------------------------
 
 				constexpr auto operator=(const self&) noexcept -> self& = default;
+
+
+			private:
+
+				// -- private methods ----------------------------------------
+
+				static auto _dispatch_to(ca::io::impl::task_node& node, ca::io::reactor& r) noexcept -> void {
+					static_cast<Self&>(static_cast<self&>(node)).on_posted(r);
+				}
 
 		}; // class task
 

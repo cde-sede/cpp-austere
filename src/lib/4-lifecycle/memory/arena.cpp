@@ -35,7 +35,7 @@ static auto release_spare(ca::impl::arena_lane& lane) noexcept -> void {
 		unmap(ca::exchange(lane._spare, nullptr));
 }
 
-static auto retire(ca::impl::arena_lane& lane, ca::impl::arena_chunk* const chunk) noexcept -> void {
+static auto retire_chunk(ca::impl::arena_lane& lane, ca::impl::arena_chunk* const chunk) noexcept -> void {
 	if (chunk->_size != lane._chunk_size)
 		unmap(chunk);
 	else {
@@ -46,6 +46,7 @@ static auto retire(ca::impl::arena_lane& lane, ca::impl::arena_chunk* const chun
 }
 
 static auto holds(const ca::impl::arena_chunk* const chunk, const char* const mark) noexcept -> bool {
+
 	const char* const base = reinterpret_cast<const char*>(chunk);
 	return mark > base && mark <= base + chunk->_size;
 }
@@ -108,7 +109,7 @@ auto ca::impl::arena_pop(ca::impl::arena_lane* const lane, char* const mark) noe
 	ca::impl::arena_chunk* newest = lane->_chunk;
 	while (newest != chunk) {
 		ca::impl::arena_chunk* const previous = newest->_previous;
-		retire(*lane, newest);
+		retire_chunk(*lane, newest);
 		newest = previous;
 	}
 	lane->_chunk = chunk;

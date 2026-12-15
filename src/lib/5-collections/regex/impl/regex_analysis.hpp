@@ -97,15 +97,15 @@ namespace ca {
 
 		/* @DOC Appends the literal text every match of node starts with to out; true when the
 		   whole node was that text (no group, look or other construct), false otherwise or
-		   when out ran out of memory (ok then false). */
+		   when out ran out of memory (intact then false). */
 		template <ca::is_allocator A>
-		[[nodiscard]] auto regex_prefix(const ca::impl::regex_tree<A>& tree, const ca::u32 index, ca::basic_str<char, A>& out, bool& whole, bool& ok) noexcept -> bool {
+		[[nodiscard]] auto regex_prefix(const ca::impl::regex_tree<A>& tree, const ca::u32 index, ca::basic_str<char, A>& out, bool& whole, bool& intact) noexcept -> bool {
 
 			const ca::impl::regex_node& node = tree.node(index);
 			switch (node._kind) {
 				case ca::impl::regex_node_kind::literal:
-					ok = ok && out.append_code_point(static_cast<char32_t>(node._a));
-					return ok;
+					intact = intact && out.append_code_point(static_cast<char32_t>(node._a));
+					return intact;
 				case ca::impl::regex_node_kind::empty:
 					return true;
 				case ca::impl::regex_node_kind::look:
@@ -113,10 +113,10 @@ namespace ca {
 					return true;
 				case ca::impl::regex_node_kind::group:
 					whole = false;
-					return ca::impl::regex_prefix(tree, node._child, out, whole, ok);
+					return ca::impl::regex_prefix(tree, node._child, out, whole, intact);
 				case ca::impl::regex_node_kind::concat:
 					for (ca::u32 child = node._child; child != ca::impl::regex_none; child = tree.node(child)._next) {
-						if (!ca::impl::regex_prefix(tree, child, out, whole, ok))
+						if (!ca::impl::regex_prefix(tree, child, out, whole, intact))
 							return false;
 					}
 					return true;

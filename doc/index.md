@@ -73,13 +73,13 @@ c++ -std=c++2c -nostdinc++ -fno-exceptions -fno-rtti -I src/lib prog.cpp -nostdl
 
 | Layer | Headers | Documented entities |
 |---|---|---|
-| [1-primitives](1-primitives.md) | 317 | 201/201 |
+| [1-primitives](1-primitives.md) | 360 | 216/216 |
 | [2-vocabulary](2-vocabulary.md) | 67 | 20/20 |
 | [3-system](3-system.md) | 277 | 5/5 |
 | [4-lifecycle](4-lifecycle.md) | 46 | 69/69 |
 | [5-collections](5-collections.md) | 95 | 47/47 |
-| [6-resources](6-resources.md) | 30 | 4/4 |
-| [ca](ca.md) | 141 | 0/0 |
+| [6-resources](6-resources.md) | 36 | 4/4 |
+| [ca](ca.md) | 148 | 0/0 |
 
 ## [1-primitives](1-primitives.md)
 
@@ -87,6 +87,8 @@ Layer 1: what the language and the compiler give, wrapped once.
 
 - [`limits.hpp`](1-primitives.md#limitshpp) - Range of an arithmetic type: min, max, lowest.
 - [`atomic/atomic.hpp`](1-primitives.md#atomicatomichpp) - Lock-free atomic integer or pointer.
+- [`atomic/atomic_flag.hpp`](1-primitives.md#atomicatomicflaghpp) - One byte set and cleared atomically, clear at first: a spin lock's word, a latch taken once.
+- [`atomic/atomic_ref.hpp`](1-primitives.md#atomicatomicrefhpp) - Atomic operations on an integer or pointer held elsewhere: memory laid out by someone else (an AB...
 - [`atomic/atomic_signal_fence.hpp`](1-primitives.md#atomicatomicsignalfencehpp) - Compiler fence between a thread and its signal handlers, order M.
 - [`atomic/atomic_thread_fence.hpp`](1-primitives.md#atomicatomicthreadfencehpp) - Memory fence between threads, order M.
 - [`atomic/memory_order.hpp`](1-primitives.md#atomicmemoryorderhpp) - Orderings of the __atomic builtins.
@@ -94,6 +96,7 @@ Layer 1: what the language and the compiler give, wrapped once.
 - [`bit/bit_cast.hpp`](1-primitives.md#bitbitcasthpp) - Object representation of from, as a To.
 - [`bit/bit_ceil.hpp`](1-primitives.md#bitbitceilhpp) - Smallest power of two not below value; undefined when not representable.
 - [`bit/bit_floor.hpp`](1-primitives.md#bitbitfloorhpp) - Largest power of two not above value; 0 for 0.
+- [`bit/bit_reverse.hpp`](1-primitives.md#bitbitreversehpp) - value with its bits in reverse order: bit 0 swapped with the top bit, and so on.
 - [`bit/bit_width.hpp`](1-primitives.md#bitbitwidthhpp) - Bits needed to represent value; 0 for 0.
 - [`bit/byteswap.hpp`](1-primitives.md#bitbyteswaphpp) - Reverses the byte order of an integer.
 - [`bit/countl_one.hpp`](1-primitives.md#bitcountlonehpp) - Consecutive 1 bits from the most significant end.
@@ -102,9 +105,12 @@ Layer 1: what the language and the compiler give, wrapped once.
 - [`bit/countr_zero.hpp`](1-primitives.md#bitcountrzerohpp) - Consecutive 0 bits from the least significant end.
 - [`bit/endian.hpp`](1-primitives.md#bitendianhpp) - Byte order: little, big, native.
 - [`bit/has_single_bit.hpp`](1-primitives.md#bithassinglebithpp) - Whether value is a power of two.
+- [`bit/parity.hpp`](1-primitives.md#bitparityhpp) - True when value has an odd number of 1 bits.
 - [`bit/popcount.hpp`](1-primitives.md#bitpopcounthpp) - Number of 1 bits.
+- [`bit/redundant_sign_bits.hpp`](1-primitives.md#bitredundantsignbitshpp) - Bits after the sign bit that equal it: how far value shifts left before its sign changes.
 - [`bit/rotl.hpp`](1-primitives.md#bitrotlhpp) - Rotates left by shift; a negative shift rotates right.
 - [`bit/rotr.hpp`](1-primitives.md#bitrotrhpp) - Rotates right by shift; a negative shift rotates left.
+- [`bit/impl/is_bit_signed.hpp`](1-primitives.md#bitimplisbitsignedhpp)
 - [`bit/impl/is_bit_unsigned.hpp`](1-primitives.md#bitimplisbitunsignedhpp)
 - [`config/architecture.hpp`](1-primitives.md#configarchitecturehpp) - 1 if the target CPU is `arch` (`x86_64`, `aarch64`, `riscv64`), else 0.
 - [`config/compiler.hpp`](1-primitives.md#configcompilerhpp) - 1 if the compiler is `name` (`clang`, `gcc`), else 0.
@@ -112,10 +118,19 @@ Layer 1: what the language and the compiler give, wrapped once.
 - [`config/has_builtin.hpp`](1-primitives.md#confighasbuiltinhpp) - `ca_has_builtin(x)`: `__has_builtin(x)`, or 0 where unsupported.
 - [`config/platform.hpp`](1-primitives.md#configplatformhpp) - 1 if the target OS is `os` (`linux`, `macos`), else 0.
 - [`config/sanitizer.hpp`](1-primitives.md#configsanitizerhpp) - 1 if the code is built with the sanitizer `name` (`address`: -fsanitize=address), else 0.
+- [`coroutine/coroutine_handle.hpp`](1-primitives.md#coroutinecoroutinehandlehpp) - std::coroutine_handle\<P>: a suspended coroutine, to resume, test or destroy; coroutine_handle<> f...
+- [`coroutine/coroutine_traits.hpp`](1-primitives.md#coroutinecoroutinetraitshpp) - std::coroutine_traits<R, Args...>: promise_type, the promise of a coroutine returning R, R::promi...
+- [`coroutine/suspend_always.hpp`](1-primitives.md#coroutinesuspendalwayshpp) - An awaitable that always suspends: `co_await ca::suspend_always{}` returns to the resumer.
+- [`coroutine/suspend_never.hpp`](1-primitives.md#coroutinesuspendneverhpp) - An awaitable that never suspends: an eager coroutine's initial_suspend, or the final_suspend of o...
+- [`coroutine/impl/std_coroutine.hpp`](1-primitives.md#coroutineimplstdcoroutinehpp) - The two std names coroutines need.
 - [`debug/assume.hpp`](1-primitives.md#debugassumehpp) - Lets the optimizer assume condition; undefined if false.
+- [`debug/crash.hpp`](1-primitives.md#debugcrashhpp) - Stops the program with an illegal instruction, right here, whatever contexts are around: for stat...
+- [`debug/expect.hpp`](1-primitives.md#debugexpecthpp) - `ca_expect(value, expected)`: value, which the optimizer then takes as usually equal to expected...
+- [`debug/expect_with_probability.hpp`](1-primitives.md#debugexpectwithprobabilityhpp) - `ca_expect_with_probability(value, expected, p)`: as ca_expect, value equal to expected with prob...
 - [`debug/frame_address.hpp`](1-primitives.md#debugframeaddresshpp)
 - [`debug/is_constant_folded.hpp`](1-primitives.md#debugisconstantfoldedhpp) - True when the optimizer proves value is a constant at this call site, after inlining (__builtin_c...
 - [`debug/recovery.hpp`](1-primitives.md#debugrecoveryhpp)
+- [`debug/return_address.hpp`](1-primitives.md#debugreturnaddresshpp)
 - [`debug/source_location.hpp`](1-primitives.md#debugsourcelocationhpp) - A place in the source: file as given to the compiler, enclosing function name, line.
 - [`debug/trap.hpp`](1-primitives.md#debugtraphpp) - Leaves for the innermost context that takes it (ca::context_manager, ca::with), which fails with...
 - [`debug/unreachable.hpp`](1-primitives.md#debugunreachablehpp) - Marks a point as unreachable; reaching it is undefined.
@@ -175,9 +190,24 @@ Layer 1: what the language and the compiler give, wrapped once.
 - [`math/fmax.hpp`](1-primitives.md#mathfmaxhpp) - The larger of x and y; NaN only when both are.
 - [`math/fmin.hpp`](1-primitives.md#mathfminhpp) - The smaller of x and y; NaN only when both are.
 - [`math/fmod.hpp`](1-primitives.md#mathfmodhpp) - x - n y, n the quotient x / y truncated: exact.
+- [`math/fp_category.hpp`](1-primitives.md#mathfpcategoryhpp) - What ca::math::fpclassify answers, in the order and values of glibc's FP_*.
+- [`math/fpclassify.hpp`](1-primitives.md#mathfpclassifyhpp) - The category of x: NaN, infinite, zero, subnormal or normal.
 - [`math/frexp.hpp`](1-primitives.md#mathfrexphpp) - x as m 2^e, |m| in [1/2, 1) (m = x for 0, infinities and NaN); e in exponent.
 - [`math/hypot.hpp`](1-primitives.md#mathhypothpp) - sqrt(x^2 + y^2), without overflow or underflow on the way.
 - [`math/ilogb.hpp`](1-primitives.md#mathilogbhpp) - The exponent of x as an int; INT_MIN at 0 and NaN, INT_MAX at the infinities.
+- [`math/isfinite.hpp`](1-primitives.md#mathisfinitehpp) - True when x is neither infinite nor a NaN.
+- [`math/isgreater.hpp`](1-primitives.md#mathisgreaterhpp) - x > y, without raising invalid for a quiet NaN; false when unordered.
+- [`math/isgreaterequal.hpp`](1-primitives.md#mathisgreaterequalhpp) - x >= y, without raising invalid for a quiet NaN; false when unordered.
+- [`math/isinf.hpp`](1-primitives.md#mathisinfhpp) - True when x is an infinity, of either sign.
+- [`math/isless.hpp`](1-primitives.md#mathislesshpp) - x < y, without raising invalid for a quiet NaN; false when unordered.
+- [`math/islessequal.hpp`](1-primitives.md#mathislessequalhpp) - x <= y, without raising invalid for a quiet NaN; false when unordered.
+- [`math/islessgreater.hpp`](1-primitives.md#mathislessgreaterhpp) - x < y or x > y, without raising invalid for a quiet NaN; false when unordered or equal.
+- [`math/isnan.hpp`](1-primitives.md#mathisnanhpp) - True when x is a NaN, quiet or signaling.
+- [`math/isnormal.hpp`](1-primitives.md#mathisnormalhpp) - True when x is normal: finite, not zero, not subnormal.
+- [`math/issignaling.hpp`](1-primitives.md#mathissignalinghpp) - True when x is a signaling NaN (ca::limits\<T>::signaling_nan); any arithmetic on one gives a quie...
+- [`math/issubnormal.hpp`](1-primitives.md#mathissubnormalhpp) - True when x is subnormal: not zero, smaller in magnitude than the smallest normal.
+- [`math/isunordered.hpp`](1-primitives.md#mathisunorderedhpp) - True when x or y is a NaN, so that no order holds between them.
+- [`math/iszero.hpp`](1-primitives.md#mathiszerohpp) - True when x is +0 or -0.
 - [`math/ldexp.hpp`](1-primitives.md#mathldexphpp) - x 2^n, rounded once (only a subnormal result rounds).
 - [`math/lgamma.hpp`](1-primitives.md#mathlgammahpp) - ln |gamma x|, +inf at the poles (0 and the negative integers); with sign, the sign of gamma x too...
 - [`math/log.hpp`](1-primitives.md#mathloghpp) - The natural logarithm; -inf at 0, NaN below.
@@ -204,6 +234,7 @@ Layer 1: what the language and the compiler give, wrapped once.
 - [`math/rsqrt.hpp`](1-primitives.md#mathrsqrthpp) - 1 / sqrt(x).
 - [`math/scalbln.hpp`](1-primitives.md#mathscalblnhpp) - x 2^n, n a long, as ldexp.
 - [`math/scalbn.hpp`](1-primitives.md#mathscalbnhpp) - x 2^n, as ldexp.
+- [`math/signbit.hpp`](1-primitives.md#mathsignbithpp) - True when the sign bit of x is set: negative numbers, -0, -inf, NaNs so made.
 - [`math/sin.hpp`](1-primitives.md#mathsinhpp) - The sine of x radians, any x (exact reduction by pi / 2).
 - [`math/sinh.hpp`](1-primitives.md#mathsinhhpp) - The hyperbolic sine.
 - [`math/sinpi.hpp`](1-primitives.md#mathsinpihpp) - sin(pi x): x in half-turns, exact at the multiples of 1/2.
@@ -220,6 +251,8 @@ Layer 1: what the language and the compiler give, wrapped once.
 - [`math/impl/math_tables.hpp`](1-primitives.md#mathimplmathtableshpp) - Limbs of each constant but 2 / pi.
 - [`math/impl/quick.hpp`](1-primitives.md#mathimplquickhpp) - The fast tier of the correctly rounded math: a quick ball, its midpoint a double-double hi + lo a...
 - [`math/impl/quick_tables.hpp`](1-primitives.md#mathimplquicktableshpp) - Double-doubles {hi, lo}, each within 2^-105 |hi| of the exact value.
+- [`memory/assume_aligned.hpp`](1-primitives.md#memoryassumealignedhpp) - p, which the optimizer may then take as aligned to N bytes, a power of two; undefined when it is...
+- [`memory/clear_instruction_cache.hpp`](1-primitives.md#memoryclearinstructioncachehpp) - Makes the instructions written to [begin, end) the ones fetched, before code generated or patched...
 - [`memory/compare_bytes.hpp`](1-primitives.md#memorycomparebyteshpp) - Lexicographic comparison of count chars, as unsigned: negative, 0 or positive.
 - [`memory/compare_units.hpp`](1-primitives.md#memorycompareunitshpp) - Lexicographic comparison of count code units, each as unsigned (code point order for UTF-8 and UT...
 - [`memory/construct_at.hpp`](1-primitives.md#memoryconstructathpp) - Constructs a T at address from args; returns it.
@@ -240,6 +273,7 @@ Layer 1: what the language and the compiler give, wrapped once.
 - [`memory/relocate_n.hpp`](1-primitives.md#memoryrelocatenhpp) - Moves count objects from `from` into uninitialized storage at `to`, ending the lifetime of the so...
 - [`memory/relocate_overlapping_n.hpp`](1-primitives.md#memoryrelocateoverlappingnhpp) - relocate_n within one array: the ranges may overlap.
 - [`memory/string_length.hpp`](1-primitives.md#memorystringlengthhpp) - Length in code units of a NUL-terminated string, NUL excluded.
+- [`memory/thread_pointer.hpp`](1-primitives.md#memorythreadpointerhpp)
 - [`memory/impl/compare_bytes.hpp`](1-primitives.md#memoryimplcomparebyteshpp) - Signature of a compare_bytes variant (memcmp: negative, 0 or positive, bytes as unsigned) and of...
 - [`memory/impl/cpu_features.hpp`](1-primitives.md#memoryimplcpufeatureshpp)
 - [`memory/impl/fill_bytes.hpp`](1-primitives.md#memoryimplfillbyteshpp) - Signature of a fill_bytes variant: memset semantics, count 0 accepts any pointer; returns `to`, s...
@@ -253,6 +287,7 @@ Layer 1: what the language and the compiler give, wrapped once.
 - [`numeric/min.hpp`](1-primitives.md#numericminhpp) - The lesser of a and b; a when equal.
 - [`numeric/mul_overflow.hpp`](1-primitives.md#numericmuloverflowhpp) - out = a * b * cs...; true on overflow (out then holds the wrapped value).
 - [`numeric/sub_overflow.hpp`](1-primitives.md#numericsuboverflowhpp) - out = a - b - cs...; true on overflow (out then holds the wrapped value).
+- [`simd/convert.hpp`](1-primitives.md#simdconverthpp) - Each lane of from converted to the lane type of to, as static_cast converts one value (floats to...
 - [`simd/lane_of.hpp`](1-primitives.md#simdlaneofhpp) - The lane type of the vector type V: T of ca::simd::vec<T, N>.
 - [`simd/lanes.hpp`](1-primitives.md#simdlaneshpp) - The lane count of the vector type V: N of ca::simd::vec<T, N>.
 - [`simd/load.hpp`](1-primitives.md#simdloadhpp) - The sizeof(V) bytes at p into v: any alignment, any type of the memory there.
@@ -400,8 +435,16 @@ Layer 1: what the language and the compiler give, wrapped once.
 - [`utility/forward.hpp`](1-primitives.md#utilityforwardhpp) - Forwards value with the value category of T.
 - [`utility/initializer_list.hpp`](1-primitives.md#utilityinitializerlisthpp) - The one std name braced lists need.
 - [`utility/move.hpp`](1-primitives.md#utilitymovehpp) - Casts to an rvalue: the callee may take ownership.
+- [`utility/offset_of.hpp`](1-primitives.md#utilityoffsetofhpp) - offsetof: the byte offset of member in the standard-layout type, a constant expression of type ca...
 - [`utility/swap.hpp`](1-primitives.md#utilityswaphpp) - Exchanges a and b by move.
 - [`utility/type_key.hpp`](1-primitives.md#utilitytypekeyhpp)
+- [`varargs/va_arg.hpp`](1-primitives.md#varargsvaarghpp) - The next argument of list, as T; undefined when the caller passed another type or no argument is...
+- [`varargs/va_copy.hpp`](1-primitives.md#varargsvacopyhpp) - Starts to at the argument from has reached, to read the rest twice.
+- [`varargs/va_end.hpp`](1-primitives.md#varargsvaendhpp) - `ca_va_end(list)`: ends list, started by ca_va_start or ca::va_copy, in the function that started...
+- [`varargs/va_list.hpp`](1-primitives.md#varargsvalisthpp) - The arguments after the named ones of a variadic function (C's `...`), read in order: the target'...
+- [`varargs/va_start.hpp`](1-primitives.md#varargsvastarthpp) - `ca_va_start(list, last)`: starts list, a ca::va_list, at the first argument after last, the vari...
+- [`varargs/impl/is_promoted.hpp`](1-primitives.md#varargsimplispromotedhpp)
+- [`varargs/impl/va_list_handle.hpp`](1-primitives.md#varargsimplvalisthandlehpp)
 
 ## [2-vocabulary](2-vocabulary.md)
 
@@ -912,8 +955,14 @@ Layer 5: the owning data structures, and formatting, which only needs them and t
 
 Layer 6: objects backed by the operating system, and the services a program uses through them.
 
+- [`dl/foreign_binding.hpp`](6-resources.md#dlforeignbindinghpp) - Who may bind to the symbols of a dl::foreign_library: local, only what it loads itself (RTLD_LOCA...
+- [`dl/foreign_call.hpp`](6-resources.md#dlforeigncallhpp) - ca::dl::foreign_call: calls a function of a library the host's loader loaded (dl::foreign_library...
+- [`dl/foreign_callable.hpp`](6-resources.md#dlforeigncallablehpp) - Whether the calling thread may call foreign code (dl::foreign_call): any thread in a program libc...
+- [`dl/foreign_library.hpp`](6-resources.md#dlforeignlibraryhpp) - ca::dl::foreign_library: a shared object loaded by the host's dynamic loader, for libraries that...
+- [`dl/foreign_section.hpp`](6-resources.md#dlforeignsectionhpp) - ca::dl::foreign_section: a run of dl::foreign_call with the signals blocked once for all of them.
 - [`dl/host_symbol.hpp`](6-resources.md#dlhostsymbolhpp) - A symbol the program offers to the libraries it loads: a name and the address of what it names, a...
 - [`dl/library.hpp`](6-resources.md#dllibraryhpp) - ca::dl::library: a shared object loaded by ca's own dynamic loader, owned until cleanup.
+- [`dl/impl/foreign.hpp`](6-resources.md#dlimplforeignhpp)
 - [`dl/impl/loader.hpp`](6-resources.md#dlimplloaderhpp)
 - [`dl/impl/object.hpp`](6-resources.md#dlimplobjecthpp)
 - [`dl/impl/tls.hpp`](6-resources.md#dlimpltlshpp)
@@ -965,6 +1014,7 @@ The include facade: what programs include.
 - [`config.hpp`](ca.md#confighpp) - `#include "ca/config.hpp"`: 1-primitives/config/.
 - [`context.hpp`](ca.md#contexthpp) - `#include "ca/context.hpp"`: 5-collections/trace/context.hpp.
 - [`context_manager.hpp`](ca.md#contextmanagerhpp) - `#include "ca/context_manager.hpp"`: 4-lifecycle/context_manager.hpp.
+- [`coroutine.hpp`](ca.md#coroutinehpp) - `#include "ca/coroutine.hpp"`: 1-primitives/coroutine/.
 - [`ctx.hpp`](ca.md#ctxhpp) - `#include "ca/ctx.hpp"`: 4-lifecycle/ctx.hpp.
 - [`debug.hpp`](ca.md#debughpp) - `#include "ca/debug.hpp"`: 1-primitives/debug/.
 - [`deque.hpp`](ca.md#dequehpp) - `#include "ca/deque.hpp"`: 5-collections/array/deque.hpp.
@@ -981,6 +1031,11 @@ The include facade: what programs include.
 - [`file.hpp`](ca.md#filehpp) - `#include "ca/file.hpp"`: 3-system/file/.
 - [`floats.hpp`](ca.md#floatshpp) - `#include "ca/floats.hpp"`: 1-primitives/floats/.
 - [`flush.hpp`](ca.md#flushhpp) - `#include "ca/flush.hpp"`: 6-resources/print/flush.hpp.
+- [`foreign_binding.hpp`](ca.md#foreignbindinghpp) - `#include "ca/foreign_binding.hpp"`: 6-resources/dl/foreign_binding.hpp.
+- [`foreign_call.hpp`](ca.md#foreigncallhpp) - `#include "ca/foreign_call.hpp"`: 6-resources/dl/foreign_call.hpp.
+- [`foreign_callable.hpp`](ca.md#foreigncallablehpp) - `#include "ca/foreign_callable.hpp"`: 6-resources/dl/foreign_callable.hpp.
+- [`foreign_library.hpp`](ca.md#foreignlibraryhpp) - `#include "ca/foreign_library.hpp"`: 6-resources/dl/foreign_library.hpp.
+- [`foreign_section.hpp`](ca.md#foreignsectionhpp) - `#include "ca/foreign_section.hpp"`: 6-resources/dl/foreign_section.hpp.
 - [`format.hpp`](ca.md#formathpp) - `#include "ca/format.hpp"`: 5-collections/format/.
 - [`format_append.hpp`](ca.md#formatappendhpp) - `#include "ca/format_append.hpp"`: 5-collections/format/format_append.hpp.
 - [`format_string.hpp`](ca.md#formatstringhpp) - `#include "ca/format_string.hpp"`: 5-collections/format/format_string.hpp.
@@ -1084,6 +1139,7 @@ The include facade: what programs include.
 - [`unicode.hpp`](ca.md#unicodehpp) - `#include "ca/unicode.hpp"`: 2-vocabulary/unicode/.
 - [`unique.hpp`](ca.md#uniquehpp) - `#include "ca/unique.hpp"`: 4-lifecycle/unique.hpp.
 - [`utility.hpp`](ca.md#utilityhpp) - `#include "ca/utility.hpp"`: 1-primitives/utility/.
+- [`varargs.hpp`](ca.md#varargshpp) - `#include "ca/varargs.hpp"`: 1-primitives/varargs/.
 - [`watcher.hpp`](ca.md#watcherhpp) - `#include "ca/watcher.hpp"`: 6-resources/io/watcher.hpp.
 - [`with.hpp`](ca.md#withhpp) - `#include "ca/with.hpp"`: 4-lifecycle/with.hpp.
 - [`writer.hpp`](ca.md#writerhpp) - `#include "ca/writer.hpp"`: 6-resources/io/writer.hpp.

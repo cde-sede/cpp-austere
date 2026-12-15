@@ -442,7 +442,7 @@ namespace {
 	   that soname, the file at name when it has a slash, else the first usable file found in
 	   requester's DT_RPATH (without DT_RUNPATH), LD_LIBRARY_PATH (unless secure or secure unknown), DT_RUNPATH,
 	   then the default directories. */
-	[[nodiscard]] auto acquire(const ca::sv::str name, const object* const requester, session& s) noexcept -> ca::result<object*, ca::report<>> {
+	[[nodiscard]] auto acquire_object(const ca::sv::str name, const object* const requester, session& s) noexcept -> ca::result<object*, ca::report<>> {
 
 		if (has_slash(name)) {
 			auto path = ca::str::make(name);
@@ -811,10 +811,10 @@ namespace {
 
 	[[nodiscard]] auto load_locked(const ca::sv::str name, session& s) noexcept -> ca::result<object*, ca::report<>> {
 
-		auto root = acquire(name, nullptr, s);
+		auto root = acquire_object(name, nullptr, s);
 		if (!root)
 			return root;
-		const auto fail = [&](ca::failure<ca::report<>>&& failed) noexcept -> ca::result<object*, ca::report<>> {
+		const auto abort_load = [&](ca::failure<ca::report<>>&& failed) noexcept -> ca::result<object*, ca::report<>> {
 			static_cast<void>(release_locked(*root));
 			return ca::move(failed);
 		};
@@ -824,34 +824,34 @@ namespace {
 				if (entry._tag != ca::elf::dynamic_tags::needed)
 					continue;
 				const ca::sv::str needed_name = o->_image.string(entry._value);
-				auto needed = acquire(needed_name, o, s);
+				auto needed = acquire_object(needed_name, o, s);
 				if (!needed)
-					return fail(ca::context(ca::move(needed).error(), "needed by {}", o->_path.view()));
+					return abort_load(ca::context(ca::move(needed).error(), "needed by {}", o->_path.view()));
 				auto kept = o->_needed.append(*needed);
 				if (!kept) {
 					static_cast<void>(release_locked(*needed));
-					return fail(ca::context(kept.error(), "loading {}", needed_name));
+					return abort_load(ca::context(kept.error(), "loading {}", needed_name));
 				}
 			}
 		}
 		for (object* const o : s._fresh) {
 			auto scoped = build_scope(*o);
 			if (!scoped)
-				return fail(ca::context(scoped.error(), "loading {}", name));
+				return abort_load(ca::context(scoped.error(), "loading {}", name));
 		}
 		for (object* const o : s._fresh) {
 			auto relative = relocate_relative(*o);
 			if (!relative)
-				return fail(ca::failure{ca::move(relative).error()});
+				return abort_load(ca::failure{ca::move(relative).error()});
 		}
 		for (ca::usz i = s._fresh.size(); i > 0U; --i) {
 			object& o = *s._fresh.data()[i - 1U];
 			auto symbolic = relocate_symbolic(o, **root, s);
 			if (!symbolic)
-				return fail(ca::failure{ca::move(symbolic).error()});
+				return abort_load(ca::failure{ca::move(symbolic).error()});
 			auto relro = protect_relro(o);
 			if (!relro)
-				return fail(ca::failure{ca::move(relro).error()});
+				return abort_load(ca::failure{ca::move(relro).error()});
 			o._relocated = true;
 		}
 		initialize(**root);

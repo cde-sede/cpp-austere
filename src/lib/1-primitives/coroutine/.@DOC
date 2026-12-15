@@ -1,0 +1,94 @@
+What the compiler needs to build C++20 coroutines, and the two trivial awaitables. A function
+that uses `co_await`, `co_yield` or `co_return` is a coroutine: the compiler moves its locals
+into a frame, and its return type names a `promise_type` that says what happens at the start,
+at each `co_yield`, at the end, and where the frame's memory comes from.
+
+| Name | Is |
+|---|---|
+| `ca::coroutine_traits<R, Args...>` | where the compiler finds the promise: `R::promise_type` unless specialized |
+| `ca::coroutine_handle<P>` | a suspended coroutine: `resume()`, `done()`, `destroy()`, `promise()`, `address()`; `coroutine_handle<>` for any |
+| `ca::suspend_always`, `ca::suspend_never` | awaitables that always or never suspend |
+
+The compiler looks the first two up as `std::coroutine_traits` and `std::coroutine_handle`, so
+they are defined in std, like `std::initializer_list` (`impl/std_coroutine.hpp`), and used as
+`ca::` aliases. A standard library's `<coroutine>` included first wins; included after, it
+adds nothing.
+
+The frame is allocated when the coroutine is called. Give the promise its own `operator new`
+returning null on failure and a `get_return_object_on_allocation_failure`, and the call returns
+that object instead of trapping; otherwise the global `operator new` is used (libca_runtime's
+traps when memory runs out). No exception leaves a coroutine: `unhandled_exception` is required
+but never called.
+
+```c++
+#include "ca/coroutine.hpp"
+#include "ca/integers.hpp"
+
+alignas(16) static unsigned char frames[1024];
+static ca::usz used = 0U;
+
+struct numbers final {
+	struct promise_type final {
+		int _current = 0;
+
+		static auto operator new(const ca::usz size) noexcept -> void* {
+			if (sizeof(frames) - used < size)
+				return nullptr;
+			void* const frame = frames + used;
+			used += (size + 15U) & ~ca::usz{15U};
+			return frame;
+		}
+
+		static auto operator delete(void*, ca::usz) noexcept -> void {
+		}
+
+		static auto get_return_object_on_allocation_failure(void) noexcept -> numbers {
+			return numbers{};
+		}
+
+		auto get_return_object(void) noexcept -> numbers {
+			return numbers{ca::coroutine_handle<promise_type>::from_promise(*this)};
+		}
+
+		auto initial_suspend(void) noexcept -> ca::suspend_always {
+			return {};
+		}
+
+		auto final_suspend(void) noexcept -> ca::suspend_always {
+			return {};
+		}
+
+		auto yield_value(const int value) noexcept -> ca::suspend_always {
+			_current = value;
+			return {};
+		}
+
+		auto return_void(void) noexcept -> void {
+		}
+
+		auto unhandled_exception(void) noexcept -> void {
+		}
+	};
+
+	ca::coroutine_handle<promise_type> _handle;
+};
+
+static auto squares(const int count) -> numbers {
+	for (int i = 1; i <= count; ++i)
+		co_yield i * i;
+}
+
+auto main(void) -> int {
+	const numbers sequence = squares(4);
+	if (!sequence._handle)
+		return 1;
+	int total = 0;
+	for (sequence._handle.resume(); !sequence._handle.done(); sequence._handle.resume())
+		total += sequence._handle.promise()._current;
+	sequence._handle.destroy();
+	return total == 30 ? 0 : 2;
+}
+```
+
+An `await_suspend` that returns a `coroutine_handle<>` resumes that coroutine in place of the
+current one, without growing the stack: chains of tasks hand control along this way.

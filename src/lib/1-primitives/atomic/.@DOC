@@ -1,5 +1,5 @@
-Atomics over the compiler's `__atomic` builtins: `ca::atomic<T>` for integers and pointers,
-plus thread and signal fences. Only lock-free types are accepted, so nothing links
+Atomics over the compiler's `__atomic` builtins: `ca::atomic<T>` for any value of a lock-free
+size, `ca::atomic_ref<T>` for such objects held elsewhere, plus thread and signal fences. Only lock-free types are accepted, so nothing links
 libatomic and every operation is async-signal-safe: a signal handler may touch the same
 atomics as the thread it interrupted.
 
@@ -48,9 +48,100 @@ auto main(void) -> int {
 }
 ```
 
-The fetch operations (`fetch_add`, `fetch_sub`, `fetch_and`, `fetch_or`, `fetch_xor`) exist
-for integers other than bool and return the previous value; pointers get `load`, `store`,
-`exchange` and the compare-exchanges. Atomics are neither copyable nor assignable.
+The fetch operations (`fetch_add`, `fetch_sub`, `fetch_and`, `fetch_or`, `fetch_xor`,
+`fetch_nand`) exist for integers other than bool and return the previous value; the same
+operations spelled the other way round (`add_fetch`, `sub_fetch`, ..., `nand_fetch`) return
+the new one. Other types get `load`, `store`, `exchange` and the compare-exchanges. Atomics are
+neither copyable nor assignable.
+
+```c++
+#include "ca/atomic.hpp"
+
+auto main(void) -> int {
+	ca::atomic<unsigned> users{1U};
+	if (users.add_fetch(1U) != 2U || users.sub_fetch(2U) != 0U)
+		return 1;
+	ca::atomic<unsigned> bits{0b1100U};
+	if (bits.fetch_nand(0b1010U) != 0b1100U || bits.load() != ~0b1000U)
+		return 2;
+	return bits.and_fetch(0b0110U) == 0b0110U ? 0 : 3;
+}
+```
+
+### Values other than integers
+
+`load`, `store`, `exchange` and the compare-exchanges take any trivially copyable T of 1, 2, 4
+or 8 bytes: an enum, a float, or a small struct updated as one word, such as a range of two
+`u32` or a pointer and a counter of 32 bits each. Integers and pointers go through the `_n`
+builtins, the rest through the generic `__atomic_load` and its kin; both are the same single
+instruction. `ca::atomic` aligns its value to its size, which a two-`u32` struct needs.
+
+A compare-exchange compares bytes. A struct with padding is therefore refused (its padding
+bytes could differ forever), and floats compare as bits: `-0.0` does not match `+0.0`, a NaN
+matches the same NaN.
+
+```c++
+#include "ca/atomic.hpp"
+#include "ca/integers.hpp"
+
+struct range final {
+	ca::u32 _begin;
+	ca::u32 _end;
+};
+
+enum class state : ca::u8 { idle, running, done };
+
+auto main(void) -> int {
+	ca::atomic<range> window{range{0U, 10U}};
+	range seen = window.load<ca::memory_order::relaxed>();
+	while (!window.compare_exchange_weak(seen, range{seen._begin + 5U, seen._end + 5U})) {
+	}
+	if (window.load()._end != 15U)
+		return 1;
+	ca::atomic<state> phase{state::idle};
+	state expected = state::idle;
+	if (!phase.compare_exchange_strong(expected, state::running))
+		return 2;
+	ca::atomic<double> scale{1.0};
+	return scale.exchange(2.0) == 1.0 && phase.load() == state::running ? 0 : 3;
+}
+```
+
+There is no separate flag type: `ca::atomic<bool>` is one, `exchange(true)` its test-and-set
+(one `xchg`, as `__atomic_test_and_set` gives) and `store(false)` its clear.
+
+### Atomic references
+
+`ca::atomic_ref<T>` gives the same operations on an object `ca::atomic` does not hold: memory
+whose layout someone else fixed, such as the Itanium ABI's guard of a function-local static,
+a word inside a structure shared with C, or a futex word (`address()` hands the syscall its
+pointer). It is a pointer, copied freely; every operation is const. While an `atomic_ref` to
+an object is in use, every access to that object goes through one. Only types aligned to their
+size are accepted, so any object of the type is aligned enough for the lock-free instructions;
+a `T&` made from a misaligned address is already undefined.
+
+```c++
+#include "ca/atomic.hpp"
+
+struct header final {
+	unsigned _flags;
+	unsigned _readers;
+};
+
+auto main(void) -> int {
+	header h{0U, 0U};
+	const ca::atomic_ref<unsigned> readers{h._readers};
+	readers.fetch_add<ca::memory_order::relaxed>(2U);
+	readers.fetch_sub(1U);
+	unsigned expected = 1U;
+	if (!readers.compare_exchange_strong<ca::memory_order::acq_rel>(expected, 5U))
+		return 1;
+	if (h._readers != 5U || readers.address() != &h._readers)
+		return 2;
+	ca::atomic_ref<unsigned>{h._flags}.store<ca::memory_order::release>(1U);
+	return h._flags == 1U ? 0 : 3;
+}
+```
 
 `ca::atomic_thread_fence<M>()` orders memory between threads without an atomic object;
 `ca::atomic_signal_fence<M>()` only stops the compiler from reordering across it, which is

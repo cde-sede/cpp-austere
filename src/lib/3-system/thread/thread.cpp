@@ -141,5 +141,5 @@ auto ca::sys::thread::id(void) const noexcept -> ca::i32 {
 
 	if (_control == nullptr)
 		return ca::result<void>{};
-	return join();
+	return this->join();
 }

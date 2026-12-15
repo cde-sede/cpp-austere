@@ -1,9 +1,13 @@
 #ifndef ca_primitives_atomic_atomic_hpp
 #define ca_primitives_atomic_atomic_hpp
 
+#include "1-primitives/atomic/impl/atomic_compare_exchange.hpp"
+#include "1-primitives/atomic/impl/atomic_exchange.hpp"
+#include "1-primitives/atomic/impl/atomic_load.hpp"
+#include "1-primitives/atomic/impl/atomic_store.hpp"
+#include "1-primitives/atomic/impl/is_atomic_value.hpp"
 #include "1-primitives/atomic/memory_order.hpp"
 #include "1-primitives/traits/is_integral.hpp"
-#include "1-primitives/traits/is_pointer.hpp"
 #include "1-primitives/traits/is_same.hpp"
 
 
@@ -28,10 +32,12 @@ namespace ca {
 	} // namespace impl
 
 
-	/* @DOC Lock-free atomic integer or pointer. Types needing libatomic are rejected, so every
-	   operation is async-signal-safe. Orderings are template arguments, seq_cst by default. */
+	/* @DOC Lock-free atomic value: an integer, pointer, enum or float, or a trivially copyable
+	   type without padding of 1, 2, 4 or 8 bytes (two u32 as one word), held aligned to its
+	   size. Types needing libatomic are rejected, so every operation is async-signal-safe.
+	   Orderings are template arguments, seq_cst by default. */
 	template <typename T>
-	requires ca::is_integral<T> || ca::is_pointer<T>
+	requires ca::impl::is_atomic_value<T>
 	class atomic final {
 
 
@@ -44,7 +50,7 @@ namespace ca {
 
 			// -- private members --------------------------------------------
 
-			T _value;
+			alignas(sizeof(T)) T _value;
 
 
 		public:
@@ -71,7 +77,7 @@ namespace ca {
 
 			template <ca::memory_order M = ca::memory_order::seq_cst>
 			[[nodiscard]] auto load(void) const noexcept -> T {
-				return __atomic_load_n(&_value, static_cast<int>(M));
+				return ca::impl::atomic_load<M>(&_value);
 			}
 
 
@@ -79,24 +85,25 @@ namespace ca {
 
 			template <ca::memory_order M = ca::memory_order::seq_cst>
 			auto store(const T value) noexcept -> void {
-				__atomic_store_n(&_value, value, static_cast<int>(M));
+				ca::impl::atomic_store<M>(&_value, value);
 			}
 
 			template <ca::memory_order M = ca::memory_order::seq_cst>
 			auto exchange(const T value) noexcept -> T {
-				return __atomic_exchange_n(&_value, value, static_cast<int>(M));
+				return ca::impl::atomic_exchange<M>(&_value, value);
 			}
 
 			/* @DOC Stores desired if the value equals expected; otherwise expected receives the
-			   value. The failure order defaults from the success order. */
+			   value. The failure order defaults from the success order. Compares bytes: floats
+			   as bits, so -0 differs from +0 and a NaN can match. */
 			template <ca::memory_order S = ca::memory_order::seq_cst, ca::memory_order F = ca::impl::failure_order(S)>
 			[[nodiscard]] auto compare_exchange_weak(T& expected, const T desired) noexcept -> bool {
-				return __atomic_compare_exchange_n(&_value, &expected, desired, true, static_cast<int>(S), static_cast<int>(F));
+				return ca::impl::atomic_compare_exchange<S, F, true>(&_value, expected, desired);
 			}
 
 			template <ca::memory_order S = ca::memory_order::seq_cst, ca::memory_order F = ca::impl::failure_order(S)>
 			[[nodiscard]] auto compare_exchange_strong(T& expected, const T desired) noexcept -> bool {
-				return __atomic_compare_exchange_n(&_value, &expected, desired, false, static_cast<int>(S), static_cast<int>(F));
+				return ca::impl::atomic_compare_exchange<S, F, false>(&_value, expected, desired);
 			}
 
 			/* @DOC Fetch operations: integers other than bool; return the previous value. */
@@ -123,6 +130,44 @@ namespace ca {
 			template <ca::memory_order M = ca::memory_order::seq_cst>
 			auto fetch_xor(const T value) noexcept -> T requires (ca::is_integral<T> && !ca::is_same<T, bool>) {
 				return __atomic_fetch_xor(&_value, value, static_cast<int>(M));
+			}
+
+			template <ca::memory_order M = ca::memory_order::seq_cst>
+			auto fetch_nand(const T value) noexcept -> T requires (ca::is_integral<T> && !ca::is_same<T, bool>) {
+				return __atomic_fetch_nand(&_value, value, static_cast<int>(M));
+			}
+
+			/* @DOC The same operations returning the new value. On x86-64 add and sub are one
+			   lock xadd either way; the bitwise ones need a cmpxchg loop when the result is
+			   used. */
+			template <ca::memory_order M = ca::memory_order::seq_cst>
+			auto add_fetch(const T value) noexcept -> T requires (ca::is_integral<T> && !ca::is_same<T, bool>) {
+				return __atomic_add_fetch(&_value, value, static_cast<int>(M));
+			}
+
+			template <ca::memory_order M = ca::memory_order::seq_cst>
+			auto sub_fetch(const T value) noexcept -> T requires (ca::is_integral<T> && !ca::is_same<T, bool>) {
+				return __atomic_sub_fetch(&_value, value, static_cast<int>(M));
+			}
+
+			template <ca::memory_order M = ca::memory_order::seq_cst>
+			auto and_fetch(const T value) noexcept -> T requires (ca::is_integral<T> && !ca::is_same<T, bool>) {
+				return __atomic_and_fetch(&_value, value, static_cast<int>(M));
+			}
+
+			template <ca::memory_order M = ca::memory_order::seq_cst>
+			auto or_fetch(const T value) noexcept -> T requires (ca::is_integral<T> && !ca::is_same<T, bool>) {
+				return __atomic_or_fetch(&_value, value, static_cast<int>(M));
+			}
+
+			template <ca::memory_order M = ca::memory_order::seq_cst>
+			auto xor_fetch(const T value) noexcept -> T requires (ca::is_integral<T> && !ca::is_same<T, bool>) {
+				return __atomic_xor_fetch(&_value, value, static_cast<int>(M));
+			}
+
+			template <ca::memory_order M = ca::memory_order::seq_cst>
+			auto nand_fetch(const T value) noexcept -> T requires (ca::is_integral<T> && !ca::is_same<T, bool>) {
+				return __atomic_nand_fetch(&_value, value, static_cast<int>(M));
 			}
 
 

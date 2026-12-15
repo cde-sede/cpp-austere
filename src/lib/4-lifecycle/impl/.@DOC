@@ -19,7 +19,8 @@ outcome when it takes one.
 `is_context_error<E>` admits the error types a context may fail with: `ca::error`, or a type made
 from one through `E::of(error)` (as `ca::report` is) or a constructor.
 
-`enter_recovery` is the function that calls `__builtin_setjmp`. It is `gnu::noipa` on gcc: when the
-body never returns normally, gcc's interprocedural analysis would otherwise conclude that the
-landing path is the only exit and drop the body's stores before a trap, which the caller then
-would not see. Clang only needs it out of line.
+The point is entered through layer 1's `impl::enter_recovery`, the function that calls
+`__builtin_setjmp` (its `__builtin_longjmp` counterpart, `impl::recover`, sits beside it). It is
+`gnu::noipa` on gcc: when the body never returns normally, gcc's interprocedural analysis would
+otherwise conclude that the landing path is the only exit and drop the body's stores before a
+trap, which the caller then would not see. Clang only needs it out of line.

@@ -29,11 +29,11 @@ namespace ca {
 		   with each report (data: an index, a pointer as an integer). Same layout as struct
 		   epoll_event, packed on x86-64 as the kernel has it, so arrays pass to the kernel
 		   uncopied. */
+		class
 #if ca_architecture(x86_64)
-		class [[gnu::packed]] epoll_event final {
-#else
-		class epoll_event final {
+		[[gnu::packed]]
 #endif
+		epoll_event final {
 
 
 			private:

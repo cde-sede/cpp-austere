@@ -24,3 +24,12 @@ loaded. The first registration creates a thread key whose exit callback frees th
 blocks. `walk_objects` lets the symbolizer visit what is loaded
 (`ca::trace::impl::loaded_objects`), set on the first load so a program that never loads
 anything does not link the loader through the symbolizer.
+
+`impl::foreign_open`, `foreign_find` and `foreign_close` are what `dl::foreign_library` calls:
+the host's `dlopen` family, the process's own in a program libc started, else found by starting
+the host's `ld.so` (`foreign.cpp` tells how: the loader mapped, a main program made up in
+memory, a kernel-like stack, and a landing pad it jumps to once libc is up). `foreign_enter`,
+`foreign_trampoline` and `foreign_leave` are one `dl::foreign_call`: the signal mask, then the
+assembly that switches `%fs`, calls and switches back without touching an argument register or
+the stack arguments, then the mask again. The state they share is one block the assembly
+addresses by offset; there is one, since one thread owns foreign code.
