@@ -1,6 +1,6 @@
 /* @DOC The exact functions of libm with errno: 1-primitives/math's (impl/exact.hpp), the status
    of those that can fail set as errno (ca's last error) as glibc's wrappers set it. What
-   libca_runtime's fmod, floor, sqrt, ... are (src/runtime/math.cpp). Linux x86-64 only, and
+   libca_runtime's fmod, floor, sqrt, ... are (src/runtime/math.cpp). Linux and Windows x86-64 only, and
    absent from an integer-only build (no SSE2). */
 #ifndef ca_system_math_impl_exact_math_hpp
 #define ca_system_math_impl_exact_math_hpp

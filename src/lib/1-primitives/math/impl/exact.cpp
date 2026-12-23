@@ -138,6 +138,7 @@ static constexpr ca::u16 ROUND_NEAREST = 0x0000U;
 static constexpr ca::u16 ROUND_DOWN = 0x0400U;
 static constexpr ca::u16 ROUND_UP = 0x0800U;
 static constexpr ca::u16 ROUND_ZERO = 0x0C00U;
+static constexpr ca::u16 FULL_PRECISION = 0x0300U;
 
 template <typename T>
 static constexpr bool IS_EXTENDED = ca::is_same<T, long double>;
@@ -246,6 +247,48 @@ static auto integral_x87(long double x, const ca::u16 rounding) noexcept -> long
 	return x;
 }
 
+/* x - y and the square root at 64 bits of precision. Threads that Windows starts compute at 53:
+   there the control word is set around the instruction, then restored. */
+static auto full_difference(long double x, const long double y) noexcept -> long double {
+	if constexpr (ca_platform(windows)) {
+		ca::u16 saved;
+		asm volatile("fnstcw %0" : "=m"(saved));
+		const ca::u16 changed = saved | FULL_PRECISION;
+		asm volatile("fldcw %2\n\t"
+		             "fsub %%st(1), %%st\n\t"
+		             "fldcw %3"
+		             : "+t"(x) : "u"(y), "m"(changed), "m"(saved));
+		return x;
+	} else {
+		return x - y;
+	}
+}
+
+template <typename T>
+[[gnu::always_inline]] static inline auto difference(const T x, const T y) noexcept -> T {
+
+	if constexpr (IS_EXTENDED<T>)
+		return full_difference(x, y);
+	else
+		return x - y;
+}
+
+static auto full_sqrt(long double x) noexcept -> long double {
+
+	if constexpr (ca_platform(windows)) {
+		ca::u16 saved;
+		asm volatile("fnstcw %0" : "=m"(saved));
+		const ca::u16 changed = saved | FULL_PRECISION;
+		asm volatile("fldcw %1\n\t"
+		             "fsqrt\n\t"
+		             "fldcw %2"
+		             : "+t"(x) : "m"(changed), "m"(saved));
+	} else {
+		asm("fsqrt" : "+t"(x));
+	}
+	return x;
+}
+
 
 // -- INTEGRAL ---------------------------------------------------------------
 
@@ -347,11 +390,11 @@ template <typename T>
 auto ca::math::impl::round(const T x) noexcept -> T {
 	if constexpr (IS_EXTENDED<T>) {
 		const long double whole = integral_x87(x, ROUND_ZERO);
-		const long double part = x - whole;
+		const long double part = full_difference(x, whole);
 		if (part >= 0.5L)
-			return whole + 1.0L;
+			return full_difference(whole, -1.0L);
 		if (part <= -0.5L)
-			return whole - 1.0L;
+			return full_difference(whole, 1.0L);
 		return whole;
 	} else {
 		return nearest_bits(x, false);
@@ -501,7 +544,7 @@ auto ca::math::impl::sqrt(const T x, ca::math::impl::status& s) noexcept -> T {
 
 	T r;
 	if constexpr (IS_EXTENDED<T>)
-		asm("fsqrt" : "=t"(r) : "0"(x));
+		r = full_sqrt(x);
 	else if constexpr (sizeof(T) == 4U)
 		asm("sqrtss %1, %0" : "=x"(r) : "x"(x));
 	else
@@ -574,7 +617,7 @@ auto ca::math::impl::fdim(const T x, const T y, ca::math::impl::status& s) noexc
 
 	if (__builtin_islessequal(x, y))
 		return T{0};
-	const T r = x - y;
+	const T r = difference(x, y);
 	if (__builtin_isinf(r) && !__builtin_isinf(x) && !__builtin_isinf(y))
 		return saturate(r, ca::math::impl::status::range, s);
 	return r;
@@ -771,7 +814,7 @@ auto ca::math::impl::frexp(const T x, int* const exponent) noexcept -> T {
 			return x + x;
 		int adjust = 0;
 		if (field == 0) {
-			     e = extended_of(x * 0x1p65L);
+			     e = extended_of(scale(x, 65));
 			 field = e._sign_exponent & 0x7FFF;
 			adjust = -65;
 		}
@@ -803,7 +846,7 @@ auto ca::math::impl::modf(const T x, T* const whole) noexcept -> T {
 	*whole = integer;
 	if (__builtin_isinf(x) || x == integer)
 		return signed_zero(x);
-	return x - integer;
+	return difference(x, integer);
 }
 
 template <typename T>

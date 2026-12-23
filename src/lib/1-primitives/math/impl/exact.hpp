@@ -3,8 +3,8 @@
    sets errno from the status), what compilers lower __builtin_fmod and the others to when no
    instruction does it. Each is a template instantiated for float, double and long double (x87
    80-bit), behaving as glibc's: the same results, NaNs included; those that can fail report in
-   status what glibc's wrappers set errno to. Linux x86-64 only, and absent from an
-   integer-only build (no SSE2). */
+   status what glibc's wrappers set errno to. Linux and Windows x86-64 only (with mingw's
+   long double, x87 as well), and absent from an integer-only build (no SSE2). */
 #ifndef ca_primitives_math_impl_exact_hpp
 #define ca_primitives_math_impl_exact_hpp
 
@@ -13,8 +13,8 @@
 #include "1-primitives/integers/i64.hpp"
 #include "1-primitives/math/impl/functions.hpp"
 
-/* @DOC 1 where the exact functions exist: Linux x86-64 with SSE2. */
-#define ca_math_exact_available() (ca_platform(linux) && ca_architecture(x86_64) && ca_target_feature(sse2))
+/* @DOC 1 where the exact functions exist: Linux and Windows x86-64 with SSE2. */
+#define ca_math_exact_available() ((ca_platform(linux) || ca_platform(windows)) && ca_architecture(x86_64) && ca_target_feature(sse2))
 
 
 // -- CA NAMESPACE -----------------------------------------------------------
