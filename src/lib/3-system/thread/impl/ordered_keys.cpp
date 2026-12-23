@@ -12,6 +12,11 @@
 #	include <pthread.h>
 #endif
 
+#if ca_platform(macos)
+/* How clang registers thread_local destructors on macOS: in libSystem, without a header. */
+extern "C" auto _tlv_atexit(void (*function)(void*), void* argument) noexcept -> void; // ns-leak: ignore
+#endif
+
 
 static constexpr ca::usz KEYS = 32U;
 static constexpr int PASSES = 4;
@@ -28,7 +33,7 @@ static constinit ca::mutex creating; // file-state: ignore
 #if ca_platform(windows)
 static DWORD dispatcher = FLS_OUT_OF_INDEXES; // file-state: ignore
 static constinit ca::atomic<bool> unloading{false}; // file-state: ignore
-#else
+#elif !ca_platform(macos)
 static pthread_key_t dispatcher{}; // file-state: ignore
 #endif
 static constinit thread_local void* values[KEYS]{};
@@ -91,6 +96,30 @@ static auto arm_dispatcher(void) noexcept -> int {
 	if (unloading.load<ca::memory_order::acquire>() || ::FlsSetValue(dispatcher, &armed) != 0)
 		return 0;
 	return ca::errc::out_of_memory.code();
+}
+
+#elif ca_platform(macos)
+
+/* As a thread_local destructor: dyld frees the thread_local values from a system key of its own, in
+   the same pass as the others, so a destructor of a key of ours could run after it. Those run
+   newest first and may store values again once this one has: disarmed, so that a later store
+   registers it anew. exit() runs the main thread's, whose values stay, as with a system key. */
+static auto dispatch_unless_main(void* const value) noexcept -> void {
+
+	if (::pthread_main_np() != 0)
+		return;
+	dispatch(value);
+	armed = false;
+}
+
+static auto create_dispatcher(void) noexcept -> int {
+	return 0;
+}
+
+static auto arm_dispatcher(void) noexcept -> int {
+
+	::_tlv_atexit(&dispatch_unless_main, nullptr);
+	return 0;
 }
 
 #else

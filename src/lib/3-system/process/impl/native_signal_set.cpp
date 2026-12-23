@@ -36,13 +36,15 @@ auto ca::sys::impl::to_native(const ca::sys::signal_set& set, void* const native
 
 #else
 
+/* Names in parentheses: macOS also defines them as macros, which shift past the set for signals
+   above 31 where the functions refuse them. */
 auto ca::sys::impl::to_native(const ca::sys::signal_set& set, void* const native) noexcept -> void {
 
 	sigset_t* const out = static_cast<sigset_t*>(native);
-	::sigemptyset(out);
+	(::sigemptyset)(out);
 	for (int signal = 1; signal <= 64; ++signal) {
 		if (set.contains(signal))
-			::sigaddset(out, signal);
+			(::sigaddset)(out, signal);
 	}
 }
 
@@ -51,7 +53,7 @@ auto ca::sys::impl::to_native(const ca::sys::signal_set& set, void* const native
 	const sigset_t* const in = static_cast<const sigset_t*>(native);
 	ca::sys::signal_set set;
 	for (int signal = 1; signal <= 64; ++signal) {
-		if (::sigismember(in, signal) == 1)
+		if ((::sigismember)(in, signal) == 1)
 			set.add(signal);
 	}
 	return set;

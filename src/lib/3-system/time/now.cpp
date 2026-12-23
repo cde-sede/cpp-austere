@@ -93,10 +93,17 @@ static auto performance_counter(void) noexcept -> ca::i64 {
 
 #else
 
+/* macOS's CLOCK_MONOTONIC counts microseconds, and time asleep; CLOCK_UPTIME_RAW does as Linux's. */
+#if ca_platform(macos)
+static constexpr clockid_t MONOTONIC = CLOCK_UPTIME_RAW;
+#else
+static constexpr clockid_t MONOTONIC = CLOCK_MONOTONIC;
+#endif
+
 [[nodiscard]] auto ca::sys::now(const ca::sys::clock source) noexcept -> ca::i64 {
 
 	const clockid_t id = source == ca::sys::clock::realtime ? CLOCK_REALTIME
-		: source == ca::sys::clock::monotonic ? CLOCK_MONOTONIC
+		: source == ca::sys::clock::monotonic ? MONOTONIC
 		: source == ca::sys::clock::process_cpu ? CLOCK_PROCESS_CPUTIME_ID : CLOCK_THREAD_CPUTIME_ID;
 	timespec time{};
 #if ca_platform(linux) && ca_architecture(x86_64)

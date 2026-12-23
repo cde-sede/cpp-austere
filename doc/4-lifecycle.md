@@ -1583,7 +1583,7 @@ template <typename Heap>
 [[nodiscard]] auto ca::impl::heap_engine<Heap>::full_mark(void) noexcept -> void*;
 ```
 
-The value of a span's remote list once its owner found it exhausted.
+The value of a slab's remote list once its owner found it exhausted.
 
 ### function `usable_size`
 
@@ -1643,16 +1643,16 @@ Releases the pool's spin lock.
 
 ```c++
 template <typename Heap>
-[[nodiscard]] auto ca::impl::heap_engine<Heap>::base_of(span* const target) noexcept -> char*;
+[[nodiscard]] auto ca::impl::heap_engine<Heap>::base_of(slab* const target) noexcept -> char*;
 ```
 
-The first byte of target's span.
+The first byte of target's slab.
 
 ### function `link_front`
 
 ```c++
 template <typename Heap>
-auto ca::impl::heap_engine<Heap>::link_front(state* const heap, span* const target) noexcept -> void;
+auto ca::impl::heap_engine<Heap>::link_front(state* const heap, slab* const target) noexcept -> void;
 ```
 
 Puts target first in its class's queue.
@@ -1661,7 +1661,7 @@ Puts target first in its class's queue.
 
 ```c++
 template <typename Heap>
-auto ca::impl::heap_engine<Heap>::unlink(state* const heap, span* const target) noexcept -> void;
+auto ca::impl::heap_engine<Heap>::unlink(state* const heap, slab* const target) noexcept -> void;
 ```
 
 Takes target out of its class's queue.
@@ -1670,25 +1670,25 @@ Takes target out of its class's queue.
 
 ```c++
 template <typename Heap>
-auto ca::impl::heap_engine<Heap>::release(state* const heap, span* const target) noexcept -> void;
+auto ca::impl::heap_engine<Heap>::release(state* const heap, slab* const target) noexcept -> void;
 ```
 
-An emptied span: kept as a spare while there is room, its blocks poisoned, else back to pages, unpoisoned for whoever maps the range next.
+An emptied slab: kept as a spare while there is room, its blocks poisoned, else back to pages, unpoisoned for whoever maps the range next.
 
 ### function `fresh_span`
 
 ```c++
 template <typename Heap>
-[[nodiscard]] auto ca::impl::heap_engine<Heap>::fresh_span(state* const heap, const ca::u32 index) noexcept -> ca::result<span*>;
+[[nodiscard]] auto ca::impl::heap_engine<Heap>::fresh_span(state* const heap, const ca::u32 index) noexcept -> ca::result<slab*>;
 ```
 
-A span for class index of heap: a spare, else new from pages, its marks cleared, its blocks poisoned until carved.
+A slab for class index of heap: a spare, else new from pages, its marks cleared, its blocks poisoned until carved.
 
 ### function `collect`
 
 ```c++
 template <typename Heap>
-auto ca::impl::heap_engine<Heap>::collect(span* const target, void* const list) noexcept -> void;
+auto ca::impl::heap_engine<Heap>::collect(slab* const target, void* const list) noexcept -> void;
 ```
 
 Takes back list, blocks of target other heaps freed.
@@ -1697,7 +1697,7 @@ Takes back list, blocks of target other heaps freed.
 
 ```c++
 template <typename Heap>
-[[nodiscard]] auto ca::impl::heap_engine<Heap>::carve(span* const target) noexcept -> bool;
+[[nodiscard]] auto ca::impl::heap_engine<Heap>::carve(slab* const target) noexcept -> bool;
 ```
 
 Links a page of target's untouched blocks into its free list; false when none is left.
@@ -1706,7 +1706,7 @@ Links a page of target's untouched blocks into its free list; false when none is
 
 ```c++
 template <typename Heap>
-auto ca::impl::heap_engine<Heap>::local_free(span* const target, void* const block) noexcept -> void;
+auto ca::impl::heap_engine<Heap>::local_free(slab* const target, void* const block) noexcept -> void;
 ```
 
 Frees block into target, by its owner.
@@ -1715,10 +1715,10 @@ Frees block into target, by its owner.
 
 ```c++
 template <typename Heap>
-auto ca::impl::heap_engine<Heap>::remote_free(span* const target, void* const block) noexcept -> void;
+auto ca::impl::heap_engine<Heap>::remote_free(slab* const target, void* const block) noexcept -> void;
 ```
 
-Frees block of target from another heap: onto the span's list, or its heap's once full.
+Frees block of target from another heap: onto the slab's list, or its heap's once full.
 
 ### function `take_pending`
 
@@ -1736,7 +1736,7 @@ template <typename Heap>
 [[nodiscard]] auto ca::impl::heap_engine<Heap>::allocate_from(state* const heap, const ca::u32 index) noexcept -> ca::result<ca::allocation>;
 ```
 
-A block of class index: remote frees, else carving, else the next span or a new one.
+A block of class index: remote frees, else carving, else the next slab or a new one.
 
 ### function `acquire`
 
@@ -1769,19 +1769,19 @@ deallocate past the fast path: size 0, large, an aligned class, another heap's b
 
 ```c++
 template <ca::is_stateless_allocator Pages, ca::is_heap_geometry G, template <typename> typename Binding>
-[[gnu::noinline]] auto ca::basic_heap<Pages, G, Binding>::_settle(span_type* const span) noexcept -> void;
+[[gnu::noinline]] auto ca::basic_heap<Pages, G, Binding>::_settle(span_type* const slab) noexcept -> void;
 ```
 
-After a free: a full span back in its queue, an emptied one released, the class's first span too once emptied and passed.
+After a free: a full slab back in its queue, an emptied one released, the class's first slab too once emptied and passed.
 
 ### function `_check`
 
 ```c++
 template <ca::is_stateless_allocator Pages, ca::is_heap_geometry G, template <typename> typename Binding>
-auto ca::basic_heap<Pages, G, Binding>::_check(const span_type* const span, const ca::allocation block, const ca::usz alignment) noexcept -> void;
+auto ca::basic_heap<Pages, G, Binding>::_check(const span_type* const slab, const ca::allocation block, const ca::usz alignment) noexcept -> void;
 ```
 
-Debug: block starts a block of span, has its class, and is poisoned.
+Debug: block starts a block of slab, has its class, and is poisoned.
 
 ### function `_check_live`
 

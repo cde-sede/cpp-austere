@@ -3,7 +3,7 @@ libca_runtime's `fmod`, `remainder`, `remquo`, `sqrt`, `floor`, `ceil`, `trunc`,
 `roundeven`, `rint`, `nearbyint`, `lrint`, `lround`, `fmin`, `fmax`, `fdim`, `fma`, `ldexp`,
 `scalbn`, `frexp`, `modf`, `logb`, `ilogb` and `nextafter` (each also with the f and l suffixes;
 fma not for long double), what compilers lower `__builtin_fmod` and the others to. They are
-`sys::impl` templates (Linux and Windows x86-64), not an interface of their own: a program calls the
+`sys::impl` templates (x86-64), not an interface of their own: a program calls the
 builtins. The computation is 1-primitives/math's (impl/exact.hpp, also `ca::math::floor` and
 the others); impl/exact_math.hpp adds errno.
 

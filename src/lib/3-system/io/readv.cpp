@@ -3,6 +3,7 @@
 #include "2-vocabulary/failure.hpp"
 #include "3-system/error/errc.hpp"
 #include "3-system/error/last_error.hpp"
+#include "3-system/io/impl/bounded_buffers.hpp"
 #include "3-system/io/readv.hpp"
 #include "3-system/syscall/restarting.hpp"
 #include "3-system/syscall/syscalls.hpp"
@@ -23,9 +24,11 @@
 		return static_cast<ca::usz>(done);
 	});
 #else
+	ca::sys::io_buffer cut{ca::span<const ca::byte>{}};
+	const ca::span<const ca::sys::io_buffer> bounded = ca::sys::impl::bounded_buffers(buffers, cut);
 	ssize_t done{-1};
 	do
-		done = ::readv(fd, reinterpret_cast<const ::iovec*>(buffers.data()), static_cast<int>(buffers.size()));
+		done = ::readv(fd, reinterpret_cast<const ::iovec*>(bounded.data()), static_cast<int>(bounded.size()));
 	while (done == -1 && errno == EINTR);
 	if (done == -1) [[unlikely]]
 		return ca::failure{ca::sys::impl::libc_error()};

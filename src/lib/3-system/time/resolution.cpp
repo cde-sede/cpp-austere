@@ -10,6 +10,14 @@
 #endif
 
 
+/* The clocks sys::now reads. */
+#if ca_platform(macos)
+static constexpr clockid_t MONOTONIC = CLOCK_UPTIME_RAW;
+#elif ca_platform(linux)
+static constexpr clockid_t MONOTONIC = CLOCK_MONOTONIC;
+#endif
+
+
 [[nodiscard]] auto ca::sys::resolution(const ca::sys::clock source) noexcept -> ca::i64 {
 
 #if ca_platform(windows)
@@ -27,7 +35,7 @@
 	return static_cast<ca::i64>(tick) * 100;
 #else
 	const clockid_t id = source == ca::sys::clock::realtime ? CLOCK_REALTIME
-		: source == ca::sys::clock::monotonic ? CLOCK_MONOTONIC
+		: source == ca::sys::clock::monotonic ? MONOTONIC
 		: source == ca::sys::clock::process_cpu ? CLOCK_PROCESS_CPUTIME_ID : CLOCK_THREAD_CPUTIME_ID;
 	timespec step{};
 #	if ca_platform(linux) && ca_architecture(x86_64)

@@ -2,12 +2,14 @@
 // link: both
 // TCP over loopback: listen, connect, accept, endpoints, options, half close; nonblocking accept
 // and connect (try_again, in_progress then socket_error); refusals and clashes; unix_listen.
+#include "1-primitives/config/platform.hpp"
 #include "1-primitives/integers/usz.hpp"
 #include "2-vocabulary/span.hpp"
 #include "2-vocabulary/sv/str.hpp"
 #include "3-system/error/errc.hpp"
 #include "3-system/file/close.hpp"
 #include "3-system/file/read.hpp"
+#include "3-system/file/unlink.hpp"
 #include "3-system/file/write_all.hpp"
 #include "3-system/fs/options.hpp"
 #include "3-system/io/poll.hpp"
@@ -54,6 +56,12 @@ namespace {
 	}
 
 } // namespace
+
+#if ca_platform(linux)
+static constexpr char name[] = "\0ca-sys-tcp-test-unix";
+#else
+static constexpr char name[] = "build/ca-sys-tcp-test-unix";
+#endif
 
 auto main(void) -> int {
 	auto listener = ca::sys::tcp_listen(ca::sys::ipv4_endpoint::loopback(0U), -1, CLOEXEC);
@@ -160,7 +168,7 @@ auto main(void) -> int {
 	if (bad_socket || bad_socket.error() != ca::errc::invalid_argument)
 		return finish(30);
 
-	const char name[] = "\0ca-sys-tcp-test-unix";
+	static_cast<void>(ca::sys::unlink(name));
 	const ca::sv::str path{name, sizeof(name) - 1U};
 	auto local = ca::sys::unix_listen(path, 4, CLOEXEC);
 	if (!local)

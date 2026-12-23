@@ -50,8 +50,14 @@ static auto nanoseconds_of(const timespec& time) noexcept -> ca::i64 {
 		static_cast<ca::u64>(status.st_nlink),
 		static_cast<ca::u32>(status.st_uid),
 		static_cast<ca::u32>(status.st_gid),
+#if ca_platform(macos)
+		nanoseconds_of(status.st_atimespec),
+		nanoseconds_of(status.st_mtimespec),
+		nanoseconds_of(status.st_ctimespec),
+#else
 		nanoseconds_of(status.st_atim),
 		nanoseconds_of(status.st_mtim),
 		nanoseconds_of(status.st_ctim),
+#endif
 	};
 }

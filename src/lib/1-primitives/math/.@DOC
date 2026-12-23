@@ -19,7 +19,7 @@ without it, errno set as glibc sets it (3-system/math).
 The functions IEEE 754 fixes to the bit are here too, as glibc computes them (NaNs included):
 fmod, remainder, remquo, sqrt, floor, ceil, trunc, round, roundeven, rint, nearbyint, lrint,
 lround, fmin, fmax, fdim, fma (float and double), ldexp, scalbn, scalbln, frexp, modf, logb,
-ilogb and nextafter (impl/exact; Linux and Windows x86-64).
+ilogb and nextafter (impl/exact; x86-64).
 
 The classification macros of C are constexpr templates over float, double and long double,
 one builtin each, needing nothing at run time (no `ca_math_exact_available` gate): `isnan`,

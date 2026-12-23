@@ -73,9 +73,9 @@ c++ -std=c++2c -nostdinc++ -fno-exceptions -fno-rtti -I src/lib prog.cpp -nostdl
 
 | Layer | Headers | Documented entities |
 |---|---|---|
-| [1-primitives](1-primitives.md) | 360 | 216/216 |
+| [1-primitives](1-primitives.md) | 369 | 217/217 |
 | [2-vocabulary](2-vocabulary.md) | 67 | 20/20 |
-| [3-system](3-system.md) | 277 | 5/5 |
+| [3-system](3-system.md) | 284 | 5/5 |
 | [4-lifecycle](4-lifecycle.md) | 46 | 69/69 |
 | [5-collections](5-collections.md) | 95 | 47/47 |
 | [6-resources](6-resources.md) | 36 | 4/4 |
@@ -86,13 +86,17 @@ c++ -std=c++2c -nostdinc++ -fno-exceptions -fno-rtti -I src/lib prog.cpp -nostdl
 Layer 1: what the language and the compiler give, wrapped once.
 
 - [`limits.hpp`](1-primitives.md#limitshpp) - Range of an arithmetic type: min, max, lowest.
-- [`atomic/atomic.hpp`](1-primitives.md#atomicatomichpp) - Lock-free atomic integer or pointer.
-- [`atomic/atomic_flag.hpp`](1-primitives.md#atomicatomicflaghpp) - One byte set and cleared atomically, clear at first: a spin lock's word, a latch taken once.
-- [`atomic/atomic_ref.hpp`](1-primitives.md#atomicatomicrefhpp) - Atomic operations on an integer or pointer held elsewhere: memory laid out by someone else (an AB...
+- [`atomic/atomic.hpp`](1-primitives.md#atomicatomichpp) - Lock-free atomic value: an integer, pointer, enum or float, or a trivially copyable type without...
+- [`atomic/atomic_ref.hpp`](1-primitives.md#atomicatomicrefhpp) - Atomic operations on a value held elsewhere, of the types ca::atomic holds: memory laid out by so...
 - [`atomic/atomic_signal_fence.hpp`](1-primitives.md#atomicatomicsignalfencehpp) - Compiler fence between a thread and its signal handlers, order M.
 - [`atomic/atomic_thread_fence.hpp`](1-primitives.md#atomicatomicthreadfencehpp) - Memory fence between threads, order M.
 - [`atomic/memory_order.hpp`](1-primitives.md#atomicmemoryorderhpp) - Orderings of the __atomic builtins.
 - [`atomic/spin_pause.hpp`](1-primitives.md#atomicspinpausehpp) - Tells the CPU the thread is spinning on a value another thread will change: pause on x86-64, yiel...
+- [`atomic/impl/atomic_compare_exchange.hpp`](1-primitives.md#atomicimplatomiccompareexchangehpp)
+- [`atomic/impl/atomic_exchange.hpp`](1-primitives.md#atomicimplatomicexchangehpp)
+- [`atomic/impl/atomic_load.hpp`](1-primitives.md#atomicimplatomicloadhpp)
+- [`atomic/impl/atomic_store.hpp`](1-primitives.md#atomicimplatomicstorehpp)
+- [`atomic/impl/is_atomic_value.hpp`](1-primitives.md#atomicimplisatomicvaluehpp)
 - [`bit/bit_cast.hpp`](1-primitives.md#bitbitcasthpp) - Object representation of from, as a To.
 - [`bit/bit_ceil.hpp`](1-primitives.md#bitbitceilhpp) - Smallest power of two not below value; undefined when not representable.
 - [`bit/bit_floor.hpp`](1-primitives.md#bitbitfloorhpp) - Largest power of two not above value; 0 for 0.
@@ -116,7 +120,7 @@ Layer 1: what the language and the compiler give, wrapped once.
 - [`config/compiler.hpp`](1-primitives.md#configcompilerhpp) - 1 if the compiler is `name` (`clang`, `gcc`), else 0.
 - [`config/debug.hpp`](1-primitives.md#configdebughpp) - `ca_debug`: 1 unless NDEBUG is defined; define it to 0 or 1 to override.
 - [`config/has_builtin.hpp`](1-primitives.md#confighasbuiltinhpp) - `ca_has_builtin(x)`: `__has_builtin(x)`, or 0 where unsupported.
-- [`config/platform.hpp`](1-primitives.md#configplatformhpp) - 1 if the target OS is `os` (`linux`, `macos`), else 0.
+- [`config/platform.hpp`](1-primitives.md#configplatformhpp) - 1 if the target OS is `os` (`linux`, `macos`, `windows`), else 0.
 - [`config/sanitizer.hpp`](1-primitives.md#configsanitizerhpp) - 1 if the code is built with the sanitizer `name` (`address`: -fsanitize=address), else 0.
 - [`coroutine/coroutine_handle.hpp`](1-primitives.md#coroutinecoroutinehandlehpp) - std::coroutine_handle\<P>: a suspended coroutine, to resume, test or destroy; coroutine_handle<> f...
 - [`coroutine/coroutine_traits.hpp`](1-primitives.md#coroutinecoroutinetraitshpp) - std::coroutine_traits<R, Args...>: promise_type, the promise of a coroutine returning R, R::promi...
@@ -135,11 +139,16 @@ Layer 1: what the language and the compiler give, wrapped once.
 - [`debug/trap.hpp`](1-primitives.md#debugtraphpp) - Leaves for the innermost context that takes it (ca::context_manager, ca::with), which fails with...
 - [`debug/unreachable.hpp`](1-primitives.md#debugunreachablehpp) - Marks a point as unreachable; reaching it is undefined.
 - [`debug/verdict.hpp`](1-primitives.md#debugverdicthpp) - What a context's handles answers for a trap, while every frame is still alive: pass it to an oute...
+- [`floats/f128.hpp`](1-primitives.md#floatsf128hpp) - IEEE 754 binary128, where the compiler has __float128 (ca_target_feature(f128)).
+- [`floats/f16.hpp`](1-primitives.md#floatsf16hpp) - IEEE 754 binary16, where the compiler has _Float16 (ca_target_feature(f16)): for storage and exch...
 - [`floats/f32.hpp`](1-primitives.md#floatsf32hpp) - IEEE 754 binary32; fails to compile otherwise.
 - [`floats/f64.hpp`](1-primitives.md#floatsf64hpp) - IEEE 754 binary64; fails to compile otherwise.
 - [`floats/impl/exact_decimal.hpp`](1-primitives.md#floatsimplexactdecimalhpp)
+- [`floats/impl/extended_limits.hpp`](1-primitives.md#floatsimplextendedlimitshpp)
+- [`floats/impl/is_float_format.hpp`](1-primitives.md#floatsimplisfloatformathpp)
 - [`floats/impl/power5_tables.hpp`](1-primitives.md#floatsimplpower5tableshpp)
 - [`floats/impl/shortest_decimal.hpp`](1-primitives.md#floatsimplshortestdecimalhpp)
+- [`floats/impl/signaling_long_double.hpp`](1-primitives.md#floatsimplsignalinglongdoublehpp)
 - [`hash/hash_bytes.hpp`](1-primitives.md#hashhashbyteshpp) - Hash of size bytes at data, from seed: wyhash (final 4).
 - [`hash/hash_word.hpp`](1-primitives.md#hashhashwordhpp) - Hash of a 64-bit value: one 64x64->128 multiply, every output bit depending on every input bit.
 - [`hash/impl/hash_multiply.hpp`](1-primitives.md#hashimplhashmultiplyhpp)
@@ -541,6 +550,7 @@ Layer 3: the boundary with the operating system.
 - [`error/error_message.hpp`](3-system.md#errorerrormessagehpp) - The system's text for an errno error, untranslated ("No such file or directory"); "Unknown error"...
 - [`error/error_name.hpp`](3-system.md#errorerrornamehpp) - The name of error's ca::errc constant ("no_entry"); empty for a code with none.
 - [`error/last_error.hpp`](3-system.md#errorlasterrorhpp) - The system call layer: thin wrappers over libc and POSIX, the only code that touches them.
+- [`error/impl/windows_error.hpp`](3-system.md#errorimplwindowserrorhpp)
 - [`file/access.hpp`](3-system.md#fileaccesshpp) - Succeeds when the real user may access path as checks (sys::access_checks) say; errc::access_deni...
 - [`file/access_checks.hpp`](3-system.md#fileaccesscheckshpp) - What access and faccessat test, without <unistd.h>: exists, or any of read, write and execute.
 - [`file/at.hpp`](3-system.md#fileathpp) - Directory and flag arguments of the *at calls, without <fcntl.h>.
@@ -607,8 +617,11 @@ Layer 3: the boundary with the operating system.
 - [`file/write.hpp`](3-system.md#filewritehpp) - Writes up to all of bytes; returns how many.
 - [`file/write_all.hpp`](3-system.md#filewriteallhpp) - Writes all of bytes, looping over short writes.
 - [`file/impl/directory_stream.hpp`](3-system.md#fileimpldirectorystreamhpp) - On linux x86-64, without libc: the directory's descriptor and a buffer of raw entries (struct lin...
+- [`file/impl/handle_of.hpp`](3-system.md#fileimplhandleofhpp)
 - [`file/impl/status_of.hpp`](3-system.md#fileimplstatusofhpp)
+- [`file/impl/status_of_handle.hpp`](3-system.md#fileimplstatusofhandlehpp)
 - [`file/impl/temporary_name.hpp`](3-system.md#fileimpltemporarynamehpp)
+- [`file/impl/wide_path.hpp`](3-system.md#fileimplwidepathhpp)
 - [`fs/options.hpp`](3-system.md#fsoptionshpp) - Files, paths and descriptors.
 - [`io/dup2.hpp`](3-system.md#iodup2hpp) - Makes target a copy of fd, closing what target held; the copy is not close-on-exec.
 - [`io/enter_raw_mode.hpp`](3-system.md#ioenterrawmodehpp) - Puts the terminal fd is attached to in raw mode (terminal_settings::raw), discarding unread input...
@@ -641,6 +654,7 @@ Layer 3: the boundary with the operating system.
 - [`io/terminal_size.hpp`](3-system.md#ioterminalsizehpp) - Size of a terminal window, in character cells.
 - [`io/writev.hpp`](3-system.md#iowritevhpp) - Writes buffers in order, as one write; returns how many bytes.
 - [`io/impl/apply_open_flags.hpp`](3-system.md#ioimplapplyopenflagshpp)
+- [`io/impl/bounded_buffers.hpp`](3-system.md#ioimplboundedbuffershpp)
 - [`io/impl/epoll_control.hpp`](3-system.md#ioimplepollcontrolhpp)
 - [`io/impl/terminal_layout.hpp`](3-system.md#ioimplterminallayouthpp)
 - [`machine/gethostname.hpp`](3-system.md#machinegethostnamehpp) - Writes the host name into buffer, NUL-terminated; returns its length.
@@ -669,6 +683,7 @@ Layer 3: the boundary with the operating system.
 - [`memory/remapping.hpp`](3-system.md#memoryremappinghpp) - Whether mremap must keep the mapping at its address (in_place) or may move it.
 - [`memory/shared_segment.hpp`](3-system.md#memorysharedsegmenthpp) - A new System V shared memory segment of size bytes, private (IPC_PRIVATE), readable and writable...
 - [`memory/sharing.hpp`](3-system.md#memorysharinghpp) - Whether writes to a file mapping reach the file and other mappings (shared), or stay in private c...
+- [`memory/impl/page_protection.hpp`](3-system.md#memoryimplpageprotectionhpp)
 - [`net/accept.hpp`](3-system.md#netaccepthpp) - The next connection queued on listening socket fd, as a new connected socket; its peer is peer_en...
 - [`net/bind.hpp`](3-system.md#netbindhpp) - Gives socket fd the local endpoint (port 0: one the system picks, see local_endpoint).
 - [`net/connect.hpp`](3-system.md#netconnecthpp) - Connects stream socket fd to endpoint (a datagram socket: sets its default peer).
@@ -776,6 +791,7 @@ Layer 3: the boundary with the operating system.
 - [`thread/impl/ordered_keys.hpp`](3-system.md#threadimplorderedkeyshpp) - ca's own thread keys: 32 slots, values in thread_local storage, callbacks run by stage from the d...
 - [`thread/impl/thread_exit.hpp`](3-system.md#threadimplthreadexithpp) - What a thread runs as it ends, without libc: the destructors of its thread_local objects (what li...
 - [`thread/impl/tls.hpp`](3-system.md#threadimpltlshpp) - Thread-local storage without libc (x86-64 variant II): each thread's copy of the elf::segment_typ...
+- [`thread/impl/ulock.hpp`](3-system.md#threadimplulockhpp) - macOS's futex, in libSystem since 10.12 without a header; what libc++ waits on.
 - [`time/calendar_time.hpp`](3-system.md#timecalendartimehpp) - A moment as a date and time of day in some time zone, by utc_time or local_time.
 - [`time/clock.hpp`](3-system.md#timeclockhpp) - Clocks to read with now().
 - [`time/local_time.hpp`](3-system.md#timelocaltimehpp) - Date and time of seconds since the epoch, in the local time zone (TZ, or /etc/localtime, re-read...

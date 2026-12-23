@@ -2,7 +2,7 @@
 #include "1-primitives/config/platform.hpp"
 #include "3-system/syscall/syscalls.hpp"
 #include "3-system/thread/futex_wait.hpp"
-#include "3-system/thread/yield.hpp"
+#include "3-system/thread/impl/ulock.hpp"
 
 #if ca_platform(linux)
 #	include <linux/futex.h>
@@ -24,8 +24,7 @@ static auto wait_on(ca::u32* const address, const ca::u32 expected) noexcept -> 
 	static_cast<void>(ca::syscall::invoke(SYS_futex, address, FUTEX_WAIT_PRIVATE, expected, nullptr, nullptr, 0));
 #	endif
 #else
-	if (ca::atomic_ref<ca::u32>{*address}.load<ca::memory_order::relaxed>() == expected)
-		ca::sys::yield();
+	static_cast<void>(::__ulock_wait(ca::sys::impl::ulock_compare_and_wait | ca::sys::impl::ulock_no_errno, address, expected, 0U));
 #endif
 }
 

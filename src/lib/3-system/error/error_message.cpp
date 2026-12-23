@@ -4,6 +4,8 @@
 
 #if ca_platform(windows)
 #	include <stdlib.h>
+#elif ca_platform(macos)
+#	include <stdio.h>
 #endif
 #include <string.h>
 

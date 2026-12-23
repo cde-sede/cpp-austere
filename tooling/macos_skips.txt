@@ -1,0 +1,47 @@
+# Tests tooling/test.sh skips when CXX builds for macOS: NAME, then what they check that macOS has
+# not; after "darling: ", what Darling does otherwise than macOS (they run on a Mac); after
+# "arm64: ", what only x86-64 has. Tests that merely call a function left out of the macOS build
+# need no line.
+compare_bytes arm64: SSE2 and AVX2 kernels
+context_trapped_display backtraces
+elf_file its own executable as ELF
+elf_image the auxiliary vector
+fill_bytes arm64: SSE2 and AVX2 kernels
+find_bytes arm64: SSE2 and AVX2 kernels
+format_error Linux errno numbers and texts
+fs_descriptor_positional darling: F_PREALLOCATE is refused
+math_mpfr libmpfr, by dlopen
+mem_guard_pages arm64: SSE2 and AVX2 kernels
+move_paths arm64: the x86-64 move kernels
+move_paths_out_of_class arm64: the x86-64 move kernels
+sys_clone_onto Linux system calls
+sys_epoll epoll and eventfd
+sys_error_message glibc's texts
+sys_exact_math_libc glibc's libm
+sys_file_at darling: symlinkat ignores its directory
+sys_file_positional darling: F_PREALLOCATE is refused
+sys_format_float_libc glibc's printf
+sys_last_error Linux system calls
+sys_local_time_libc darling: localtime_r takes 30 us, minutes in all
+sys_machine darling: gethostname truncates in silence
+sys_mount Linux's file systems
+sys_process darling: a signal for one process reaches its group
+sys_shared_segment darling: shmget is missing
+sys_signal_queue queued signals
+sys_spawn_group darling: posix_spawnp leaves children behind
+sys_tcp darling: accept crashes without an address to fill
+sys_terminal_group Linux system calls
+sys_terminal_settings Linux system calls
+sys_thread Linux system calls
+sys_unix_connect darling: accept crashes without an address to fill
+sys_vdso_civil the vDSO
+syscall_noreturn Linux system calls
+syscall_raw Linux system calls
+syscall_six_registers Linux system calls
+syscall_struct_argument Linux system calls
+syscall_too_few_arguments Linux system calls
+syscall_too_many_arguments Linux system calls
+trace_backtrace backtraces
+trace_backtrace_chain backtraces
+trace_symbolize backtraces
+trace_symbolize_lines backtraces

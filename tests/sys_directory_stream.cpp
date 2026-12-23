@@ -11,9 +11,10 @@
 #include "3-system/file/readdir.hpp"
 #include "3-system/file/rmdir.hpp"
 #include "3-system/file/unlinkat.hpp"
+#include "3-system/fs/options.hpp"
 
 static constexpr int COUNT = 700;
-static constexpr int CREATE = 0100 | 01 | 02000000;
+static constexpr int CREATE = ca::fs::create_t::OPEN_VALUE | ca::fs::access::WRITE_ONLY | ca::fs::cloexec_t::OPEN_VALUE;
 
 /* "entry_with_a_long_enough_name_0042": 700 such names fill several getdents64 buffers. */
 static auto name_of(const int i, char* const name) -> void {
@@ -51,10 +52,13 @@ auto main(void) -> int {
 		if (!fd || !ca::sys::close(*fd))
 			return 6;
 	}
+	auto filled = ca::sys::opendir(path);
+	if (!filled)
+		return 6;
 	bool seen[COUNT] = {};
 	int found = 0;
 	for (;;) {
-		auto entry = ca::sys::readdir(*listing);
+		auto entry = ca::sys::readdir(*filled);
 		if (!entry)
 			return 7;
 		if (entry->empty())
@@ -77,12 +81,12 @@ auto main(void) -> int {
 		if (!ca::sys::unlinkat(*dir, name, 0))
 			return 11;
 	}
-	if (!ca::sys::closedir(*listing) || !ca::sys::rmdir(path))
+	if (!ca::sys::closedir(*filled) || !ca::sys::closedir(*listing) || !ca::sys::rmdir(path))
 		return 12;
 	auto missing = ca::sys::opendir(path);
 	if (missing || missing.error() != ca::errc::no_entry)
 		return 13;
-	auto file = ca::sys::openat(-100, "/proc/self/status", 0, 0U);
+	auto file = ca::sys::openat(-100, "/etc/passwd", 0, 0U);
 	if (!file)
 		return 14;
 	auto not_directory = ca::sys::fdopendir(*file);

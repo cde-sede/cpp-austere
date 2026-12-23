@@ -35,9 +35,10 @@
 		return static_cast<ca::usz>(done);
 	});
 #else
+	const ca::usz wanted = bytes.size() < 0x7ffff000U ? bytes.size() : 0x7ffff000U;
 	ssize_t done{-1};
 	do
-		done = ::write(fd, bytes.data(), bytes.size());
+		done = ::write(fd, bytes.data(), wanted);
 	while (done == -1 && errno == EINTR);
 	if (done == -1) [[unlikely]]
 		return ca::failure{ca::sys::impl::libc_error()};

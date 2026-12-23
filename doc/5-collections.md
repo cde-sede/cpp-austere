@@ -6179,7 +6179,7 @@ The two structures under the maps, and what they share.
 
 ### Swiss table (`hashmap`, `set`)
 
-- `control_group.hpp`: the group of control bytes, one per slot, matched together: `vector_group.hpp` on x86-64 (16 bytes, one SSE2 compare and pmovmskb through `ca::simd`), `swar_group.hpp` elsewhere and in an integer-only build (8 bytes in a 64-bit word, portable, no vector unit needed). A full slot holds the low 7 bits of its key's hash; EMPTY and DELETED have the high bit set. `match(tag)` returns the slots whose tag is equal, so a lookup compares a key only on a tag hit, about 1 in 128 slots. Both give the same interface (`WIDTH`, `SHIFT`, `bits`, `first`, `from`), so the table is written once. `empty_control` is one shared group of EMPTY bytes that every table without storage points at, so lookups need no branch for the empty case.
+- `control_group.hpp`: the group of control bytes, one per slot, matched together: `vector_group.hpp` on x86-64 (16 bytes, one SSE2 compare and pmovmskb through `ca::simd`), `swar_group.hpp` elsewhere and in an integer-only build (8 bytes in a 64-bit word, portable, no vector unit needed). A full slot holds the low 7 bits of its key's hash; EMPTY and DELETED have the high bit set. `match(tag)` returns the slots whose tag is equal, so a lookup compares a key only on a tag hit, about 1 in 128 slots. Both give the same interface (`WIDTH`, `SHIFT`, `mask_type`, `first`, `from`), so the table is written once. `empty_control` is one shared group of EMPTY bytes that every table without storage points at, so lookups need no branch for the empty case.
 - `hash_table.hpp`: the table itself, over slots of any type: one block holding the control bytes then the slots, power-of-two capacity, at most 7/8 full, triangular probing over aligned groups. `hashmap` stores `item<K, V>` in the slots, `set` stores K.
 
 ### B-tree (`map`)
@@ -6513,10 +6513,10 @@ class swar_group final;
 
 Eight control bytes of a hash table, one per slot, matched together in a 64-bit word (SWAR: portable, no vector unit needed). A full slot holds the low 7 bits of its key's hash (high bit clear); EMPTY and DELETED have it set. Masks returned keep the high bit of each matching byte.
 
-### alias `impl::swar_group::bits`
+### alias `impl::swar_group::mask_type`
 
 ```c++
-using bits = ca::u64;
+using mask_type = ca::u64;
 ```
 
 A set of slots of the group, as the matches return it.
@@ -6533,7 +6533,7 @@ The group at control, eight bytes.
 ### function `impl::swar_group::match`
 
 ```c++
-[[nodiscard, gnu::always_inline]] auto match(const ca::u8 tag) const noexcept -> bits;
+[[nodiscard, gnu::always_inline]] auto match(const ca::u8 tag) const noexcept -> mask_type;
 ```
 
 Full slots holding tag; rarely a false positive next to a true one, never on EMPTY or DELETED.
@@ -6541,7 +6541,7 @@ Full slots holding tag; rarely a false positive next to a true one, never on EMP
 ### function `impl::swar_group::first`
 
 ```c++
-[[nodiscard, gnu::always_inline]] static auto first(const bits set) noexcept -> ca::usz;
+[[nodiscard, gnu::always_inline]] static auto first(const mask_type set) noexcept -> ca::usz;
 ```
 
 Index in the group of the first slot of a non-empty set.
@@ -6549,7 +6549,7 @@ Index in the group of the first slot of a non-empty set.
 ### function `impl::swar_group::from`
 
 ```c++
-[[nodiscard, gnu::always_inline]] static auto from(const bits set, const ca::usz lane) noexcept -> bits;
+[[nodiscard, gnu::always_inline]] static auto from(const mask_type set, const ca::usz lane) noexcept -> mask_type;
 ```
 
 The slots of set from index lane of the group on.
@@ -6564,10 +6564,10 @@ class vector_group final;
 
 Sixteen control bytes of a hash table, one per slot, matched together in a 16-byte vector (SSE2: one compare and one pmovmskb). The bytes as swar_group: a full slot holds the low 7 bits of its key's hash, EMPTY and DELETED have the high bit set, so the free slots are the high bits themselves. Masks returned hold bit i for slot i.
 
-### alias `impl::vector_group::bits`
+### alias `impl::vector_group::mask_type`
 
 ```c++
-using bits = ca::u32;
+using mask_type = ca::u32;
 ```
 
 A set of slots of the group, as the matches return it.
@@ -6584,7 +6584,7 @@ The group at control, sixteen bytes, any alignment.
 ### function `impl::vector_group::match`
 
 ```c++
-[[nodiscard, gnu::always_inline]] auto match(const ca::u8 tag) const noexcept -> bits;
+[[nodiscard, gnu::always_inline]] auto match(const ca::u8 tag) const noexcept -> mask_type;
 ```
 
 Full slots holding tag; never EMPTY or DELETED, whose high bit tag lacks.
@@ -6592,7 +6592,7 @@ Full slots holding tag; never EMPTY or DELETED, whose high bit tag lacks.
 ### function `impl::vector_group::first`
 
 ```c++
-[[nodiscard, gnu::always_inline]] static auto first(const bits set) noexcept -> ca::usz;
+[[nodiscard, gnu::always_inline]] static auto first(const mask_type set) noexcept -> ca::usz;
 ```
 
 Index in the group of the first slot of a non-empty set.
@@ -6600,7 +6600,7 @@ Index in the group of the first slot of a non-empty set.
 ### function `impl::vector_group::from`
 
 ```c++
-[[nodiscard, gnu::always_inline]] static auto from(const bits set, const ca::usz lane) noexcept -> bits;
+[[nodiscard, gnu::always_inline]] static auto from(const mask_type set, const ca::usz lane) noexcept -> mask_type;
 ```
 
 The slots of set from index lane of the group on.
@@ -7256,10 +7256,10 @@ Whether every match starts at the text's start (`\A`, or `^` outside multiline, 
 
 ```c++
 template <ca::is_allocator A>
-[[nodiscard]] auto regex_prefix(const ca::impl::regex_tree<A>& tree, const ca::u32 index, ca::basic_str<char, A>& out, bool& whole, bool& ok) noexcept -> bool;
+[[nodiscard]] auto regex_prefix(const ca::impl::regex_tree<A>& tree, const ca::u32 index, ca::basic_str<char, A>& out, bool& whole, bool& intact) noexcept -> bool;
 ```
 
-Appends the literal text every match of node starts with to out; true when the whole node was that text (no group, look or other construct), false otherwise or when out ran out of memory (ok then false).
+Appends the literal text every match of node starts with to out; true when the whole node was that text (no group, look or other construct), false otherwise or when out ran out of memory (intact then false).
 
 ## `regex/impl/regex_compiler.hpp`
 

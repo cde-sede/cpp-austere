@@ -14,7 +14,7 @@ namespace ca {
 
 	/* @DOC Starts to at the argument from has reached, to read the rest twice. to is then ended
 	   by its own ca_va_end, in the same function. */
-	[[gnu::always_inline]] inline auto va_copy(ca::va_list& to, const ca::impl::va_list_handle from) noexcept -> void {
+	[[gnu::always_inline]] inline auto va_copy(ca::va_list& to, ca::impl::va_list_handle from) noexcept -> void {
 		__builtin_va_copy(to, from);
 	}
 

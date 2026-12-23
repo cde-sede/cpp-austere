@@ -1,19 +1,31 @@
 // expect: exit 0
-// A listener in the abstract namespace (unix_listen); unix_connect reaches it, bytes go both ways;
+// A listener in the abstract namespace (unix_listen; elsewhere than on Linux, a file); unix_connect reaches it, bytes go both ways;
 // a missing name is refused, an oversized path rejected.
+#include "1-primitives/config/platform.hpp"
 #include "2-vocabulary/span.hpp"
 #include "2-vocabulary/sv/str.hpp"
 #include "3-system/error/errc.hpp"
 #include "3-system/file/close.hpp"
 #include "3-system/file/read.hpp"
+#include "3-system/file/unlink.hpp"
 #include "3-system/file/write_all.hpp"
 #include "3-system/fs/options.hpp"
 #include "3-system/net/accept.hpp"
 #include "3-system/net/unix_connect.hpp"
 #include "3-system/net/unix_listen.hpp"
 
+#if ca_platform(linux)
+static constexpr char name[] = "\0ca-sys-unix-connect-test";
+static constexpr char missing[] = "\0ca-sys-unix-connect-nobody";
+static constexpr ca::error nobody = ca::errc::connection_refused;
+#else
+static constexpr char name[] = "build/ca-sys-unix-connect-test";
+static constexpr char missing[] = "build/ca-sys-unix-connect-nobody";
+static constexpr ca::error nobody = ca::errc::no_entry;
+#endif
+
 auto main(void) -> int {
-	const char name[] = "\0ca-sys-unix-connect-test";
+	static_cast<void>(ca::sys::unlink(name));
 	const ca::sv::str path{name, sizeof(name) - 1U};
 	auto listener = ca::sys::unix_listen(path, 4, ca::fs::cloexec_t::OPEN_VALUE);
 	if (!listener)
@@ -37,9 +49,8 @@ auto main(void) -> int {
 	if (!got || *got != 2U || buffer[1] != 'i')
 		return 8;
 
-	const char missing[] = "\0ca-sys-unix-connect-nobody";
 	auto refused = ca::sys::unix_connect(ca::sv::str{missing, sizeof(missing) - 1U}, 0);
-	if (refused || refused.error() != ca::errc::connection_refused)
+	if (refused || refused.error() != nobody)
 		return 9;
 	char long_path[200];
 	for (char& c : long_path)

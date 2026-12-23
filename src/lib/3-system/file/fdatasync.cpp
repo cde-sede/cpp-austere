@@ -7,6 +7,7 @@
 #include "3-system/syscall/syscalls.hpp"
 
 #include <errno.h>
+#include <fcntl.h>
 #include <unistd.h>
 
 
@@ -17,7 +18,7 @@
 #if ca_platform(linux)
 	return ::fdatasync(fd);
 #else
-	return ::fsync(fd);
+	return ::fcntl(fd, F_FULLFSYNC) != -1 ? 0 : ::fsync(fd);
 #endif
 }
 

@@ -17,7 +17,7 @@ namespace ca {
 	   is a ca::va_list variable or parameter. */
 	template <typename T>
 	requires ca::impl::is_promoted<T>
-	[[nodiscard, gnu::always_inline]] inline auto va_arg(const ca::impl::va_list_handle list) noexcept -> T {
+	[[nodiscard, gnu::always_inline]] inline auto va_arg(ca::impl::va_list_handle list) noexcept -> T {
 		return __builtin_va_arg(list, T);
 	}
 

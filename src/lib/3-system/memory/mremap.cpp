@@ -27,7 +27,7 @@
 		return ca::failure{ca::sys::impl::libc_error()};
 	return ca::span<ca::byte>{static_cast<ca::byte*>(moved), size};
 #	endif
-#elif ca_platform(windows)
+#else
 	static_cast<void>(remapping);
 	const ca::usz page = ca::sys::page_size();
 	const ca::usz kept = size + (page - size % page) % page;
@@ -39,10 +39,5 @@
 			return unmapped.propagate();
 	}
 	return ca::span<ca::byte>{mapping.data(), size};
-#else
-	static_cast<void>(mapping);
-	static_cast<void>(size);
-	static_cast<void>(remapping);
-	return ca::failure{ca::errc::not_supported};
 #endif
 }

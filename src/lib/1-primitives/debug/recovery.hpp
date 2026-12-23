@@ -1,7 +1,9 @@
 #ifndef ca_primitives_debug_recovery_hpp
 #define ca_primitives_debug_recovery_hpp
 
+#include "1-primitives/config/architecture.hpp"
 #include "1-primitives/config/compiler.hpp"
+#include "1-primitives/config/platform.hpp"
 #include "1-primitives/config/sanitizer.hpp"
 #include "1-primitives/debug/frame_address.hpp"
 #include "1-primitives/debug/source_location.hpp"
@@ -45,7 +47,7 @@ namespace ca {
 
 		}; // struct trap_info
 
-		/* @DOC A context as a trap sees it: the jump buffer of __builtin_setjmp, the enclosing
+		/* @DOC A context as a trap sees it: the jump buffer of enter_recovery, the enclosing
 		   point, the context's own state (_context) for _handles, which decides on a trap
 		   (nullptr: takes every trap, passes every ca::ask), and _unwind, which runs the context's leave when a trap
 		   passes it for an outer context. _take runs on the point a trap unwinds to, before it
@@ -74,6 +76,70 @@ namespace ca {
 		   contexts decide on a trap or leave on its way: a trap there stops the program. */
 		inline constinit thread_local ca::impl::recovery* current_recovery{nullptr};
 
+#if ca_architecture(aarch64) && ca_compiler(clang)
+
+		/* @DOC body, an F, called from asm. */
+		template <typename F>
+		auto run_recovery_body(void* const body) noexcept -> void {
+			(*static_cast<F*>(body))();
+		}
+
+		/* @DOC Sets point, makes it the thread's innermost, runs body; true when a trap came back
+		   to point (recover). For clang on AArch64, which has no __builtin_setjmp: the frame
+		   pointer, the stack pointer and the landing address go in the buffer; every callee-saved
+		   register is clobbered, so the compiler reloads them on both ways out. The call skips the
+		   red zone. The caller restores current_recovery after; only contexts (layer 4) call it. */
+		template <typename F>
+		[[gnu::noinline, ca_no_sanitize(address)]]
+		auto enter_recovery(ca::impl::recovery& point, F& body) noexcept -> bool {
+
+			ca::impl::current_recovery = &point;
+			register void* argument asm("x0") = &body;
+			register void** buffer asm("x1") = point._buffer;
+			register void (*run)(void*) noexcept asm("x2") = &ca::impl::run_recovery_body<F>;
+			asm volatile(
+				"adr x9, 1f\n\t"
+				"mov x10, sp\n\t"
+				"stp x29, x10, [x1]\n\t"
+				"str x9, [x1, #16]\n\t"
+				"sub sp, sp, #128\n\t"
+				"blr x2\n\t"
+				"add sp, sp, #128\n\t"
+				"mov x0, #0\n\t"
+				"b 2f\n"
+				"1:\n\t"
+				"mov x0, #1\n"
+				"2:"
+				: "+r"(argument), "+r"(buffer), "+r"(run)
+				:
+				: "x3", "x4", "x5", "x6", "x7", "x8", "x9", "x10", "x11", "x12", "x13", "x14", "x15", "x16", "x17",
+#	if !ca_platform(macos)
+				  "x18",
+#	endif
+				  "x19", "x20", "x21", "x22", "x23", "x24", "x25", "x26", "x27", "x28", "x30",
+				  "v0", "v1", "v2", "v3", "v4", "v5", "v6", "v7", "v8", "v9", "v10", "v11", "v12", "v13", "v14", "v15",
+				  "v16", "v17", "v18", "v19", "v20", "v21", "v22", "v23", "v24", "v25", "v26", "v27", "v28", "v29", "v30", "v31",
+				  "cc", "memory");
+			return argument != nullptr;
+		}
+
+		/* @DOC Resumes at point, in the enter_recovery that set it. */
+		[[noreturn, gnu::cold, gnu::noinline]] inline auto recover(ca::impl::recovery* const point) noexcept -> void {
+
+			register void** buffer asm("x0") = point->_buffer;
+			asm volatile(
+				"ldp x29, x10, [x0]\n\t"
+				"ldr x9, [x0, #16]\n\t"
+				"mov sp, x10\n\t"
+				"ret x9"
+				:
+				: "r"(buffer)
+				: "memory");
+			__builtin_unreachable();
+		}
+
+#else
+
 		/* @DOC Sets point, makes it the thread's innermost, runs body; true when a trap came back
 		   to point (recover). Opaque to gcc's interprocedural analysis: when body never returns
 		   normally, gcc would otherwise take the landing path for the only exit and assume body's
@@ -101,6 +167,8 @@ namespace ca {
 		[[noreturn, gnu::cold, gnu::noinline]] inline auto recover(ca::impl::recovery* const point) noexcept -> void {
 			__builtin_longjmp(point->_buffer, 1);
 		}
+
+#endif
 
 		[[noreturn, gnu::cold, gnu::noinline]] inline auto trap_resumed(void) noexcept -> void {
 			__builtin_trap();
