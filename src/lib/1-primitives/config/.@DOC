@@ -6,7 +6,7 @@ porting means editing this folder.
 | Macro | Value |
 |---|---|
 | `ca_compiler(clang)`, `ca_compiler(gcc)` | 1 for the compiler building the code, else 0; any other compiler fails to compile |
-| `ca_platform(linux)`, `ca_platform(macos)` | 1 for the target OS; other systems fail to compile |
+| `ca_platform(linux)`, `ca_platform(macos)`, `ca_platform(windows)` | 1 for the target OS; other systems fail to compile |
 | `ca_architecture(x86_64)`, `(aarch64)`, `(riscv64)` | 1 for the target CPU; other CPUs build, all 0 |
 | `ca_target_feature(sse2)` | 1 when the build may use those instructions; 0 on another CPU and in an integer-only build (`-mgeneral-regs-only`, `-mno-sse`) |
 | `ca_target_feature(floats)` | 1 when the build may use floating-point registers; 0 only in an integer-only build (x86-64 without SSE2, aarch64 `-mgeneral-regs-only`, riscv64 without F), 1 on another CPU |
@@ -38,7 +38,7 @@ inline constexpr const char compiler_name[] = "gcc";
 auto main(void) -> int {
 	if constexpr (ca_architecture(x86_64))
 		return compiler_name[0] == '\0';
-	return likely_true(ca_platform(linux) || ca_platform(macos)) ? 0 : 1;
+	return likely_true(ca_platform(linux) || ca_platform(macos) || ca_platform(windows)) ? 0 : 1;
 }
 ```
 

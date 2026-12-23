@@ -7,12 +7,17 @@
 #if ca_platform(linux)
 #	include <linux/futex.h>
 #	include <sys/syscall.h>
+#elif ca_platform(windows)
+#	include <windows.h>
 #endif
 
 
 static auto wait_on(ca::u32* const address, const ca::u32 expected) noexcept -> void {
 
-#if ca_platform(linux)
+#if ca_platform(windows)
+	ca::u32 compared = expected;
+	::WaitOnAddress(address, &compared, sizeof(compared), INFINITE);
+#elif ca_platform(linux)
 #	if ca_architecture(x86_64)
 	static_cast<void>(ca::syscall::futex(address, FUTEX_WAIT_PRIVATE, expected, nullptr, nullptr, 0));
 #	else

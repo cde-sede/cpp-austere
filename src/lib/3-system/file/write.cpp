@@ -6,13 +6,29 @@
 #include "3-system/syscall/restarting.hpp"
 #include "3-system/syscall/syscalls.hpp"
 
-#include <errno.h>
-#include <unistd.h>
+#if ca_platform(windows)
+#	include "3-system/error/impl/windows_error.hpp"
+#	include "3-system/file/impl/handle_of.hpp"
+
+#	include <windows.h>
+#else
+#	include <errno.h>
+#	include <unistd.h>
+#endif
 
 
 [[nodiscard]] auto ca::sys::write(const int fd, const ca::span<const ca::byte> bytes) noexcept -> ca::result<ca::usz> {
 
-#if ca_platform(linux) && ca_architecture(x86_64)
+#if ca_platform(windows)
+	auto handle = ca::sys::impl::handle_of(fd);
+	if (!handle) [[unlikely]]
+		return handle.propagate();
+	const DWORD wanted = bytes.size() < 0x7ffff000U ? static_cast<DWORD>(bytes.size()) : 0x7ffff000U;
+	DWORD done = 0U;
+	if (::WriteFile(*handle, bytes.data(), wanted, &done, nullptr) == 0) [[unlikely]]
+		return ca::failure{ca::sys::impl::windows_error()};
+	return static_cast<ca::usz>(done);
+#elif ca_platform(linux) && ca_architecture(x86_64)
 	return ca::syscall::restarting([&] {
 		return ca::syscall::write(fd, bytes.data(), bytes.size());
 	}).transform([](const ca::isz done) {

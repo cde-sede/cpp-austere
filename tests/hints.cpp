@@ -3,7 +3,7 @@
 // The layer-1 hints and machine reads: assume_aligned (compile time too), ca_expect and
 // ca_expect_with_probability keep their value, return_address lands just after the call in
 // its caller, the thread pointer is the control block's self pointer above the static
-// thread-local block, clear_instruction_cache accepts a range.
+// thread-local block (on Windows the thread environment block, self pointer at 0x30), clear_instruction_cache accepts a range.
 #include "ca/config.hpp"
 #include "ca/debug.hpp"
 #include "ca/integers.hpp"
@@ -43,7 +43,11 @@ auto main(void) -> int {
 	const char* const start = reinterpret_cast<const char*>(&caller);
 	if (back <= start || back > start + 256)
 		return 4;
-#if ca_architecture(x86_64)
+#if ca_platform(windows)
+	char* const block = static_cast<char*>(ca::impl::thread_pointer());
+	if (*reinterpret_cast<char**>(block + 0x30) != block || local != 7)
+		return 5;
+#elif ca_architecture(x86_64)
 	char* const pointer = static_cast<char*>(ca::impl::thread_pointer());
 	if (*reinterpret_cast<char**>(pointer) != pointer)
 		return 5;

@@ -34,6 +34,11 @@
 #                              libNAME.so (-fPIC -shared, no libc, no stack protector, FLAGS
 #                              after; {dir} in FLAGS is that directory), in the order of the
 #                              lines; the test sees the directory as the string CA_TEST_LIBRARIES
+#
+# WINDOWS=1 (a mingw CXX): links against the C runtime only, runs the program with RUN, takes exit
+# status 29 (STATUS_ILLEGAL_INSTRUCTION, truncated) as a trap, and skips a test, naming what is
+# missing, when it needs a system header or a ca function Windows has not, or when
+# tooling/windows_skips.txt lists it.
 
 ulimit -c 0
 test=$1
@@ -88,7 +93,7 @@ shared=$(sed -n 's|^// shared: ||p' "$test")
 extra=
 # Fixtures load through ca::dl, without libc nor a sanitizer runtime: built uninstrumented.
 fixture_flags=$(printf '%s\n' $CXXFLAGS | grep -v -e '^-fsanitize' -e '^-fno-sanitize' -e '^-fprofile' -e '^-fcoverage' | tr '\n' ' ')
-if [ -n "$shared" ]; then
+if [ -n "$shared" ] && [ "$WINDOWS" != 1 ]; then
 	mkdir -p "$libraries"
 	extra=-DCA_TEST_LIBRARIES=\"$libraries\"
 	while read -r library source flags; do
@@ -119,9 +124,14 @@ check() {
 		# Compiled, then linked with LDFLAGS alone: -fsanitize=undefined in CXXFLAGS would link
 		# UBSan's runtime, in place of ca's handlers.
 		out=$($CXX $CXXFLAGS $extra -c "$test" -o "$2.o" 2>&1) &&
-		out=$($CXX "$2.o" -o "$2" "$LIB" $LDFLAGS $ldflags 2>&1)
+		out=$($CXX "$2.o" -o "$2$exe" "$LIB" $LDFLAGS $ldflags 2>&1)
 	fi
 	built=$?
+	if [ "$WINDOWS" = 1 ] && [ "$kind" != error ] && [ $built -ne 0 ]; then
+		absent=$(printf '%s\n' "$out" | sed -n -e "s/.*undefined reference to \`\(ca::[^']*\)'.*/\1/p" \
+			-e 's/.*fatal error: \(.*\): No such file.*/<\1>/p' | head -1)
+		[ -n "$absent" ] && skip "not on Windows: $absent"
+	fi
 	failure=
 	case $kind in
 	error)
@@ -134,7 +144,7 @@ check() {
 		if [ $built -ne 0 ]; then
 			failure="does not build"
 		else
-			stderr=$("$2" 2>&1 >/dev/null)
+			stderr=$($RUN "$2$exe" 2>&1 >/dev/null)
 			status=$?
 			if [ $status -eq 0 ]; then
 				failure="expected a report, exited 0"
@@ -146,14 +156,15 @@ check() {
 		if [ $built -ne 0 ]; then
 			failure="does not build"
 		else
-			status=$("$2" >/dev/null 2>&1; echo $?)
+			status=$($RUN "$2$exe" >/dev/null 2>&1; echo $?)
 			if [ "$1" = freestanding ] && [ "$status" = "$arg" ]; then
 				pie=$("$2_pie" >/dev/null 2>&1; echo $?)
 				[ "$pie" != "$status" ] && status="$pie (static-pie)"
 			fi
 			if [ "$kind" = exit ] && [ "$status" != "$arg" ]; then
 				failure="expected exit $arg, got status $status"
-			elif [ "$kind" = trap ] && [ "$status" != 132 ] && [ "$status" != 133 ]; then
+			elif [ "$kind" = trap ] && [ "$status" != 132 ] && [ "$status" != 133 ] \
+				&& { [ "$WINDOWS" != 1 ] || [ "$status" != 29 ]; }; then
 				failure="expected a trap, got status $status"
 			fi
 		fi ;;
@@ -167,6 +178,15 @@ link=$(sed -n 's|^// link: ||p' "$test")
 [ -z "$link" ] && [ "$kind" != error ] && link=both
 [ "$link" = freestanding ] && [ $hosted -eq 1 ] && skip "freestanding, not with SAN=$SAN COVERAGE=$COVERAGE"
 [ "$link" = both ] && [ $hosted -eq 1 ] && link=libc
+exe=
+if [ "$WINDOWS" = 1 ]; then
+	reason=$(sed -n "s/^$name //p" tooling/windows_skips.txt)
+	[ -n "$reason" ] && skip "not on Windows: $reason"
+	[ "$link" = freestanding ] && skip "freestanding, not on Windows"
+	[ -n "$shared" ] && skip "ELF fixtures, not on Windows"
+	[ "$link" = both ] && link=libc
+	exe=.exe
+fi
 case $link in
 freestanding)
 	check freestanding "$bin" ;;

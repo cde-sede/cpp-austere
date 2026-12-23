@@ -51,3 +51,23 @@ auto main(void) -> int {
 The wrappers are deliberately thin: they own nothing, so a descriptor from `sys::open` must be
 closed with `sys::close`. The owning types built on them are in layer 6: `fs::descriptor`,
 `io::writer`, `io::reader`.
+
+### Windows
+
+`make CXX=x86_64-w64-mingw32-g++` builds the library for Windows 8 and later; programs link
+`-lsynchronization`. Files, anonymous memory, futexes, thread keys, clocks and entropy go
+straight to the Windows API. What has no Windows version is not in the library, so a program using
+it does not link: sockets, processes, signals, terminals, pipes, directory listing, file mappings,
+the environment, local time, `ca::dl` and `io::reactor`.
+
+- Paths are UTF-8, at most 4095 UTF-16 units once converted; one that is not valid UTF-8 fails
+  with `errc::invalid_argument`.
+- Bytes are never translated: no `\r\n`, no end-of-file character, on standard descriptors too.
+- `open` applies only the owner's write bit of mode (the read-only attribute) and `mkdir` ignores
+  it; `file_status` makes up its permissions, and its user and group are 0.
+- Files are opened shared, deletion included. The options directory, nofollow, sync and nonblock
+  are not `SUPPORTED`.
+- A mapping can be unmapped in parts, but its address range is reusable only once every part is.
+  `mremap` shrinks in place and never grows.
+- `sys::thread`, `syscall::auxiliary` and backtraces are absent at run time: `errc::not_supported`,
+  empty and empty.

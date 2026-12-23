@@ -7,7 +7,11 @@
 #include "3-system/syscall/vdso.hpp"
 #include "3-system/time/now.hpp"
 
-#include <time.h>
+#if ca_platform(windows)
+#	include <windows.h>
+#else
+#	include <time.h>
+#endif
 
 
 #if ca_platform(linux) && ca_architecture(x86_64)
@@ -48,6 +52,47 @@ static auto resolve(const clockid_t id, timespec* const time) noexcept -> int {
 
 #endif
 
+#if ca_platform(windows)
+
+/* 100 ns ticks. */
+static auto ticks_of(const FILETIME& time) noexcept -> ca::i64 {
+	return static_cast<ca::i64>(time.dwHighDateTime) << 32U | static_cast<ca::i64>(time.dwLowDateTime);
+}
+
+static auto performance_counter(void) noexcept -> ca::i64 {
+
+	LARGE_INTEGER frequency{};
+	LARGE_INTEGER count{};
+	::QueryPerformanceFrequency(&frequency);
+	::QueryPerformanceCounter(&count);
+	const ca::i64 seconds = count.QuadPart / frequency.QuadPart;
+	const ca::i64 rest = count.QuadPart % frequency.QuadPart;
+	return seconds * 1000000000 + rest * 1000000000 / frequency.QuadPart;
+}
+
+[[nodiscard]] auto ca::sys::now(const ca::sys::clock source) noexcept -> ca::i64 {
+
+	FILETIME created{};
+	FILETIME exited{};
+	FILETIME kernel{};
+	FILETIME user{};
+	switch (source) {
+		case ca::sys::clock::realtime:
+			::GetSystemTimePreciseAsFileTime(&created);
+			return (ticks_of(created) - 116444736000000000) * 100;
+		case ca::sys::clock::process_cpu:
+			::GetProcessTimes(::GetCurrentProcess(), &created, &exited, &kernel, &user);
+			return (ticks_of(kernel) + ticks_of(user)) * 100;
+		case ca::sys::clock::thread_cpu:
+			::GetThreadTimes(::GetCurrentThread(), &created, &exited, &kernel, &user);
+			return (ticks_of(kernel) + ticks_of(user)) * 100;
+		default:
+			return performance_counter();
+	}
+}
+
+#else
+
 [[nodiscard]] auto ca::sys::now(const ca::sys::clock source) noexcept -> ca::i64 {
 
 	const clockid_t id = source == ca::sys::clock::realtime ? CLOCK_REALTIME
@@ -61,3 +106,5 @@ static auto resolve(const clockid_t id, timespec* const time) noexcept -> int {
 #endif
 	return static_cast<ca::i64>(time.tv_sec) * 1000000000 + static_cast<ca::i64>(time.tv_nsec);
 }
+
+#endif

@@ -11,6 +11,8 @@
 #	include <linux/futex.h>
 #	include <sys/syscall.h>
 #	include <time.h>
+#elif ca_platform(windows)
+#	include <windows.h>
 #endif
 
 
@@ -26,6 +28,17 @@
 	const auto waited = ca::syscall::invoke(SYS_futex, address, FUTEX_WAIT_BITSET_PRIVATE, expected, &until, nullptr, FUTEX_BITSET_MATCH_ANY);
 #	endif
 	if (!waited && waited.error() == ca::errc::timed_out) [[unlikely]]
+		return ca::failure{ca::errc::timed_out};
+	return ca::result<void>{};
+#elif ca_platform(windows)
+	const ca::i64 left = deadline - ca::sys::now(ca::sys::clock::monotonic);
+	if (left <= 0) [[unlikely]]
+		return ca::failure{ca::errc::timed_out};
+	const ca::i64 milliseconds = (left - 1) / 1000000 + 1;
+	ca::u32 compared = expected;
+	void* const address = const_cast<ca::atomic<ca::u32>*>(&word);
+	const bool woken = ::WaitOnAddress(address, &compared, sizeof(compared), milliseconds < INFINITE ? static_cast<DWORD>(milliseconds) : INFINITE - 1U) != 0;
+	if (!woken && ca::sys::now(ca::sys::clock::monotonic) >= deadline)
 		return ca::failure{ca::errc::timed_out};
 	return ca::result<void>{};
 #else

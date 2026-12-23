@@ -1,6 +1,7 @@
 // expect: exit 0
 // link: libc
 #include "1-primitives/atomic/atomic.hpp"
+#include "1-primitives/integers/i64.hpp"
 #include "3-system/error/errc.hpp"
 #include "3-system/time/clock.hpp"
 #include "3-system/time/now.hpp"
@@ -10,17 +11,17 @@
 #include <pthread.h>
 
 static constexpr int threads = 3;
-static constexpr long per_thread = 100000;
-static constexpr long total = threads * per_thread;
+static constexpr ca::i64 per_thread = 100000;
+static constexpr ca::i64 total = threads * per_thread;
 
-static ca::channel<long>* shared = nullptr;
-static ca::atomic<long> sum{0};
-static ca::atomic<long> received{0};
+static ca::channel<ca::i64>* shared = nullptr;
+static ca::atomic<ca::i64> sum{0};
+static ca::atomic<ca::i64> received{0};
 
 static auto produce(void* const argument) -> void* {
 
-	const long first = static_cast<long>(reinterpret_cast<__INTPTR_TYPE__>(argument)) * per_thread;
-	for (long i = first; i < first + per_thread; ++i) {
+	const ca::i64 first = static_cast<ca::i64>(reinterpret_cast<__INTPTR_TYPE__>(argument)) * per_thread;
+	for (ca::i64 i = first; i < first + per_thread; ++i) {
 		if (!shared->push(i))
 			__builtin_trap();
 	}
@@ -29,8 +30,8 @@ static auto produce(void* const argument) -> void* {
 
 static auto consume(void*) -> void* {
 
-	long local = 0;
-	long count = 0;
+	ca::i64 local = 0;
+	ca::i64 count = 0;
 	for (;;) {
 		auto value = shared->pop();
 		if (!value) {
@@ -89,7 +90,7 @@ auto main(void) -> int {
 	if (!small->cleanup() || small->capacity() != 0U)
 		return 10;
 
-	auto sleeping = ca::channel<long>::make(4U);
+	auto sleeping = ca::channel<ca::i64>::make(4U);
 	if (!sleeping)
 		return 11;
 	shared = &*sleeping;
@@ -103,7 +104,7 @@ auto main(void) -> int {
 	if (!sleeping->cleanup())
 		return 13;
 
-	auto made = ca::channel<long>::make(8U);
+	auto made = ca::channel<ca::i64>::make(8U);
 	if (!made)
 		return 14;
 	shared = &*made;

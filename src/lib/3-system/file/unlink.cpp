@@ -5,12 +5,27 @@
 #include "3-system/file/unlink.hpp"
 #include "3-system/syscall/syscalls.hpp"
 
-#include <unistd.h>
+#if ca_platform(windows)
+#	include "3-system/error/impl/windows_error.hpp"
+#	include "3-system/file/impl/wide_path.hpp"
+
+#	include <windows.h>
+#else
+#	include <unistd.h>
+#endif
 
 
 [[nodiscard]] auto ca::sys::unlink(const char* const path) noexcept -> ca::result<void> {
 
-#if ca_platform(linux) && ca_architecture(x86_64)
+#if ca_platform(windows)
+	wchar_t wide[ca::sys::impl::WIDE_PATH_CAPACITY];
+	auto converted = ca::sys::impl::wide_path(path, wide);
+	if (!converted) [[unlikely]]
+		return converted.propagate();
+	if (::DeleteFileW(wide) == 0) [[unlikely]]
+		return ca::failure{ca::sys::impl::windows_error()};
+	return ca::result<void>{};
+#elif ca_platform(linux) && ca_architecture(x86_64)
 	return ca::syscall::unlink(path).transform([](ca::isz) {});
 #else
 	if (::unlink(path) == -1) [[unlikely]]

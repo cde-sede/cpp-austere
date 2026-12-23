@@ -59,6 +59,25 @@ namespace ca {
 		inline constexpr ca::error not_implemented{38};
 		inline constexpr ca::error timed_out{110};
 		inline constexpr ca::error not_recoverable{131};
+#elif ca_platform(windows)
+		inline constexpr ca::error try_again{11};
+		inline constexpr ca::error name_too_long{38};
+		inline constexpr ca::error not_empty{41};
+		inline constexpr ca::error symlink_loop{114};
+		inline constexpr ca::error not_supported{129};
+		inline constexpr ca::error address_family_not_supported{102};
+		inline constexpr ca::error connection_refused{107};
+		inline constexpr ca::error address_in_use{100};
+		inline constexpr ca::error address_not_available{101};
+		inline constexpr ca::error connection_aborted{106};
+		inline constexpr ca::error connection_reset{108};
+		inline constexpr ca::error already_connected{113};
+		inline constexpr ca::error not_connected{126};
+		inline constexpr ca::error already_in_progress{103};
+		inline constexpr ca::error in_progress{112};
+		inline constexpr ca::error not_implemented{40};
+		inline constexpr ca::error timed_out{138};
+		inline constexpr ca::error not_recoverable{127};
 #else
 		inline constexpr ca::error try_again{35};
 		inline constexpr ca::error name_too_long{63};

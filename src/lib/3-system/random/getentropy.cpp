@@ -7,7 +7,14 @@
 #include "3-system/syscall/restarting.hpp"
 #include "3-system/syscall/syscalls.hpp"
 
-#include <unistd.h>
+#if ca_platform(windows)
+#	include "3-system/error/impl/windows_error.hpp"
+
+#	include <windows.h>
+#	include <ntsecapi.h>
+#else
+#	include <unistd.h>
+#endif
 
 
 #if ca_platform(macos)
@@ -28,6 +35,10 @@
 		if (!filled) [[unlikely]]
 			return filled.propagate();
 		const ca::usz done = static_cast<ca::usz>(*filled);
+#elif ca_platform(windows)
+		if (::RtlGenRandom(at, static_cast<ULONG>(chunk)) == 0) [[unlikely]]
+			return ca::failure{ca::sys::impl::windows_error()};
+		const ca::usz done = chunk;
 #else
 		if (::getentropy(at, chunk) == -1) [[unlikely]]
 			return ca::failure{ca::sys::impl::libc_error()};

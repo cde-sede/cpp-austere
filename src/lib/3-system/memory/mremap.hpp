@@ -21,8 +21,8 @@ namespace ca {
 		// -- MREMAP ---------------------------------------------------------
 
 		/* @DOC Resizes page-aligned mapping to size bytes, keeping its pages: a move relocates them
-		   without copying. Returns the resized mapping; on failure it is untouched. Linux only,
-		   errc::not_supported elsewhere. */
+		   without copying. Returns the resized mapping; on failure it is untouched. Linux only;
+		   Windows shrinks, and the rest is errc::not_supported. */
 		[[nodiscard]] auto mremap(ca::span<ca::byte> mapping, ca::usz size, ca::sys::remapping remapping) noexcept -> ca::result<ca::span<ca::byte>>;
 
 	} // namespace sys

@@ -48,7 +48,10 @@
 #                        (ca_memory_poisoning); SAN=undefined: UBSan without its runtime, each check
 #                        a ca trap (3-system/sanitizer/ubsan.cpp), freestanding links too;
 #                        SAN=address,undefined both
-#   make MODE=release FRAME_POINTERS=1   keep frame pointers, for full trap backtraces
+#   make CXX=x86_64-w64-mingw32-g++   build for Windows, without what WINDOWS_ABSENT lists; programs
+#                        link -lsynchronization. make test runs the tests that link under Wine in
+#                        Docker (tooling/wine.sh; RUN=wine for another way to run an .exe)
+#   make MODE=release FRAME_POINTERS=1  keep frame pointers, for full trap backtraces
 #                        (ca::trace::backtrace); on by default in debug; make clean after
 #                        changing it, objects are not rebuilt for it
 #
@@ -76,6 +79,12 @@ CXXFLAGS := -std=$(STD) -nostdinc++ -fno-exceptions -fno-rtti -Wall -Wextra -Wpe
 LDFLAGS  := -nostdinc++ -pthread
 ifneq ($(findstring clang,$(CXX)),)
 LDFLAGS  += -nostdlib++
+endif
+
+ifneq ($(findstring mingw,$(CXX)),)
+WINDOWS := 1
+LDFLAGS += -static -lsynchronization
+RUN     ?= tooling/wine.sh
 endif
 
 ifeq ($(MODE),release)
@@ -117,10 +126,24 @@ GENERATORS := gen_traits gen_syscalls gen_unicode gen_float_tables gen_math_tabl
 BUILD := build/$(notdir $(CXX))-$(MODE)$(SUFFIX)
 LIB   := $(BUILD)/libca.a
 SRCS  := $(shell find src/lib -type f -name '*.cpp')
-OBJS  := $(SRCS:%.cpp=$(BUILD)/%.o)
+
+# What a Windows build leaves out: a program using it does not link. Of 3-system, whole directories
+# (WINDOWS_ABSENT), and of the mixed ones all but WINDOWS_PRESENT; the rest of 3-system is built.
+ifeq ($(WINDOWS),1)
+WINDOWS_ABSENT := elf environment file io machine net process
+WINDOWS_PRESENT := $(addprefix file/,access close fstat fsync ftruncate lstat mkdir open read rename rmdir seek \
+	stat unlink write write_all impl/handle_of impl/status_of_handle impl/wide_path) \
+	io/dup2 io/isatty process/exit process/exit_immediately elf/file elf/image
+WINDOWS_ABSENT_FILES := $(addprefix memory/,mmap_anonymous_fixed mmap_file mmap_file_fixed msync shared_segment) \
+	time/local_time time/impl/calendar_of time/impl/time_zone
+SRCS := $(filter-out $(WINDOWS_ABSENT:%=src/lib/3-system/%/%) $(WINDOWS_ABSENT_FILES:%=src/lib/3-system/%.cpp) \
+	src/lib/6-resources/dl/% src/lib/6-resources/io/reactor.cpp,$(SRCS)) $(WINDOWS_PRESENT:%=src/lib/3-system/%.cpp)
+endif
+
+OBJS := $(SRCS:%.cpp=$(BUILD)/%.o)
 
 RUNTIME      := $(BUILD)/libca_runtime.a
-RUNTIME_SRCS := $(shell find src/runtime -type f -name '*.cpp')
+RUNTIME_SRCS := $(if $(WINDOWS),,$(shell find src/runtime -type f -name '*.cpp'))
 RUNTIME_OBJS := $(RUNTIME_SRCS:%.cpp=$(BUILD)/%.o)
 
 DEPS  := $(OBJS:.o=.d) $(RUNTIME_OBJS:.o=.d)
@@ -166,7 +189,7 @@ test: $(TEST_RESULTS)
 $(BUILD)/tests/%.result: tests/%.cpp $(LIB) $(RUNTIME) FORCE | includes
 	@CXX='$(CXX)' MODE='$(MODE)' CXXFLAGS='$(CPPFLAGS) $(CXXFLAGS)' LDFLAGS='$(LDFLAGS)' \
 		LIB='$(LIB)' RUNTIME='$(RUNTIME)' BUILD='$(BUILD)' TAG='$(TAG)' SAN='$(SAN)' \
-		COVERAGE='$(COVERAGE)' tooling/test.sh $<
+		COVERAGE='$(COVERAGE)' WINDOWS='$(WINDOWS)' RUN='$(RUN)' tooling/test.sh $<
 
 FORCE:
 

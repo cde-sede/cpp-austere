@@ -1,0 +1,25 @@
+# Tests tooling/test.sh skips when CXX is a mingw compiler: NAME, then what they check that Windows
+# has not. Tests that merely call a function left out of the Windows build need no line.
+context_trapped_display backtraces
+elf_image the auxiliary vector
+format_error Linux errno numbers and texts
+fs_descriptor_options fcntl options
+math_mpfr libmpfr, by dlopen
+runtime_malloc aligned_alloc
+sys_clone_onto Linux system calls
+sys_error_message glibc's texts
+sys_exact_math_libc glibc's libm
+sys_format_float_libc glibc's printf
+sys_last_error Linux system calls
+sys_terminal_group Linux system calls
+sys_terminal_settings Linux system calls
+sys_thread Linux system calls
+sys_vdso_civil the vDSO
+syscall_noreturn Linux system calls
+syscall_raw Linux system calls
+syscall_six_registers Linux system calls
+syscall_struct_argument Linux system calls
+syscall_too_few_arguments Linux system calls
+syscall_too_many_arguments Linux system calls
+trace_backtrace backtraces
+trace_backtrace_chain backtraces

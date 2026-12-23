@@ -1,28 +1,29 @@
 // expect: exit 0
 // link: libc
 #include "1-primitives/atomic/atomic.hpp"
+#include "1-primitives/integers/i64.hpp"
 #include "3-system/error/errc.hpp"
 #include "5-collections/concurrent/mpmc_queue.hpp"
 
 #include <pthread.h>
 
 static constexpr int threads = 4;
-static constexpr long per_thread = 200000;
-static constexpr long total = threads * per_thread;
+static constexpr ca::i64 per_thread = 200000;
+static constexpr ca::i64 total = threads * per_thread;
 
-static ca::atomic<long> taken{0};
-static ca::atomic<long> sum{0};
+static ca::atomic<ca::i64> taken{0};
+static ca::atomic<ca::i64> sum{0};
 static unsigned char seen[total];
 
 struct work final {
-	ca::mpmc_queue<long>* _queue;
-	long _first;
+	ca::mpmc_queue<ca::i64>* _queue;
+	ca::i64 _first;
 };
 
 static auto produce(void* const argument) -> void* {
 
 	const work& job = *static_cast<const work*>(argument);
-	for (long i = job._first; i < job._first + per_thread; ++i) {
+	for (ca::i64 i = job._first; i < job._first + per_thread; ++i) {
 		while (!job._queue->try_push(i)) {
 		}
 	}
@@ -31,8 +32,8 @@ static auto produce(void* const argument) -> void* {
 
 static auto consume(void* const argument) -> void* {
 
-	auto& queue = *static_cast<ca::mpmc_queue<long>*>(argument);
-	long local = 0;
+	auto& queue = *static_cast<ca::mpmc_queue<ca::i64>*>(argument);
+	ca::i64 local = 0;
 	while (taken.load<ca::memory_order::relaxed>() < total) {
 		auto value = queue.try_pop();
 		if (!value)
@@ -64,7 +65,7 @@ auto main(void) -> int {
 	if (!one->cleanup() || one->capacity() != 0U)
 		return 6;
 
-	auto made = ca::mpmc_queue<long>::make(256U);
+	auto made = ca::mpmc_queue<ca::i64>::make(256U);
 	if (!made)
 		return 7;
 	pthread_t workers[threads * 2];
@@ -78,7 +79,7 @@ auto main(void) -> int {
 	}
 	for (pthread_t& worker : workers)
 		pthread_join(worker, nullptr);
-	for (long i = 0; i < total; ++i) {
+	for (ca::i64 i = 0; i < total; ++i) {
 		if (seen[i] != 1U)
 			return 9;
 	}

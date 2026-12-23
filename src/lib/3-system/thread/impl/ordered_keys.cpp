@@ -1,11 +1,16 @@
 #include "1-primitives/atomic/atomic.hpp"
+#include "1-primitives/config/platform.hpp"
 #include "2-vocabulary/error.hpp"
 #include "2-vocabulary/failure.hpp"
 #include "3-system/error/errc.hpp"
 #include "3-system/sync/mutex.hpp"
 #include "3-system/thread/impl/ordered_keys.hpp"
 
-#include <pthread.h>
+#if ca_platform(windows)
+#	include <windows.h>
+#else
+#	include <pthread.h>
+#endif
 
 
 static constexpr ca::usz KEYS = 32U;
@@ -20,7 +25,12 @@ struct ordered_key final { // ns-leak: ignore
 static ordered_key keys[KEYS]; // file-state: ignore
 static constinit ca::atomic<ca::usz> created{0U}; // file-state: ignore
 static constinit ca::mutex creating; // file-state: ignore
+#if ca_platform(windows)
+static DWORD dispatcher = FLS_OUT_OF_INDEXES; // file-state: ignore
+static constinit ca::atomic<bool> unloading{false}; // file-state: ignore
+#else
 static pthread_key_t dispatcher{}; // file-state: ignore
+#endif
 static constinit thread_local void* values[KEYS]{};
 static constinit thread_local bool armed = false;
 
@@ -52,13 +62,56 @@ static auto dispatch(void*) noexcept -> void {
 	}
 }
 
+#if ca_platform(windows)
+
+/* Fiber-local storage: its callback runs before any module's own thread-exit code, which may free
+   the thread_local values. */
+static auto WINAPI dispatch_unless_unloading(void* const value) noexcept -> void { // trailing-return: ignore
+	if (!unloading.load<ca::memory_order::acquire>())
+		dispatch(value);
+}
+
+/* At exit, and when the DLL ca is linked into unloads: FlsFree calls back for every thread, on this
+   one, and a callback left registered would outlive its code. */
+[[gnu::destructor]] static auto release_dispatcher(void) noexcept -> void {
+
+	unloading.store<ca::memory_order::release>(true);
+	if (dispatcher != FLS_OUT_OF_INDEXES)
+		::FlsFree(dispatcher);
+}
+
+static auto create_dispatcher(void) noexcept -> int {
+
+	dispatcher = ::FlsAlloc(&dispatch_unless_unloading);
+	return dispatcher != FLS_OUT_OF_INDEXES ? 0 : ca::errc::try_again.code();
+}
+
+static auto arm_dispatcher(void) noexcept -> int {
+
+	if (unloading.load<ca::memory_order::acquire>() || ::FlsSetValue(dispatcher, &armed) != 0)
+		return 0;
+	return ca::errc::out_of_memory.code();
+}
+
+#else
+
+static auto create_dispatcher(void) noexcept -> int {
+	return ::pthread_key_create(&dispatcher, &dispatch);
+}
+
+static auto arm_dispatcher(void) noexcept -> int {
+	return ::pthread_setspecific(dispatcher, &armed);
+}
+
+#endif
+
 [[nodiscard]] auto ca::sys::impl::create_ordered_key(void (* const on_exit)(void*), const ca::sys::exit_stage stage) noexcept -> ca::result<ca::usz> {
 
 	creating.lock();
 	const ca::usz count = created.load<ca::memory_order::relaxed>();
 	int code = count == KEYS ? ca::errc::try_again.code() : 0;
 	if (code == 0 && count == 0U)
-		code = ::pthread_key_create(&dispatcher, &dispatch);
+		code = create_dispatcher();
 	if (code == 0) {
 		keys[count] = ordered_key{on_exit, stage};
 		created.store<ca::memory_order::release>(count + 1U);
@@ -76,7 +129,7 @@ static auto dispatch(void*) noexcept -> void {
 	values[key] = value;
 	if (value == nullptr || armed)
 		return ca::result<void>{};
-	const int code = ::pthread_setspecific(dispatcher, &armed);
+	const int code = arm_dispatcher();
 	if (code != 0) [[unlikely]]
 		return ca::failure{ca::error{code}};
 	armed = true;

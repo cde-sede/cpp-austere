@@ -91,7 +91,10 @@ auto main(void) -> int {
 				const bool rb = ca::math::impl::round(high_end, 8, f, mode, b);
 				if (!ra || !rb || !same(a, out) || !same(b, out)) {
 					if (++wrong <= 10)
-						printf("precision %d mode %d: %a + %a +- %a decided %lx 2^%ld, ends %lx 2^%ld and %lx 2^%ld\n", p, m, q._hi, q._lo, rad, out._significand, out._exponent, a._significand, a._exponent, b._significand, b._exponent);
+						printf("precision %d mode %d: %a + %a +- %a decided %llx 2^%lld, ends %llx 2^%lld and %llx 2^%lld\n", p, m, q._hi, q._lo, rad,
+						static_cast<unsigned long long>(out._significand), static_cast<long long>(out._exponent),
+						static_cast<unsigned long long>(a._significand), static_cast<long long>(a._exponent),
+						static_cast<unsigned long long>(b._significand), static_cast<long long>(b._exponent));
 				}
 			}
 		}

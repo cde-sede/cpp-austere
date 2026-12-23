@@ -1,6 +1,10 @@
 #include "1-primitives/config/platform.hpp"
+#include "3-system/error/errc.hpp"
 #include "3-system/error/error_message.hpp"
 
+#if ca_platform(windows)
+#	include <stdlib.h>
+#endif
 #include <string.h>
 
 
@@ -145,6 +149,29 @@ static constexpr const char* MESSAGES[] = {
 	"Memory page has hardware error",
 };
 
+#elif ca_platform(windows)
+
+/* The codes past the C runtime's own table, with the texts Linux has. */
+static auto message_of(const int code) noexcept -> const char* {
+	switch (code) {
+		case ca::errc::symlink_loop.code():                 return "Too many levels of symbolic links";
+		case ca::errc::not_supported.code():                return "Operation not supported";
+		case ca::errc::address_family_not_supported.code(): return "Address family not supported by protocol";
+		case ca::errc::connection_refused.code():           return "Connection refused";
+		case ca::errc::address_in_use.code():               return "Address already in use";
+		case ca::errc::address_not_available.code():        return "Cannot assign requested address";
+		case ca::errc::connection_aborted.code():           return "Software caused connection abort";
+		case ca::errc::connection_reset.code():             return "Connection reset by peer";
+		case ca::errc::already_connected.code():            return "Transport endpoint is already connected";
+		case ca::errc::not_connected.code():                return "Transport endpoint is not connected";
+		case ca::errc::already_in_progress.code():          return "Operation already in progress";
+		case ca::errc::in_progress.code():                  return "Operation now in progress";
+		case ca::errc::timed_out.code():                    return "Connection timed out";
+		case ca::errc::not_recoverable.code():              return "State not recoverable";
+		default:                                            return code >= 0 && code < _sys_nerr ? _sys_errlist[code] : nullptr;
+	}
+}
+
 #endif
 
 [[nodiscard]] auto ca::sys::error_message(const ca::error error) noexcept -> ca::sv::str {
@@ -152,6 +179,8 @@ static constexpr const char* MESSAGES[] = {
 #if ca_platform(linux)
 	const int code = error.code();
 	const char* const text = code >= 0 && code < static_cast<int>(sizeof(MESSAGES) / sizeof(*MESSAGES)) ? MESSAGES[code] : nullptr;
+#elif ca_platform(windows)
+	const char* const text = message_of(error.code());
 #else
 	const char* const text = error.code() > 0 && error.code() < ::sys_nerr ? ::sys_errlist[error.code()] : nullptr;
 #endif

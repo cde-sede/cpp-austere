@@ -34,6 +34,16 @@ namespace ca {
 			inline constexpr int DIRECTORY = 0200000;
 			inline constexpr int NOFOLLOW  = 0400000;
 #	endif
+#elif ca_platform(windows)
+			inline constexpr int CREATE    = 0x100;
+			inline constexpr int EXCLUSIVE = 0x400;
+			inline constexpr int TRUNCATE  = 0x200;
+			inline constexpr int APPEND    = 0x8;
+			inline constexpr int NONBLOCK  = 0;
+			inline constexpr int SYNC      = 0;
+			inline constexpr int CLOEXEC   = 0x80;
+			inline constexpr int DIRECTORY = 0;
+			inline constexpr int NOFOLLOW  = 0;
 #else
 			inline constexpr int CREATE    = 0x200;
 			inline constexpr int EXCLUSIVE = 0x800;
@@ -298,7 +308,7 @@ namespace ca {
 
 				static constexpr int VALUE      = ca::fs::impl::DIRECTORY;
 				static constexpr int OPEN_VALUE = ca::fs::impl::DIRECTORY;
-				static constexpr bool SUPPORTED = true;
+				static constexpr bool SUPPORTED = OPEN_VALUE != 0;
 
 		}; // class directory_t
 
@@ -325,7 +335,7 @@ namespace ca {
 
 				static constexpr int VALUE      = ca::fs::impl::NOFOLLOW;
 				static constexpr int OPEN_VALUE = ca::fs::impl::NOFOLLOW;
-				static constexpr bool SUPPORTED = true;
+				static constexpr bool SUPPORTED = OPEN_VALUE != 0;
 
 		}; // class nofollow_t
 
@@ -352,7 +362,7 @@ namespace ca {
 
 				static constexpr int VALUE      = ca::fs::impl::SYNC;
 				static constexpr int OPEN_VALUE = ca::fs::impl::SYNC;
-				static constexpr bool SUPPORTED = true;
+				static constexpr bool SUPPORTED = OPEN_VALUE != 0;
 
 		}; // class sync_t
 
@@ -406,7 +416,7 @@ namespace ca {
 
 				static constexpr int VALUE      = ca::fs::impl::NONBLOCK;
 				static constexpr int OPEN_VALUE = ca::fs::impl::NONBLOCK;
-				static constexpr bool SUPPORTED = true;
+				static constexpr bool SUPPORTED = OPEN_VALUE != 0;
 
 		}; // class nonblock_t
 
