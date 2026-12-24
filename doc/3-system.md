@@ -5004,6 +5004,9 @@ Synchronization between threads, each over one or two futex words (`sys::futex_w
 | `ca::once` | call(f): f runs once among every caller; a failed `result<void>` lets the next call retry |
 | `ca::latch` | count_down, wait, try_wait, arrive_and_wait: a one-shot countdown |
 | `ca::semaphore` | acquire, try_acquire, acquire_until/acquire_for, release(n) |
+| `ca::stop_source` | request_stop, token: asks functions to end early; `ca::stop_token` is what they read, `requested()` |
+
+A stop token wakes nobody: a function that sleeps does so with a timeout, and reads its token in between. Threads and jobs (layer 6) hand one to every function that takes it.
 
 Deadlines are `sys::now(clock::monotonic)` nanoseconds; each `*_for` takes a duration in nanoseconds instead. A wait may come back without a notify, so `condition` loops on a predicate when given one.
 
@@ -5232,6 +5235,68 @@ auto release(ca::u32 n = 1U) noexcept -> void;
 ```
 
 Gives n permits back, waking up to n sleepers.
+
+## `sync/stop_source.hpp`
+
+### class `stop_source`
+
+```c++
+class stop_source final;
+```
+
+Asks the functions holding its tokens to end early: a flag, any thread sets it. Threads, jobs and their scopes have their own (request_stop()); this one is for other groups. Outlives its tokens. Trivially destructible, neither copyable nor movable.
+
+### function `stop_source::request_stop`
+
+```c++
+auto request_stop(void) noexcept -> bool;
+```
+
+Asks; whether this call was the first to.
+
+### function `stop_source::reset`
+
+```c++
+auto reset(void) noexcept -> void;
+```
+
+Not requested again, for a new group: no function holds a token by then.
+
+## `sync/stop_token.hpp`
+
+### class `stop_token`
+
+```c++
+class stop_token final;
+```
+
+How a function learns that it is asked to end early: it reads requested() now and then, and returns when true, with errc::canceled if its work is not done. Borrowed from a ca::stop_source, which outlives it; copied freely, one pointer. A function given to a thread or a job gets one when it takes a ca::stop_token. Nothing wakes a function that sleeps: it waits with a timeout and reads the token in between.
+
+### function `stop_token::stop_token`
+
+```c++
+constexpr stop_token(void) noexcept
+: _requested{nullptr};
+```
+
+Of no source: never requested.
+
+### function `stop_token::stop_token`
+
+```c++
+constexpr explicit stop_token(const ca::atomic<bool>& flag) noexcept
+: _requested{&flag};
+```
+
+Requested once flag is true, for a flag that is there already.
+
+### function `stop_token::requested`
+
+```c++
+[[nodiscard]] auto requested(void) const noexcept -> bool;
+```
+
+Whether the source was asked to stop; what the asking thread wrote before is visible then. One load.
 
 ## `syscall/`
 

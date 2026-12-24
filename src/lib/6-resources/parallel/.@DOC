@@ -1,0 +1,66 @@
+One computation shared between the threads of a pool: what to compute is said, not which thread does it.
+
+| Function | Does |
+|---|---|
+| `ca::parallel::for_each(pool, range, f)` | `f(element)` for every element |
+| `ca::parallel::for_range(pool, first, last, grain, f)` | `f(begin, end)` for parts of [first, last), grain indices at least |
+| `ca::parallel::reduce(pool, range, identity, fold, combine)` | one value from all the elements: `result<T>` |
+| `ca::parallel::invoke(pool, f, g, ...)` | different functions at once: a `result<ca::tuple<...>>` of what they return |
+
+```c++
+#include "ca/integers.hpp"
+#include "ca/parallel.hpp"
+#include "ca/thread_pool.hpp"
+
+auto main(void) -> int {
+	auto pool = ca::thread_pool<>::make(3U);
+	if (!pool)
+		return 1;
+
+	static int values[10000];
+	auto numbered = ca::parallel::for_range(*pool, 0U, 10000U, 1024U, [](const ca::usz begin, const ca::usz end) noexcept {
+		for (ca::usz i = begin; i < end; ++i)
+			values[i] = static_cast<int>(i);
+	});
+	auto doubled = ca::parallel::for_each(*pool, values, [](int& value) noexcept { value *= 2; });
+	if (!numbered || !doubled)
+		return 2;
+
+	auto sum = ca::parallel::reduce(*pool, values, ca::u64{0U},
+		[](const ca::u64 total, const int& value) noexcept { return total + static_cast<ca::u64>(value); },
+		[](const ca::u64 a, const ca::u64 b) noexcept { return a + b; });
+	if (!sum || *sum != 99990000U)
+		return 3;
+
+	auto both = ca::parallel::invoke(*pool,
+		[](void) noexcept { return values[1]; },
+		[](void) noexcept -> ca::result<char> { return 'c'; });
+	if (!both || both->get<0U>() != 2 || both->get<1U>() != 'c')
+		return 4;
+	return pool->cleanup() ? 0 : 5;
+}
+```
+
+The calling thread works too, and the call returns when everything is done, so the functions may
+borrow its variables. They run at the same time: what they write must not overlap.
+
+The pool is always an argument, there is none by default. `ca::threads::inlined` in its place runs
+everything in the calling thread.
+
+### Failures
+
+A function may return `result<void>` (or `result<T>` where it returns a T). The first failure, or trap,
+stops the handing out of parts; those under way finish, and the call fails with that error and its
+trace. When several fail, the earliest part's error wins.
+
+### Inside one another
+
+A call made by a job, or by a function of another call, uses the same pool without waiting for a
+free thread: what no thread has begun, the calling one does. That holds for a pool of one thread.
+
+### Grain
+
+Each thread takes the next part when it is done with one, so parts of uneven length balance. Without a
+grain there are up to eight parts per thread, however few the elements. A sleeping thread takes some
+microseconds to join in: for cheap elements, a grain worth about that much keeps small ranges in the
+calling thread.

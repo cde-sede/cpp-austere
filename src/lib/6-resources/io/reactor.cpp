@@ -2,6 +2,9 @@
 #include "1-primitives/debug/trap.hpp"
 #include "1-primitives/integers/u64.hpp"
 #include "1-primitives/utility/exchange.hpp"
+#include "2-vocabulary/executor/impl/work_access.hpp"
+#include "2-vocabulary/executor/is_executor.hpp"
+#include "2-vocabulary/executor/work.hpp"
 #include "2-vocabulary/failure.hpp"
 #include "3-system/error/errc.hpp"
 #include "3-system/file/close.hpp"
@@ -24,6 +27,7 @@
 static_assert(ca::io::interest::readable == ca::sys::epoll_events::readable);
 static_assert(ca::io::interest::writable == ca::sys::epoll_events::writable);
 static_assert(ca::io::interest::edge == ca::sys::epoll_events::edge);
+static_assert(ca::is_executor<ca::io::reactor>);
 
 namespace {
 
@@ -86,12 +90,11 @@ ca::io::reactor::reactor(self&& other) noexcept
 		return ca::result<void>{};
 	if (_watched != 0U || _scheduled != 0U) [[unlikely]]
 		return ca::failure{ca::errc::busy};
-	ca::io::impl::task_node* abandoned = _posted.exchange(nullptr);
+	ca::work* abandoned = _posted.exchange(nullptr);
 	while (abandoned != nullptr) {
-		ca::io::impl::task_node* const next = abandoned->_next;
-		abandoned->_next = nullptr;
-		abandoned->_queued.store<ca::memory_order::release>(false);
-		abandoned = next;
+		ca::work& t = *abandoned;
+		abandoned = ca::impl::work_access::next(t);
+		t.cancel();
 	}
 	const auto wake = ca::sys::close(ca::exchange(_wake, -1));
 	const auto epoll = ca::sys::close(ca::exchange(_epoll, -1));
@@ -277,13 +280,13 @@ auto ca::io::reactor::_remove(ca::io::impl::timer_node& t) noexcept -> void {
 
 // -- THREADS ----------------------------------------------------------------
 
-[[nodiscard]] auto ca::io::reactor::post(ca::io::impl::task_node& t) noexcept -> ca::result<void> {
+[[nodiscard]] auto ca::io::reactor::post(ca::work& t) noexcept -> ca::result<void> {
 
-	if (t._queued.exchange<ca::memory_order::acq_rel>(true))
+	if (!t.mark_posted())
 		return ca::result<void>{};
-	ca::io::impl::task_node* head = _posted.load<ca::memory_order::relaxed>();
+	ca::work* head = _posted.load<ca::memory_order::relaxed>();
 	do
-		t._next = head;
+		ca::impl::work_access::next(t) = head;
 	while (!_posted.compare_exchange_weak(head, &t));
 	return this->_signal();
 }
@@ -312,21 +315,20 @@ auto ca::io::reactor::stop(void) noexcept -> void {
 
 	if (_posted.load<ca::memory_order::relaxed>() == nullptr)
 		return 0U;
-	ca::io::impl::task_node* stack = _posted.exchange(nullptr);
-	ca::io::impl::task_node* ordered = nullptr;
+	ca::work* stack = _posted.exchange(nullptr);
+	ca::work* ordered = nullptr;
 	while (stack != nullptr) {
-		ca::io::impl::task_node* const next = stack->_next;
-		stack->_next = ordered;
-		     ordered = stack;
-		       stack = next;
+		ca::work*& link = ca::impl::work_access::next(*stack);
+		ca::work* const next = link;
+		   link = ordered;
+		ordered = stack;
+		  stack = next;
 	}
 	ca::usz ran = 0U;
 	while (ordered != nullptr) {
-		ca::io::impl::task_node& t = *ordered;
-		ordered = t._next;
-		t._next = nullptr;
-		t._queued.store<ca::memory_order::release>(false);
-		t._dispatch(t, *this);
+		ca::work& t = *ordered;
+		ordered = ca::impl::work_access::next(t);
+		ca::impl::work_access::run(t, this);
 		++ran;
 	}
 	return ran;

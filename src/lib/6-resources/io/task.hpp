@@ -1,6 +1,7 @@
 #ifndef ca_resources_io_task_hpp
 #define ca_resources_io_task_hpp
 
+#include "2-vocabulary/executor/work.hpp"
 #include "6-resources/io/impl/task_node.hpp"
 #include "6-resources/io/reactor.hpp"
 
@@ -21,7 +22,8 @@ namespace ca {
 		   reactor::post queues it and the reactor's thread calls Self's public
 		   on_posted(ca::io::reactor&), no longer posted by then, so it may be posted again. The
 		   way other threads reach a reactor's watchers and timers. A copy of a task is not posted;
-		   a posted one stays alive until it has run. */
+		   a posted one stays alive until it has run. Work that does not need the reactor is a
+		   ca::work_item, which any executor takes. */
 		template <typename Self> // final: ignore
 		class task : public ca::io::impl::task_node {
 
@@ -53,8 +55,9 @@ namespace ca {
 
 				// -- private methods ----------------------------------------
 
-				static auto _dispatch_to(ca::io::impl::task_node& node, ca::io::reactor& r) noexcept -> void {
-					static_cast<Self&>(static_cast<self&>(node)).on_posted(r);
+				static auto _dispatch_to(ca::work& item, void* const executor, const bool canceled) noexcept -> void {
+					if (!canceled)
+						static_cast<Self&>(static_cast<self&>(item)).on_posted(*static_cast<ca::io::reactor*>(executor));
 				}
 
 		}; // class task

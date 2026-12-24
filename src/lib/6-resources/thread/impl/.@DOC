@@ -1,4 +1,18 @@
 What `ca::thread<R>` shares with its owner: `thread_packet<R>`, the outcome, its trace and the latch
 that opens when both are written, and `thread_task<F, R>`, the packet with the callable, whose
 `run` is the thread's entry. One block from the owner's allocator, allocated and freed by the
-owner's side, so the allocator is never used from the new thread.
+owner's side (`take_outcome`), so the allocator is never used from the new thread.
+
+A pool's job is the same block with a `job_packet<R>` for packet: a `ca::work` the pool queues, whose
+dispatch calls `run`, or `refuse` when the job is canceled. `pool_core` is the part of the pool that
+knows no allocator: a `work_queue` under a mutex, the condition its threads sleep on, and the threads.
+A worker joining a job takes it out of the queue if it is still there (`help`) and runs it with no
+recovery point around, so its traps and asks never reach the contexts of the job that joins.
+`pool_core::here()` is a core without threads, which runs a work the same way in the thread that posts
+it: `ca::threads::inlined` is a pool over it.
+
+`is_task` is the rule for what a function is called with, nothing or a `ca::stop_token`; the packet
+points to the `ca::stop_source` behind that token, its own or its scope's. `worker_call.hpp` has the
+three functions of a `ca::worker`: building its T, calling a function with it, ending it. The last is
+a job prepared with the worker, so `cleanup()` allocates nothing, and run by `pool_core::close` after
+all others.

@@ -6,6 +6,7 @@
 #include "3-system/sync/latch.hpp"
 #include "3-system/sync/once.hpp"
 #include "3-system/sync/semaphore.hpp"
+#include "3-system/sync/stop_source.hpp"
 #include "4-lifecycle/sync/guarded.hpp"
 
 #endif // ca_include_sync_hpp

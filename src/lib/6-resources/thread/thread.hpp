@@ -12,7 +12,6 @@
 #include "1-primitives/memory/destroy_at.hpp"
 #include "1-primitives/memory/is_trivially_relocatable.hpp"
 #include "1-primitives/traits/decay.hpp"
-#include "1-primitives/traits/is_invocable.hpp"
 #include "1-primitives/traits/is_reference.hpp"
 #include "1-primitives/traits/is_same.hpp"
 #include "1-primitives/utility/exchange.hpp"
@@ -23,14 +22,15 @@
 #include "2-vocabulary/impl/access.hpp"
 #include "2-vocabulary/result.hpp"
 #include "3-system/error/errc.hpp"
+#include "3-system/sync/stop_source.hpp"
 #include "3-system/thread/thread.hpp"
 #include "3-system/time/impl/deadline_after.hpp"
-#include "3-system/trace/import.hpp"
 #include "4-lifecycle/is_cleanable.hpp"
-#include "4-lifecycle/memory/allocation.hpp"
 #include "4-lifecycle/memory/heap.hpp"
 #include "4-lifecycle/memory/is_allocator.hpp"
 #include "4-lifecycle/memory/is_stateless_allocator.hpp"
+#include "6-resources/thread/impl/is_task.hpp"
+#include "6-resources/thread/impl/take_outcome.hpp"
 #include "6-resources/thread/impl/thread_packet.hpp"
 #include "6-resources/thread/impl/thread_task.hpp"
 
@@ -127,36 +127,21 @@ namespace ca {
 			: _thread{ca::move(other._thread)}, _packet{ca::exchange(other._packet, nullptr)}, _allocator{other._allocator} {
 			}
 
-			/* @DOC Starts function(), copied or moved into a block from allocator, in a new thread
+			/* @DOC Starts function(), or function(ca::stop_token) for one taking the token
+			   request_stop() sets, copied or moved into a block from allocator, in a new thread
 			   with stack_size bytes of stack. The block is freed by this side, never by the thread:
 			   allocator need not be thread-safe. On failure (the allocation, sys::thread::make)
 			   function has been destroyed: resources needing cleanup() are better captured by
 			   reference than moved in. */
 			template <typename F>
-			requires ca::is_invocable<ca::decay<F>&>
+			requires ca::impl::is_task<ca::decay<F>>
 			[[nodiscard]] static auto make_in(const A& allocator, F&& function, const ca::usz stack_size = DEFAULT_STACK_SIZE) noexcept -> ca::result<self> {
-
-				using function_type = ca::decay<F>;
-				using task          = ca::impl::thread_task<function_type, R>;
-				static_assert(!ca::is_reference<ca::invoke_result<function_type&>>, "ca::thread: the function returns a reference; return a value or a pointer");
-				static_assert(ca::is_same<ca::impl::thread_value<function_type>, R>, "ca::thread<R>: the function returns neither R nor result<R>");
-
-				auto block = allocator.allocate(sizeof(task), alignof(task));
-				if (!block) [[unlikely]]
-					return block.propagate();
-				task* const started = ca::construct_at(static_cast<task*>(block->data()), ca::forward<F>(function));
-				auto thread = ca::sys::thread::make(&task::run, started, stack_size);
-				if (!thread) [[unlikely]] {
-					ca::destroy_at(&started->_function());
-					self::_free(allocator, started);
-					return thread.propagate();
-				}
-				return self{ca::move(*thread), started, allocator};
+				return self::_make(allocator, ca::forward<F>(function), stack_size, nullptr);
 			}
 
 			/* @DOC make_in over A{}. */
 			template <typename F>
-			requires ca::is_stateless_allocator<A> && ca::is_invocable<ca::decay<F>&>
+			requires ca::is_stateless_allocator<A> && ca::impl::is_task<ca::decay<F>>
 			[[nodiscard]] static auto make(F&& function, const ca::usz stack_size = DEFAULT_STACK_SIZE) noexcept -> ca::result<self> {
 				return self::make_in(A{}, ca::forward<F>(function), stack_size);
 			}
@@ -199,6 +184,13 @@ namespace ca {
 
 
 			// -- methods ----------------------------------------------------
+
+			/* @DOC Asks its function to end early, through the ca::stop_token it takes; one that takes
+			   none goes on. Does not wait: join() after. Whether this was the first request; false
+			   when not live. */
+			auto request_stop(void) noexcept -> bool {
+				return _packet != nullptr && _packet->_stop->request_stop();
+			}
 
 			/* @DOC Waits for the thread's end, its thread_local destructors included, and returns
 			   what it returned, or the error it failed with, whose trace becomes the calling
@@ -252,12 +244,27 @@ namespace ca {
 
 			// -- private methods --------------------------------------------
 
-			static auto _free(const A& allocator, packet* const shared) noexcept -> void {
+			/* @DOC make_in, the function's token of stop, a scope's, unless nullptr. */
+			template <typename F>
+			[[nodiscard]] static auto _make(const A& allocator, F&& function, const ca::usz stack_size, ca::stop_source* const stop) noexcept -> ca::result<self> {
 
-				const ca::usz size = shared->_size;
-				const ca::usz alignment = shared->_alignment;
-				ca::destroy_at(shared);
-				allocator.deallocate(ca::allocation{shared, size}, alignment);
+				using function_type = ca::decay<F>;
+				using task          = ca::impl::thread_task<function_type, R>;
+				static_assert(!ca::is_reference<ca::impl::task_result<function_type>>, "ca::thread: the function returns a reference; return a value or a pointer");
+				static_assert(ca::is_same<ca::impl::thread_value<function_type>, R>, "ca::thread<R>: the function returns neither R nor result<R>");
+
+				auto block = allocator.allocate(sizeof(task), alignof(task));
+				if (!block) [[unlikely]]
+					return block.propagate();
+				task* const started = ca::construct_at(static_cast<task*>(block->data()), ca::forward<F>(function));
+				started->share_stop(stop);
+				auto thread = ca::sys::thread::make(&task::run, started, stack_size);
+				if (!thread) [[unlikely]] {
+					ca::destroy_at(&started->_function());
+					ca::impl::free_packet(allocator, started);
+					return thread.propagate();
+				}
+				return self{ca::move(*thread), started, allocator};
 			}
 
 			/* @DOC join(); traced false leaves the calling thread's trace alone, the error then
@@ -270,11 +277,7 @@ namespace ca {
 				const auto joined = _thread.join();
 				if (!joined) [[unlikely]]
 					return joined.propagate();
-				ca::result<R> outcome{ca::move(shared->_outcome)};
-				if (!outcome) [[unlikely]]
-					outcome = ca::failure{traced ? ca::trace::import(shared->_trace.record()) : ca::error{outcome.error().code()}};
-				self::_free(_allocator, shared);
-				return outcome;
+				return ca::impl::take_outcome<R>(_allocator, shared, traced);
 			}
 
 	}; // class thread

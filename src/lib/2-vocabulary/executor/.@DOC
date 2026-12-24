@@ -1,0 +1,79 @@
+The executor contract: somewhere to run work, whatever runs it.
+
+| Piece | Is |
+|---|---|
+| `is_executor` | the concept: `post(ca::work&) -> result<void>`, from any thread |
+| `work` | what is posted: an intrusive node, so posting allocates nothing |
+| `work_item<Self>` | the base to derive: calls Self's `on_run()`, or `on_canceled()` when it has one |
+
+`ca::io::reactor` and `ca::thread_pool` (layer 6) are executors. Code that only needs its work run
+takes any of them:
+
+```c++
+#include "ca/atomic.hpp"
+#include "ca/executor.hpp"
+#include "ca/reactor.hpp"
+#include "ca/result.hpp"
+#include "ca/thread_pool.hpp"
+
+struct greeting final : ca::work_item<greeting> {
+	ca::atomic<int> runs{0};
+
+	auto on_run(void) noexcept -> void {
+		runs.fetch_add(1);
+	}
+};
+
+template <ca::is_executor E>
+[[nodiscard]] static auto greet(E& executor, greeting& g) noexcept -> ca::result<void> {
+	return executor.post(g);
+}
+
+auto main(void) -> int {
+	greeting g{};
+	auto reactor = ca::io::reactor::make();
+	if (!reactor || !greet(*reactor, g) || !reactor->run() || g.runs.load() != 1)
+		return 1;
+	auto pool = ca::thread_pool<>::make(2U);
+	if (!pool || !greet(*pool, g) || !pool->cleanup() || g.runs.load() != 2)
+		return 2;
+	return reactor->cleanup() ? 0 : 3;
+}
+```
+
+The work belongs to whoever posts it and stays alive, in place, until it runs. By then it is no
+longer posted, so `on_run` may post it again or destroy it.
+
+### Writing one
+
+An executor calls `mark_posted()` (false: already posted, nothing to do), keeps the address, and
+later calls `run()` or `cancel()`, once. The simplest runs the work at once:
+
+```c++
+#include "ca/executor.hpp"
+#include "ca/result.hpp"
+
+struct immediate final {
+	auto post(ca::work& item) noexcept -> ca::result<void> {
+		if (item.mark_posted())
+			item.run();
+		return {};
+	}
+};
+
+static_assert(ca::is_executor<immediate>);
+
+struct step final : ca::work_item<step> {
+	int runs{0};
+
+	auto on_run(void) noexcept -> void {
+		++runs;
+	}
+};
+
+auto main(void) -> int {
+	immediate executor{};
+	step s{};
+	return executor.post(s) && s.runs == 1 && !s.is_posted() ? 0 : 1;
+}
+```

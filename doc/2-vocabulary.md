@@ -7,11 +7,13 @@ Layer 2: the value types every signature in ca is written with. Nothing here all
 | Area | Types |
 |---|---|
 | errors | `error`, `ok`, `failure`, `fail`, `result<T, E>` |
+| several values | `tuple<Ts...>`, read with `get<I>()` |
 | absence | `optional<T>`, `nullopt`, `realized<T>`, the `uncertain` protocol |
 | views | `span<T>` (memory), `borrowed_slice<T>` (sequences), `sv::` (text) |
 | flags | `option_set`, `is_option`, `inverted`: compile-time option algebra |
 | text | `ca::unicode`: decoding, validation, transcoding, character properties |
 | I/O contracts | `io::is_writer`, `io::is_reader` and their buffered forms |
+| executors | `is_executor`, `work`, `work_item<Self>`: where work is posted, and what is |
 
 ### Errors as values
 
@@ -958,6 +960,37 @@ The same memory as bytes.
 
 The same memory as writable bytes.
 
+## `tuple.hpp`
+
+### class `tuple`
+
+```c++
+template <typename... Ts>
+class tuple;
+```
+
+One value of each of Ts, in place, read with get\<I>(): what a function returning several things of different types returns when they need no names. It owns nothing itself: elements that need cleanup() get it one by one. No structured bindings, which would take definitions in std.
+
+### variable `tuple::?`
+
+```c++
+template <ca::usz I>
+requires (I <= sizeof...(Rest))
+using element = typename ca::impl::tuple_element_of<I, First, Rest...>::type;
+```
+
+The type of element I.
+
+### variable `tuple::?`
+
+```c++
+template <ca::usz I>
+requires (I <= sizeof...(Rest))
+[[nodiscard]] constexpr auto get(void) & noexcept -> element<I>&;
+```
+
+Element I.
+
 ## `uncertain.hpp`
 
 ### class `uncertain`
@@ -1020,6 +1053,197 @@ constexpr auto realize_or(Args&&... fallback) const& noexcept -> ca::realized<T>
 ```
 
 The realized value, or one built from fallback. No check needed.
+
+## `executor/`
+
+The executor contract: somewhere to run work, whatever runs it.
+
+| Piece | Is |
+|---|---|
+| `is_executor` | the concept: `post(ca::work&) -> result<void>`, from any thread |
+| `work` | what is posted: an intrusive node, so posting allocates nothing |
+| `work_item<Self>` | the base to derive: calls Self's `on_run()`, or `on_canceled()` when it has one |
+
+`ca::io::reactor` and `ca::thread_pool` (layer 6) are executors. Code that only needs its work run takes any of them:
+
+```c++
+#include "ca/atomic.hpp"
+#include "ca/executor.hpp"
+#include "ca/reactor.hpp"
+#include "ca/result.hpp"
+#include "ca/thread_pool.hpp"
+
+struct greeting final : ca::work_item<greeting> {
+	ca::atomic<int> runs{0};
+
+	auto on_run(void) noexcept -> void {
+		runs.fetch_add(1);
+	}
+};
+
+template <ca::is_executor E>
+[[nodiscard]] static auto greet(E& executor, greeting& g) noexcept -> ca::result<void> {
+	return executor.post(g);
+}
+
+auto main(void) -> int {
+	greeting g{};
+	auto reactor = ca::io::reactor::make();
+	if (!reactor || !greet(*reactor, g) || !reactor->run() || g.runs.load() != 1)
+		return 1;
+	auto pool = ca::thread_pool<>::make(2U);
+	if (!pool || !greet(*pool, g) || !pool->cleanup() || g.runs.load() != 2)
+		return 2;
+	return reactor->cleanup() ? 0 : 3;
+}
+```
+
+The work belongs to whoever posts it and stays alive, in place, until it runs. By then it is no longer posted, so `on_run` may post it again or destroy it.
+
+### Writing one
+
+An executor calls `mark_posted()` (false: already posted, nothing to do), keeps the address, and later calls `run()` or `cancel()`, once. The simplest runs the work at once:
+
+```c++
+#include "ca/executor.hpp"
+#include "ca/result.hpp"
+
+struct immediate final {
+	auto post(ca::work& item) noexcept -> ca::result<void> {
+		if (item.mark_posted())
+			item.run();
+		return {};
+	}
+};
+
+static_assert(ca::is_executor<immediate>);
+
+struct step final : ca::work_item<step> {
+	int runs{0};
+
+	auto on_run(void) noexcept -> void {
+		++runs;
+	}
+};
+
+auto main(void) -> int {
+	immediate executor{};
+	step s{};
+	return executor.post(s) && s.runs == 1 && !s.is_posted() ? 0 : 1;
+}
+```
+
+## `executor/is_executor.hpp`
+
+### concept `is_executor`
+
+```c++
+template <typename E>
+concept is_executor = requires (E& executor, ca::work& item) {
+    { executor.post(item) } -> ca::is_same<ca::result<void>>;
+};
+```
+
+Somewhere to run work: post(item), from any thread, has item run once, later, on a thread of the executor, and returns without waiting for it. Work already posted is not posted a second time, and that succeeds. Allocates nothing. On which thread, in which order and beside what else it runs is the executor's to say: ca::io::reactor (its own thread, in order), ca::thread_pool (any of its threads, several at once).
+
+## `executor/work.hpp`
+
+### class `work`
+
+```c++
+class work;
+```
+
+Something an executor (ca::is_executor) can run: how to run it, whether it is posted, and the links of the queue it waits in, so that posting allocates nothing. Derive ca::work_item\<Self> to write one. It stays alive, in place, while posted. A copy is not posted, and assigning one leaves both as they were. mark_posted, run and cancel are for executors: mark_posted, then once, on one thread, either run or cancel.
+
+### alias `work::dispatch_type`
+
+```c++
+using dispatch_type = void (*)(self&, void* executor, bool canceled) noexcept;
+```
+
+Runs the work, or tells it that it was dropped when canceled. executor is what the executor gave with it, nullptr from run() and cancel().
+
+### function `work::is_posted`
+
+```c++
+[[nodiscard]] auto is_posted(void) const noexcept -> bool;
+```
+
+Whether it is posted and has not started running. Any thread may ask; the answer may be stale by the time it is used.
+
+### function `work::mark_posted`
+
+```c++
+[[nodiscard]] auto mark_posted(void) noexcept -> bool;
+```
+
+Marks it posted; false when it was already, and is then not to be queued again.
+
+### function `work::run`
+
+```c++
+auto run(void) noexcept -> void;
+```
+
+Runs it, no longer posted by then: it may post itself again, or be destroyed.
+
+### function `work::cancel`
+
+```c++
+auto cancel(void) noexcept -> void;
+```
+
+Tells it that it will not run, no longer posted by then.
+
+## `executor/work_item.hpp`
+
+### class `work_item`
+
+```c++
+template <typename Self>
+class work_item : public ca::work;
+```
+
+Base of work any executor runs, Self deriving from work_item\<Self>: Self's public on_run() is called on a thread of the executor it was posted to. A Self with a public on_canceled() has it called instead when the executor drops the work. Neither touches Self after it destroyed itself.
+
+## `executor/impl/`
+
+`work_access`: the links of a `ca::work`, taking its post back, and running it with the executor as an argument, for the executors of layer 6. The reactor uses one link for its lock-free stack, the thread pool both for a queue it can take work out of.
+
+## `executor/impl/work_access.hpp`
+
+### struct `impl::work_access`
+
+```c++
+struct work_access final;
+```
+
+The parts of a ca::work only ca's own executors touch.
+
+### function `impl::work_access::next`
+
+```c++
+[[nodiscard]] static auto next(ca::work& item) noexcept -> ca::work*&;
+```
+
+The links, the executor's to use from mark_posted until the work runs.
+
+### function `impl::work_access::withdraw`
+
+```c++
+static auto withdraw(ca::work& item) noexcept -> void;
+```
+
+No longer posted, its functions not called.
+
+### function `impl::work_access::run`
+
+```c++
+static auto run(ca::work& item, void* const executor) noexcept -> void;
+```
+
+item.run(), executor given to it.
 
 ## `impl/`
 

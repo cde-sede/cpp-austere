@@ -4,7 +4,8 @@ Layer 6: objects backed by the operating system, and the services a program uses
 |---|---|
 | `fs/` | `fs::descriptor`: an owned file descriptor with typed, compile-time-checked flags |
 | `io/` | buffered `io::writer`, `io::reader`, `io::stream` over descriptors; `io::out()`, `io::err()`, `io::in()`; `io::reactor` and what runs on it: watchers, timers, tasks, `io::signal_watcher`, `io::file_watcher`, `io::async` coroutines |
-| `thread/` | `ca::thread<R>`, `ca::threads::start`, `ca::threads::scope`: threads whose results, errors and traps come back on join |
+| `thread/` | `ca::thread<R>`, `ca::threads::start`, `ca::threads::scope`: threads whose results, errors and traps come back on join; `ca::thread_pool`: the same for jobs on threads kept; `ca::worker<T>`: a thread that owns a value; stop tokens, launchers |
+| `parallel/` | `ca::parallel::for_each`, `for_range`, `reduce`, `invoke`: one computation on the threads of a pool |
 | `process/` | `process::command`, `process::child`: programs run as child processes, their streams, output and end |
 | `tls/` | `tls::openssl`: the host's libcrypto as the cryptography of `ca::tls` |
 | `print/` | `ca::print`, `ca::printf`, `ca::flush`, `ca::print_trace` |

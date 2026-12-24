@@ -1,0 +1,3 @@
+`work_access`: the links of a `ca::work`, taking its post back, and running it with the executor as an argument, for the
+executors of layer 6. The reactor uses one link for its lock-free stack, the thread pool both for
+a queue it can take work out of.

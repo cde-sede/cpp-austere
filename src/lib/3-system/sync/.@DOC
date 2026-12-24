@@ -9,6 +9,10 @@ Nothing here fails except a timed wait, with `errc::timed_out`, as I/O fails.
 | `ca::once` | call(f): f runs once among every caller; a failed `result<void>` lets the next call retry |
 | `ca::latch` | count_down, wait, try_wait, arrive_and_wait: a one-shot countdown |
 | `ca::semaphore` | acquire, try_acquire, acquire_until/acquire_for, release(n) |
+| `ca::stop_source` | request_stop, token: asks functions to end early; `ca::stop_token` is what they read, `requested()` |
+
+A stop token wakes nobody: a function that sleeps does so with a timeout, and reads its token in
+between. Threads and jobs (layer 6) hand one to every function that takes it.
 
 Deadlines are `sys::now(clock::monotonic)` nanoseconds; each `*_for` takes a duration in
 nanoseconds instead. A wait may come back without a notify, so `condition` loops on a

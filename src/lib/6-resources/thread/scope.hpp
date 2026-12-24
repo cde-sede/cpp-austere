@@ -25,16 +25,25 @@ namespace ca {
 
 				using self = ca::impl::scope_access;
 
-				/* @DOC Joins the threads of scope, the calling thread's trace left alone. */
-				template <typename A>
-				static auto join_untraced(ca::thread_scope<A>& scope) noexcept -> void {
+				/* @DOC Asks the threads of scope, a ca::thread_scope, or the jobs of a ca::job_scope,
+				   to stop and joins them, the calling thread's trace left alone. */
+				template <typename S>
+				static auto abandon(S& scope) noexcept -> void {
+
+					scope.request_stop();
 					static_cast<void>(scope._join(false));
+				}
+
+				/* @DOC The empty S, a ca::job_scope, of a pool. */
+				template <typename S, typename... Args>
+				[[nodiscard]] static auto make(const Args&... args) noexcept -> S {
+					return S{args...};
 				}
 
 		}; // struct scope_access
 
-		template <typename A, typename F>
-		[[nodiscard]] auto run_scope(ca::thread_scope<A>& scope, F& body) noexcept -> ca::result<void> {
+		template <typename S, typename F>
+		[[nodiscard]] auto run_scope(S& scope, F& body) noexcept -> ca::result<void> {
 
 			ca::result<void> joined{};
 			const auto ran = ca::with(
@@ -43,7 +52,7 @@ namespace ca {
 				},
 				[&scope, &joined](const ca::error* const error) noexcept -> void {
 					if (error != nullptr)
-						ca::impl::scope_access::join_untraced(scope);
+						ca::impl::scope_access::abandon(scope);
 					else
 						joined = scope.join();
 				});
@@ -64,8 +73,9 @@ namespace ca {
 		   started, whatever ended it: nothing the threads use needs to outlive this call. body
 		   returns void or result<void>. Fails with body's error, or the error of a trap in it, else
 		   with the first thread's failure. The threads may borrow what lives outside body, not
-		   body's own variables: those are gone while the join waits. A thread waiting for something
-		   body would have done waits for ever when body failed before. */
+		   body's own variables: those are gone while the join waits. A failure, of body or of a
+		   thread, asks the threads taking a ca::stop_token to stop; one that takes none and waits
+		   for something body would have done waits for ever when body failed before. */
 		template <typename F>
 		requires ca::is_invocable<F&, ca::thread_scope<>&>
 		[[nodiscard]] auto scope(F&& body) noexcept -> ca::result<void> {

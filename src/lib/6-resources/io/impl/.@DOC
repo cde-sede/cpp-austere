@@ -5,7 +5,7 @@ templates so `io::reactor` is one non-template class.
 |---|---|---|
 | `watch_node` | dispatch function, owning reactor, descriptor, interest | `io::watcher<Self>`; its address is the epoll word |
 | `timer_node` | dispatch function, owning reactor, deadline, scheduling sequence, pairing-heap links (first child, next sibling, previous sibling or parent) | `io::timer<Self>` |
-| `task_node` | dispatch function, link in the posted stack, an atomic posted flag | `io::task<Self>` |
+| `task_node` | a `ca::work` (layer 2): dispatch function, links, an atomic posted flag; only a reactor takes it | `io::task<Self>` |
 | `signal_source` | a `watch_node`, its signalfd, the signals it blocked | `io::signal_watcher<Self>` |
 | `file_source` | a `watch_node`, its inotify descriptor | `io::file_watcher<Self>` |
 | `async_wait` | a `watch_node` and a `timer_node`, the coroutine to resume, the outcome | `io::ready`, `io::sleep_for`, `io::sleep_until`; lives in the awaiting frame |
