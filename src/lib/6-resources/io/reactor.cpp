@@ -370,8 +370,8 @@ auto ca::io::reactor::stop(void) noexcept -> void {
 		_batch_at = i + 1U;
 		const ca::sys::epoll_event event = _batch[i];
 		if (event.data() == WAKE) {
-			_woken.store(false);
 			(void)ca::sys::eventfd_read(_wake);
+			(void)_woken.exchange(false);
 			continue;
 		}
 		if (event.data() == 0U)
