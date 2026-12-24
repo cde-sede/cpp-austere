@@ -59,6 +59,7 @@ namespace ca {
 		inline constexpr ca::error not_implemented{38};
 		inline constexpr ca::error timed_out{110};
 		inline constexpr ca::error not_recoverable{131};
+		inline constexpr ca::error protocol_error{71};
 #elif ca_platform(windows)
 		inline constexpr ca::error try_again{11};
 		inline constexpr ca::error name_too_long{38};
@@ -78,6 +79,7 @@ namespace ca {
 		inline constexpr ca::error not_implemented{40};
 		inline constexpr ca::error timed_out{138};
 		inline constexpr ca::error not_recoverable{127};
+		inline constexpr ca::error protocol_error{134};
 #else
 		inline constexpr ca::error try_again{35};
 		inline constexpr ca::error name_too_long{63};
@@ -97,6 +99,7 @@ namespace ca {
 		inline constexpr ca::error not_implemented{78};
 		inline constexpr ca::error timed_out{60};
 		inline constexpr ca::error not_recoverable{104};
+		inline constexpr ca::error protocol_error{100};
 #endif
 
 	} // namespace errc

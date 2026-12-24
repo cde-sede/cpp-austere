@@ -4,9 +4,13 @@
 #define ca_include_http_hpp
 
 #include "5-collections/http/date.hpp"
+#include "5-collections/http/h1_client_engine.hpp"
 #include "5-collections/http/h1_engine.hpp"
 #include "5-collections/http/h2_engine.hpp"
 #include "5-collections/http/status_of.hpp"
+#include "7-services/http/buffered_call.hpp"
+#include "7-services/http/client.hpp"
+#include "7-services/http/fetch.hpp"
 #include "7-services/http/serve.hpp"
 
 #endif // ca_include_http_hpp

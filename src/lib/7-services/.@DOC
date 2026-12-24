@@ -4,7 +4,7 @@ sockets and no protocol.
 
 | Folder | Contents |
 |---|---|
-| `http/` | `http::serve`, `http::make_simple`, `http::server`: HTTP servers |
+| `http/` | `http::serve`, `http::make_simple`, `http::server`: HTTP servers; `http::fetch`, `http::client`: HTTP clients |
 
 ```c++
 #include "ca/make_simple.hpp"

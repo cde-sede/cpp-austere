@@ -168,6 +168,7 @@ static auto message_of(const int code) noexcept -> const char* {
 		case ca::errc::in_progress.code():                  return "Operation now in progress";
 		case ca::errc::timed_out.code():                    return "Connection timed out";
 		case ca::errc::not_recoverable.code():              return "State not recoverable";
+		case ca::errc::protocol_error.code():               return "Protocol error";
 		default:                                            return code >= 0 && code < _sys_nerr ? _sys_errlist[code] : nullptr;
 	}
 }

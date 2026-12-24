@@ -1,4 +1,5 @@
-The untyped half of `http::server`, compiled once for every handler and allocator.
+The untyped halves of `http::server` and `http::client`, compiled once for every handler and
+allocator.
 
 | File | Holds |
 |---|---|
@@ -7,6 +8,10 @@ The untyped half of `http::server`, compiled once for every handler and allocato
 | `service_table` | the calls into the types of a `server<H, A>` |
 | `context_of` | the context a handler is built from |
 | `default_options` | the options of a server given none |
+| `client_core` | the table of a client's connections, which of them a call gets, their memory |
+| `client_connection` | a socket to a server, its engine, its timer and the call it carries |
+| `call_table` | the calls into the types of a `client<H, A>` |
+| `default_client_options` | the options of a client, and of a `fetch`, given none |
 
 A connection does everything in one loop, `_advance`: settle what the handler left to do, take the
 engine's next event, send what is out, until nothing moves. Handlers are only called from it, and a
@@ -15,3 +20,8 @@ connection is only freed at its end, so a callback may call anything on its exch
 Closing takes two steps, for a socket closed with input unread makes the kernel reset the connection
 and drop what the peer had not read yet: the sending side is shut first, and input dropped until the
 peer closes or `linger_timeout` passes.
+
+A client's connection works the same way, from its own `_advance`. A call has a block of its own, apart
+from the connection's, so the connection is back in the table, ready for another call, before
+`on_close` runs. A socket the peer hung up is no longer watched, since epoll would report it for ever;
+what it still holds is read as the handler consumes.

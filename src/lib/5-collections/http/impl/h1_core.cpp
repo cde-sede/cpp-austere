@@ -6,117 +6,14 @@
 #include "2-vocabulary/failure.hpp"
 #include "2-vocabulary/nullopt.hpp"
 #include "3-system/error/errc.hpp"
+#include "5-collections/http/impl/chunk_writer.hpp"
 #include "5-collections/http/impl/h1_core.hpp"
-#include "5-collections/http/impl/has_control.hpp"
 #include "5-collections/http/impl/head_rules.hpp"
-#include "5-collections/http/impl/reason_of.hpp"
+#include "5-collections/http/impl/head_writer.hpp"
 #include "5-collections/http/impl/same_name.hpp"
-#include "5-collections/http/impl/token_bytes.hpp"
+#include "5-collections/http/impl/take_field.hpp"
 #include "5-collections/http/refuse.hpp"
 
-
-namespace {
-
-	constexpr ca::usz MAX_CHUNK_LINE = 1024U;
-	constexpr ca::u64 MAX_U64 = ca::limits<ca::u64>::max();
-	constexpr ca::usz DECIMAL_DIGITS = 20U;
-
-	/* The run of name bytes at the start of text, lowercased in place when lower. */
-	template <bool lower>
-	[[nodiscard]] auto token_size(char* const text, const ca::usz size) noexcept -> ca::usz {
-
-		ca::usz at = 0U;
-		for (; at < size; ++at) {
-			const char c = ca::http::impl::TOKEN_BYTES[text[at]];
-			if (c == '\0')
-				break;
-			if constexpr (lower)
-				text[at] = c;
-		}
-		return at;
-	}
-
-	/* The value of c as a hexadecimal digit, 16 when it is none. */
-	[[nodiscard]] constexpr auto hex_value(const char c) noexcept -> ca::u32 {
-
-		if (c >= '0' && c <= '9')
-			return static_cast<ca::u32>(c - '0');
-		if (c >= 'a' && c <= 'f')
-			return static_cast<ca::u32>(c - 'a') + 10U;
-		if (c >= 'A' && c <= 'F')
-			return static_cast<ca::u32>(c - 'A') + 10U;
-		return 16U;
-	}
-
-	/* Whether list, comma-separated tokens, holds lower. */
-	[[nodiscard]] auto lists(const ca::sv::str list, const ca::sv::str lower) noexcept -> bool {
-
-		for (const ca::sv::str item : list.split(","))
-			if (ca::http::impl::same_name(ca::http::impl::without_blanks(item), lower))
-				return true;
-		return false;
-	}
-
-	/* Writes text after text up to a limit; what does not fit is dropped and remembered. */
-	struct head_writer final {
-
-			using self = head_writer;
-
-			char* _at;
-			char* _limit;
-			bool _fits;
-
-			auto put(const ca::sv::str text) noexcept -> void {
-
-				if (text.size() > static_cast<ca::usz>(_limit - _at)) [[unlikely]] {
-					_fits = false;
-					return;
-				}
-				ca::copy_bytes(_at, text.data(), text.size());
-				_at += text.size();
-			}
-
-			auto put_name(const ca::sv::str name) noexcept -> void {
-
-				if (name.size() > static_cast<ca::usz>(_limit - _at)) [[unlikely]] {
-					_fits = false;
-					return;
-				}
-				for (const char c : name)
-					*_at++ = ca::http::impl::TOKEN_BYTES[c];
-			}
-
-			auto put_number(ca::u64 value) noexcept -> void {
-
-				char digits[DECIMAL_DIGITS];
-				ca::usz first = DECIMAL_DIGITS;
-				do {
-					digits[--first] = static_cast<char>('0' + value % 10U);
-					value /= 10U;
-				} while (value != 0U);
-				this->put(ca::sv::str{digits + first, DECIMAL_DIGITS - first});
-			}
-
-			auto put_status(const ca::u32 status) noexcept -> void {
-
-				this->put("HTTP/1.1 ");
-				this->put_number(status);
-				this->put(" ");
-				this->put(ca::http::impl::reason_of(status));
-				this->put("\r\n");
-			}
-
-			auto put_field(const ca::sv::str name, const ca::sv::str value) noexcept -> void {
-
-				this->put_name(name);
-				this->put(": ");
-				this->put(value);
-				this->put("\r\n");
-			}
-
-	}; // struct head_writer
-
-} // namespace
 
 
 // -- ACCESSORS --------------------------------------------------------------
@@ -144,7 +41,7 @@ namespace {
 	const ca::usz room = this->_free_output();
 	if (_response != response_state::chunked)
 		return room;
-	return room > FINAL_CHUNK + CHUNK_FRAME ? room - FINAL_CHUNK - CHUNK_FRAME : 0U;
+	return ca::http::impl::chunk_room(room);
 }
 
 
@@ -156,10 +53,8 @@ auto ca::http::impl::h1_core::_shift_input(const ca::usz from, const ca::usz to)
 	ca::move_bytes(_input + to, _input + from, _end - from);
 	 _at -= by;
 	_end -= by;
-	if (_exchange)
-		return;
-	_scanned -= by;
-	   _line -= by;
+	if (!_exchange)
+		_scanner.shift(by);
 }
 
 [[nodiscard]] auto ca::http::impl::h1_core::input_window(void) noexcept -> ca::span<char> {
@@ -191,7 +86,7 @@ auto ca::http::impl::h1_core::_shift_input(const ca::usz from, const ca::usz to)
 
 		const bool answered = _response == response_state::done;
 		if (!_end_reported) {
-			if (answered && (_body_abandoned || _drained + (_body == body_state::fixed ? _body_left : 0U) > DRAIN_LIMIT)) {
+			if (answered && (_body_abandoned || _drained + _body.known_left() > DRAIN_LIMIT)) {
 				this->_end_exchange();
 				_last = true;
 				continue;
@@ -199,8 +94,8 @@ auto ca::http::impl::h1_core::_shift_input(const ca::usz from, const ca::usz to)
 			if (_body_abandoned)
 				return event{};
 			ca::span<const ca::byte> bytes{};
-			switch (this->_next_body(bytes)) {
-			case body_step::bytes:
+			switch (_body.next(_input, _at, _end, bytes)) {
+			case ca::http::impl::body_step::bytes:
 				_expects_continue = false;
 				if (answered) {
 					_drained += bytes.size();
@@ -208,12 +103,13 @@ auto ca::http::impl::h1_core::_shift_input(const ca::usz from, const ca::usz to)
 				}
 				_unconsumed += bytes.size();
 				return event{ca::http::event{ca::http::event_kind::body, _stream, _request, bytes}};
-			case body_step::done:
+			case ca::http::impl::body_step::done:
 				_end_reported = true;
+				_expects_continue = false;
 				if (!answered)
 					return event{ca::http::event{ca::http::event_kind::end, _stream, _request, ca::span<const ca::byte>{}}};
 				break;
-			case body_step::more:
+			case ca::http::impl::body_step::more:
 				if (_ended) {
 					this->refuse(400U);
 					return ca::http::refuse(400U);
@@ -223,9 +119,10 @@ auto ca::http::impl::h1_core::_shift_input(const ca::usz from, const ca::usz to)
 					_expects_continue = false;
 				}
 				return event{};
-			case body_step::failed:
-				this->refuse(_refusal);
-				return ca::http::refuse(_refusal);
+			case ca::http::impl::body_step::failed:
+				const ca::u32 refusal = _body.refusal();
+				this->refuse(refusal);
+				return ca::http::refuse(refusal);
 			}
 		}
 		if (_response != response_state::done)
@@ -242,35 +139,27 @@ auto ca::http::impl::h1_core::_shift_input(const ca::usz from, const ca::usz to)
 		return event{};
 	if (!_blank_skipped && _end - _at >= 2U && _input[_at] == '\r' && _input[_at + 1U] == '\n') {
 		_at += 2U;
-		      _scanned = _at;
-		         _line = _at;
 		_blank_skipped = true;
+		_scanner.restart(_at);
 	}
 
 	ca::u32 refusal = 0U;
 	ca::usz head_end = 0U;
-	while (head_end == 0U && refusal == 0U) {
-		const char* const found = ca::find_byte(_input + _scanned, '\n', _end - _scanned);
-		if (found == nullptr) {
-			_scanned = _end;
-			break;
-		}
-		const ca::usz at = static_cast<ca::usz>(found - _input);
-		if (at - _at >= _max_head)
-			break;
-		if (at == _line || _input[at - 1U] != '\r')
-			refusal = 400U;
-		else if (at - 1U == _line)
-			head_end = at + 1U;
-		_scanned = at + 1U;
-		if (head_end == 0U)
-			_line = _scanned;
-	}
-	if (refusal == 0U && (head_end == 0U ? _end : head_end) - _at > _max_head)
-		refusal = _line == _at ? 414U : 431U;
-	if (refusal == 0U && head_end == 0U) {
+	switch (_scanner.scan(_input, _at, _end, _max_head, head_end)) {
+	case ca::http::impl::head_scan::more:
 		_last = _ended;
 		return event{};
+	case ca::http::impl::head_scan::whole:
+		break;
+	case ca::http::impl::head_scan::broken:
+		refusal = 400U;
+		break;
+	case ca::http::impl::head_scan::first_line_too_long:
+		refusal = 414U;
+		break;
+	case ca::http::impl::head_scan::too_long:
+		refusal = 431U;
+		break;
 	}
 	if (refusal == 0U && _at != 0U && head_end > _max_head) {
 		const ca::usz by = _at;
@@ -310,19 +199,13 @@ auto ca::http::impl::h1_core::_shift_input(const ca::usz from, const ca::usz to)
 	bool expects = false;
 	at += static_cast<ca::usz>(first_line - at) + 1U;
 	while (at != end) {
-		const ca::usz left = static_cast<ca::usz>(end - at);
-		const ca::usz size = static_cast<ca::usz>(ca::find_byte(at, '\n', left) - at) - 1U;
-		const ca::usz name_size = token_size<true>(at, size);
-		if (name_size == 0U || name_size == size || at[name_size] != ':')
+		ca::http::field field{};
+		if (!ca::http::impl::take_field(at, end, field))
 			return 400U;
-		const ca::sv::str name{at, name_size};
-		const ca::sv::str value = ca::http::impl::without_blanks(ca::sv::str{at + name_size + 1U, size - name_size - 1U});
-		if (ca::http::impl::has_control(value))
-			return 400U;
-		at += size + 2U;
-
+		const ca::sv::str name = field.name();
+		const ca::sv::str value = field.value();
 		bool listed = true;
-		switch (name_size) {
+		switch (name.size()) {
 		case 4U:
 			if (name == "host") {
 				if (++hosts > 1U || !ca::http::impl::is_authority(value))
@@ -345,8 +228,8 @@ auto ca::http::impl::h1_core::_shift_input(const ca::usz from, const ca::usz to)
 			break;
 		case 10U:
 			if (name == "connection") {
-				 close = close || lists(value, "close");
-				  keep = keep || lists(value, "keep-alive");
+				 close = close || ca::http::impl::lists(value, "close");
+				  keep = keep || ca::http::impl::lists(value, "keep-alive");
 				listed = false;
 			}
 			else if (name == "keep-alive")
@@ -380,7 +263,7 @@ auto ca::http::impl::h1_core::_shift_input(const ca::usz from, const ca::usz to)
 			continue;
 		if (count == _max_fields)
 			return 431U;
-		_fields[count++] = ca::http::field{name, value};
+		_fields[count++] = field;
 	}
 
 	if ((persistent && hosts == 0U) || (chunked && _request._content_length.has_value()))
@@ -396,12 +279,12 @@ auto ca::http::impl::h1_core::_shift_input(const ca::usz from, const ca::usz to)
 	        _exchange = true;
 	    _end_reported = false;
 	_expects_continue = expects && persistent && (chunked || length != 0U);
-	            _body = chunked ? body_state::chunk_size_first : (length != 0U ? body_state::fixed : body_state::done);
-	       _body_left = length;
-	      _body_total = 0U;
 	         _drained = 0U;
-	         _framing = 0U;
 	        _response = response_state::waiting;
+	if (chunked)
+		_body.start_chunked();
+	else
+		_body.start_fixed(length);
 	++_stream;
 	return 0U;
 }
@@ -460,95 +343,6 @@ auto ca::http::impl::h1_core::_shift_input(const ca::usz from, const ca::usz to)
 	return 0U;
 }
 
-[[nodiscard]] auto ca::http::impl::h1_core::_next_body(ca::span<const ca::byte>& bytes) noexcept -> body_step {
-	for (;;) {
-		if (_body == body_state::done)
-			return body_step::done;
-		if (_body == body_state::fixed || _body == body_state::chunk_data) {
-			if (_body_left == 0U) {
-				_body = _body == body_state::fixed ? body_state::done : body_state::chunk_data_cr;
-				continue;
-			}
-			if (_at == _end)
-				return body_step::more;
-			const ca::usz count = static_cast<ca::usz>(ca::min<ca::u64>(_end - _at, _body_left));
-			bytes = ca::span<const char>{_input + _at, count}.bytes();
-			       _at += count;
-			_body_left -= count;
-			return body_step::bytes;
-		}
-		if (_at == _end)
-			return body_step::more;
-		_refusal = this->_frame(_input[_at]);
-		if (_refusal != 0U)
-			return body_step::failed;
-		++_at;
-	}
-}
-
-/* Reads one byte of chunked framing; the status refusing it, 0 when it is right. */
-[[nodiscard]] auto ca::http::impl::h1_core::_frame(const char c) noexcept -> ca::u32 {
-
-	const bool control = (static_cast<ca::u8>(c) < 0x20U && c != '\t') || c == '\x7F';
-	switch (_body) {
-	case body_state::chunk_size_first:
-		_body_left = hex_value(c);
-		  _framing = 0U;
-		     _body = body_state::chunk_size;
-		return _body_left < 16U ? 0U : 400U;
-	case body_state::chunk_size:
-		if (hex_value(c) < 16U) {
-			if (_body_left > MAX_U64 >> 4U || ++_framing > MAX_CHUNK_LINE)
-				return 400U;
-			_body_left = _body_left << 4U | hex_value(c);
-			return 0U;
-		}
-		_body = c == ';' ? body_state::chunk_extension : body_state::chunk_size_lf;
-		return c == ';' || c == '\r' ? 0U : 400U;
-	case body_state::chunk_extension:
-		if (c == '\r')
-			_body = body_state::chunk_size_lf;
-		else if (control || ++_framing > MAX_CHUNK_LINE)
-			return 400U;
-		return 0U;
-	case body_state::chunk_size_lf:
-		if (c != '\n')
-			return 400U;
-		if (_body_left > _max_body - _body_total)
-			return 413U;
-		_body_total += _body_left;
-		_framing = 0U;
-		   _body = _body_left == 0U ? body_state::trailer_first : body_state::chunk_data;
-		return 0U;
-	case body_state::chunk_data_cr:
-		_body = body_state::chunk_data_lf;
-		return c == '\r' ? 0U : 400U;
-	case body_state::chunk_data_lf:
-		_body = body_state::chunk_size_first;
-		return c == '\n' ? 0U : 400U;
-	case body_state::trailer_first:
-		_body = c == '\r' ? body_state::last_lf : body_state::trailer_line;
-		return c == '\r' || ca::http::impl::TOKEN_BYTES[c] != '\0' ? 0U : 400U;
-	case body_state::trailer_line:
-		if (c == '\r')
-			_body = body_state::trailer_lf;
-		else if (control)
-			return 400U;
-		return ++_framing > _max_head ? 431U : 0U;
-	case body_state::trailer_lf:
-		_body = body_state::trailer_first;
-		return c == '\n' ? 0U : 400U;
-	case body_state::last_lf:
-		_body = body_state::done;
-		return c == '\n' ? 0U : 400U;
-	case body_state::fixed:
-	case body_state::chunk_data:
-	case body_state::done:
-		break;
-	}
-	return 400U;
-}
-
 auto ca::http::impl::h1_core::_end_exchange(void) noexcept -> void {
 
 	        _exchange = false;
@@ -557,12 +351,11 @@ auto ca::http::impl::h1_core::_end_exchange(void) noexcept -> void {
 	_expects_continue = false;
 	  _body_abandoned = false;
 	           _muted = false;
-	            _body = body_state::done;
 	        _response = response_state::waiting;
 	          _pinned = 0U;
 	      _unconsumed = 0U;
-	         _scanned = _at;
-	            _line = _at;
+	_body.start_fixed(0U);
+	_scanner.restart(_at);
 }
 
 
@@ -610,7 +403,7 @@ auto ca::http::impl::h1_core::sent(const ca::usz count) noexcept -> void {
 	const bool persistent = _request._version == ca::http::version::http_1_1;
 	const bool last = _last || _expects_continue || (!persistent && !sized && !bodyless);
 	bool dated = date.empty();
-	head_writer out{_output + _output_end, _output + _output_size - FINAL_CHUNK, true};
+	ca::http::impl::head_writer out{_output + _output_end, _output + _output_size - ca::http::impl::FINAL_CHUNK.size(), true};
 	out.put_status(status);
 	for (const ca::http::field& f : fields) {
 		if (!ca::http::impl::is_response_field(f)) [[unlikely]]
@@ -662,16 +455,8 @@ auto ca::http::impl::h1_core::sent(const ca::usz count) noexcept -> void {
 		this->_append(text);
 		return count;
 	}
-	(void)this->_reserve_output(count + CHUNK_FRAME + FINAL_CHUNK);
-	char size[18];
-	ca::usz first = 16U;
-	size[16] = '\r';
-	size[17] = '\n';
-	for (ca::usz left = count; left != 0U; left >>= 4U)
-		size[--first] = "0123456789abcdef"[left & 0xFU];
-	this->_append(ca::sv::str{size + first, 18U - first});
-	this->_append(text);
-	this->_append("\r\n");
+	(void)this->_reserve_output(count + ca::http::impl::CHUNK_FRAME + ca::http::impl::FINAL_CHUNK.size());
+	_output_end = static_cast<ca::usz>(ca::http::impl::write_chunk(_output + _output_end, text) - _output);
 	return count;
 }
 
@@ -682,8 +467,8 @@ auto ca::http::impl::h1_core::sent(const ca::usz count) noexcept -> void {
 	if (_response == response_state::waiting || _response == response_state::done || (_response == response_state::fixed && !_muted && _response_left != 0U)) [[unlikely]]
 		return ca::failure{ca::errc::invalid_argument};
 	if (_response == response_state::chunked && !_muted) {
-		(void)this->_reserve_output(FINAL_CHUNK);
-		this->_append("0\r\n\r\n");
+		(void)this->_reserve_output(ca::http::impl::FINAL_CHUNK.size());
+		this->_append(ca::http::impl::FINAL_CHUNK);
 	}
 	_response = response_state::done;
 	return ca::result<void>{};
@@ -720,7 +505,7 @@ auto ca::http::impl::h1_core::refuse(const ca::u32 status) noexcept -> void {
 	if (!answers)
 		return;
 	(void)this->_reserve_output(this->_free_output());
-	head_writer out{_output + _output_end, _output + _output_size, true};
+	ca::http::impl::head_writer out{_output + _output_end, _output + _output_size, true};
 	out.put_status(status);
 	out.put("content-length: 0\r\nconnection: close\r\n\r\n");
 	if (out._fits)

@@ -15,6 +15,21 @@ namespace {
 		fuzz::require(static_cast<bool>(log.append(text)), "append");
 	}
 
+	/* out without its 100 Continue: one is sent only when the body had not come yet, which depends on
+	   the split. */
+	auto without_interims(ca::sv::str out, ca::str& to) noexcept -> void {
+
+		constexpr ca::sv::str INTERIM = "HTTP/1.1 100 Continue\r\n\r\n";
+		while (!out.empty()) {
+			if (out.starts_with(INTERIM)) {
+				out = out.without_prefix(INTERIM.size());
+				continue;
+			}
+			add(to, out.prefix(1U));
+			out = out.without_prefix(1U);
+		}
+	}
+
 	/* Answers in the way bits says: refused, whole, in pieces or of unknown length. */
 	auto answer(ca::http::h1_engine<>& engine, const ca::http::event& e, const ca::u8 bits) noexcept -> void {
 
@@ -106,9 +121,11 @@ extern "C" auto LLVMFuzzerTestOneInput(const ca::u8* const data, const ca::usz s
 	play(input, input.size() + 1U, bits, logs[0], outs[0]);
 	play(input, step, bits, logs[1], outs[1]);
 	fuzz::require(logs[0].view() == logs[1].view(), "events depend on how the input was split");
-	const bool same = outs[0].view() == outs[1].view();
-	fuzz::require(same || (bits & 4U) != 0U || outs[0].contains("100 Continue") != outs[1].contains("100 Continue"), "output depends on how the input was split");
+	ca::str finals[2]{};
 	for (int i = 0; i < 2; ++i)
-		fuzz::require(logs[i].cleanup() && outs[i].cleanup(), "cleanup");
+		without_interims(outs[i], finals[i]);
+	fuzz::require(finals[0].view() == finals[1].view() || (bits & 4U) != 0U, "output depends on how the input was split");
+	for (int i = 0; i < 2; ++i)
+		fuzz::require(logs[i].cleanup() && outs[i].cleanup() && finals[i].cleanup(), "cleanup");
 	return 0;
 }

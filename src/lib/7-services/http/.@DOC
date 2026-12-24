@@ -1,5 +1,6 @@
-HTTP servers, at two levels. Both speak HTTP/1.0, 1.1 and 2, over TLS 1.3 when given
-an identity.
+HTTP servers and clients, each at two levels: whole messages, or a handler called as things happen.
+Servers speak HTTP/1.0, 1.1 and 2, over TLS 1.3 when given an identity; clients speak HTTP/1.1 in the
+clear.
 
 | Name | For |
 |---|---|
@@ -9,6 +10,12 @@ an identity.
 | `http::exchange` | a request and its response, what functions and handlers work on |
 | `http::exchange_id`, `http::exchange_end` | an exchange's name past its end, and how it ended |
 | `http::server_options` | limits, timeouts, the number of connections, sharing a port |
+| `http::fetch(endpoint, request)` | one request, waited for: the whole client of a small program |
+| `http::client<H, A>` | many requests at once on a reactor, connections kept: an object per call |
+| `http::buffered_call<F, A>` | the handler that gathers a response and gives it to a function |
+| `http::outgoing_request`, `http::reply<A>` | what to ask, and a whole response, owned |
+| `http::call`, `http::call_id` | a request under way, what handlers work on, and its name past its end |
+| `http::client_options` | limits, timeouts, the number of connections |
 
 ### A function
 
@@ -187,3 +194,83 @@ has a body, `limits.stream_buffer`. Every wait for the peer has a timeout; a han
 and with HTTP/1 it learns that the peer left only when it answers.
 
 `drain()` stops accepting and lets the exchanges under way end; `cleanup()` ends them at once.
+
+### Asking
+
+`fetch` sends one request and waits. A response is a success whatever its status; only not getting a
+whole one is a failure.
+
+```c++
+#include "ca/fetch.hpp"
+
+[[nodiscard]] auto is_up(const ca::u16 port) noexcept -> bool {
+	auto reply = ca::http::fetch(ca::sys::ipv4_endpoint::loopback(port), {.target = "/health", .fields = {{"accept", "text/plain"}}});
+	if (!reply)
+		return false;
+	const bool up = reply->status() == 200U && reply->body() == "ok";
+	return reply->cleanup() && up;
+}
+```
+
+It holds its thread meanwhile and opens a connection each time. A program with a reactor makes a
+`client`, whose `start` returns at once. With `buffered_call`, a function gets each outcome:
+
+```c++
+#include "ca/buffered_call.hpp"
+#include "ca/client.hpp"
+#include "ca/make_simple.hpp"
+#include "ca/reactor.hpp"
+
+auto main(void) -> int {
+	auto reactor = ca::io::reactor::make();
+	if (!reactor)
+		return 1;
+	auto answer = [](ca::http::exchange& x, const ca::sv::str body) noexcept -> ca::result<void> {
+		return x.respond(200U, body);
+	};
+	auto server = ca::http::make_simple(*reactor, ca::sys::ipv4_endpoint::loopback(0U), answer);
+	if (!server || !server->start())
+		return 2;
+	auto endpoint = server->endpoint();
+	if (!endpoint)
+		return 3;
+
+	ca::u32 good = 0U;
+	auto done = [&good](ca::result<ca::http::reply<>>& outcome) noexcept -> void {
+		if (outcome && outcome->body() == "hello")
+			++good;
+	};
+	auto client = ca::http::client<ca::http::buffered_call<decltype(done)>>::make(*reactor);
+	if (!client)
+		return 4;
+	for (int i = 0; i < 3; ++i)
+		if (!client->start(*endpoint, {.method = "POST", .target = "/", .body = "hello"}, {&done}))
+			return 5;
+	while (client->calls() != 0U)
+		if (!reactor->run_once(1000000))
+			return 6;
+	return good == 3U && client->cleanup() && server->cleanup() && reactor->cleanup() ? 0 : 7;
+}
+```
+
+`client<H>` with a handler of its own streams both ways, as `server<H>` does: `on_response` when the
+head is there, `on_body` for each piece, given back with `consume`, `on_body_end`, and always
+`on_close`, with the reason when the call failed. A request with `.streamed = true` gets its body
+from `on_writable`, through `send` and `finish`.
+
+- **Copies**: `start` copies the head, and what does not fit of the body, so nothing of the request
+  has to outlive it.
+- **Connections** are kept after a call and reused for the same endpoint, one call at a time each.
+  At `max_connections` an idle one is given up for another endpoint; when all are busy, `start` fails
+  with `errc::busy`. A connection is free again when `on_close` runs, so the next call starts there.
+- **Sent again**: a kept connection is looked at before it is used again, and left when the peer
+  closed it or sent bytes nobody asked for. It may still be closed just as a request goes out: the
+  request is then sent once more, over a new one, if nothing came back and its method may be repeated.
+  A POST that may have arrived fails with `errc::connection_reset` instead: only the program knows.
+- **Timeouts** bound the connection, each wait and, with `total_timeout`, the whole call:
+  `errc::timed_out`. A handler that holds bytes back is not timed.
+- **Ending**: `call.abort()` ends one call, `drain()` lets those under way end and takes no more,
+  `cleanup()` ends them all.
+
+It takes addresses, not names: there is no resolver yet. It does no TLS, no HTTP/2, no proxy, and
+follows no redirect.

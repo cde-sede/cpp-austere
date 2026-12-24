@@ -3626,12 +3626,14 @@ Opens path for reading, close-on-exec; the descriptor.
 
 ## `http/`
 
-HTTP without the network: what a request and a response are, and `h1_engine` and `h2_engine`, which speak HTTP/1.0 and 1.1, and HTTP/2, over bytes the program carries itself. Programs that want a server use `ca::http::serve` or `ca::http::server` (layer 7), built on it.
+HTTP without the network: what a request and a response are, and the engines that speak it over bytes the program carries itself: `h1_engine` and `h2_engine` for a server, in HTTP/1.0 and 1.1 and in HTTP/2, and `h1_client_engine` for a client, in HTTP/1.1. Programs that want a server use `ca::http::serve` or `ca::http::server` (layer 7), and those that ask one `ca::http::fetch` or `ca::http::client`, all built on them.
 
 | Name | Is |
 |---|---|
 | `http::h1_engine<A>` | the server side of a connection: bytes in, events out, responses in, bytes out |
 | `http::h2_engine<A>` | the same for HTTP/2, many exchanges at once |
+| `http::h1_client_engine<A>` | the client side of a connection: requests in, events out |
+| `http::response`, `http::response_event` | a response's head, and one step of its arrival: the head, bytes of the body, the end |
 | `http::event`, `http::event_kind` | one step of an exchange: a request, bytes of its body, its end, or its early end |
 | `http::request` | a request's head: `method()`, `path()`, `query()`, `authority()`, `fields()`, `content_length()` |
 | `http::field`, `http::fields` | a header field, and those of a message: `fields.get("accept")`, names in any case |
@@ -3736,6 +3738,50 @@ auto main(void) -> int {
 - The program picks the engine: over TLS the two sides agree on `"h2"` or `"http/1.1"`, and in the clear an HTTP/2 connection starts with `PRI * HTTP/2.0`. `http::server` does this by itself.
 - The rules of smuggling hold here too: names in capitals, control characters, blanks around a value, HTTP/1's connection fields, a body that is not as long as announced, or two hosts end the exchange, and never reach the program.
 - A peer that opens and cancels exchanges without end, or sends frames that ask nothing, is cut off with ENHANCE_YOUR_CALM. Priorities are ignored, and nothing is pushed.
+
+### The client side
+
+`h1_client_engine` is the same machine turned round: `begin` a request, `send` its body, `finish` it, and take the response as events. One request at a time; the next may begin when `is_ready()`.
+
+```c++
+#include "ca/h1_client_engine.hpp"
+#include "ca/http.hpp"
+#include "ca/sv.hpp"
+
+auto main(void) -> int {
+	auto engine = ca::http::h1_client_engine<>::make();
+	if (!engine)
+		return 1;
+	auto stream = engine->begin("GET", "/greet", "example.org", {{"accept", "text/plain"}}, 0U);
+	if (!stream || !engine->finish(*stream))
+		return 2;
+	const ca::sv::str request{engine->output().data(), engine->output().size()};
+	if (request != "GET /greet HTTP/1.1\r\nhost: example.org\r\naccept: text/plain\r\n\r\n")
+		return 3;
+	engine->sent(request.size());
+
+	const ca::sv::str response = "HTTP/1.1 200 OK\r\nContent-Length: 5\r\n\r\nhello";
+	if (engine->receive(response) != response.size())
+		return 4;
+	for (;;) {
+		auto event = engine->next_event();
+		if (!event || !*event)
+			return 5;
+		const ca::http::response_event& e = **event;
+		if (e.kind() == ca::http::response_event_kind::response && e.response().status() != 200U)
+			return 6;
+		if (e.kind() == ca::http::response_event_kind::body && !engine->consume(e.stream(), e.body().size()))
+			return 7;
+		if (e.kind() == ca::http::response_event_kind::end)
+			return engine->is_ready() && engine->cleanup() ? 0 : 8;
+	}
+}
+```
+
+- A response that breaks the protocol is `errc::protocol_error`, one over a limit `errc::no_space`, and one cut short `errc::connection_reset`. The connection is of no use after any of them.
+- `receive_end` tells that the peer closed: the end of a body without a length, a failure elsewhere.
+- Interim responses (100, 103) are dropped, and an upgrade, never asked for, is a protocol error.
+- `replay` puts the request back in the output for another connection, when `can_replay()`.
 
 ### HTTP/3
 
@@ -3875,6 +3921,183 @@ The value of the first field called name, or nothing.
 ```
 
 How many fields are called name.
+
+## `http/h1_client_engine.hpp`
+
+The client side of an HTTP/1.1 connection without I/O: requests in, bytes out, bytes in, events out.
+
+Performance:
+
+- Layout: one block from A holds everything the connection buffers (engine_limits: about 52 KiB by default), allocated by make and never grown; nothing else is allocated, whatever the peer sends. The engine itself is under 400 bytes.
+- A response is read as h1_engine reads a request, by the same code: its head scanned once and parsed in one pass, every view into the input buffer, body bytes handed out where they were received.
+- Request bytes are copied once, into the output buffer.
+
+### class `h1_client_engine`
+
+```c++
+template <ca::is_allocator A = ca::heap>
+class h1_client_engine final;
+```
+
+Speaks HTTP/1.1 for a client over any transport, a test's strings included. Write a request with begin, send and finish, write out output(), telling it with sent, give it what the peer sends (receive, or input_window and received to read in place), and take its events until there is none. Once the end event came, is_ready() says whether the connection takes another request.
+
+One exchange at a time, named by its stream: a call for one that ended fails with errc::not_connected. Framing (Host, Content-Length, chunks, responses without a body, informational responses) is the engine's: a request that names such a field fails with errc::invalid_argument, as does one whose fields hold a line break.
+
+Moving the engine ends the views it gave.
+
+### alias `h1_client_engine::rebind`
+
+```c++
+template <ca::is_allocator B>
+using rebind = ca::http::h1_client_engine<B>;
+```
+
+The same engine over allocator B.
+
+### function `h1_client_engine::h1_client_engine`
+
+```c++
+h1_client_engine(self&& other) noexcept
+: _core{other._core}, _block{other._block}, _allocator{other._allocator};
+```
+
+Takes other's connection; other is left over nothing.
+
+### function `h1_client_engine::make_in`
+
+```c++
+[[nodiscard]] static auto make_in(const A& allocator, const ca::http::engine_limits& limits = self::DEFAULTS) noexcept -> ca::result<self>;
+```
+
+An engine for one new connection, its memory from allocator. The limits are those of responses. errc::invalid_argument for limits too small to work with, as h1_engine::make_in.
+
+### function `h1_client_engine::make`
+
+```c++
+[[nodiscard]] static auto make(const ca::http::engine_limits& limits = self::DEFAULTS) noexcept -> ca::result<self> requires ca::is_stateless_allocator<A>;
+```
+
+make_in over A{}.
+
+### function `h1_client_engine::is_ready`
+
+```c++
+[[nodiscard]] auto is_ready(void) const noexcept -> bool;
+```
+
+Whether a request may begin.
+
+### function `h1_client_engine::is_finished`
+
+```c++
+[[nodiscard]] auto is_finished(void) const noexcept -> bool;
+```
+
+Whether the connection is over: close it.
+
+### function `h1_client_engine::wants_input`
+
+```c++
+[[nodiscard]] auto wants_input(void) const noexcept -> bool;
+```
+
+Whether more input is of use now, and has room.
+
+### function `h1_client_engine::output`
+
+```c++
+[[nodiscard]] auto output(void) const noexcept -> ca::span<const char>;
+```
+
+The bytes to send to the peer.
+
+### function `h1_client_engine::begin`
+
+```c++
+[[nodiscard]] auto begin(const ca::sv::str method, const ca::sv::str target, const ca::sv::str authority, const ca::borrowed_slice<const ca::http::field> fields, const ca::optional<ca::u64> length = ca::nullopt) noexcept -> ca::result<ca::u64>;
+```
+
+Writes the head of a request whose body is length bytes, 0 for none, or of unknown length, and returns the exchange it opens. target is the path and the query ("/a?b=c", or "*" for OPTIONS), percent-encoded already; authority the host the request is for, with its port when it is not 80. errc::busy during an exchange, errc::not_connected once the connection is over, errc::no_space when the head does not fit the output buffer. CONNECT is errc::invalid_argument.
+
+### function `h1_client_engine::send`
+
+```c++
+[[nodiscard]] auto send(const ca::u64 stream, const ca::span<const ca::byte> bytes) noexcept -> ca::result<ca::usz>;
+```
+
+Takes bytes of the body, up to the room there is; returns how many.
+
+### function `h1_client_engine::finish`
+
+```c++
+[[nodiscard]] auto finish(const ca::u64 stream) noexcept -> ca::result<void>;
+```
+
+Ends the request, also one without a body. errc::invalid_argument when fewer bytes than announced were sent.
+
+### function `h1_client_engine::sent`
+
+```c++
+auto sent(const ca::usz count) noexcept -> void;
+```
+
+The first count bytes of output() went to the peer.
+
+### function `h1_client_engine::receive`
+
+```c++
+[[nodiscard]] auto receive(const ca::span<const ca::byte> bytes) noexcept -> ca::usz;
+```
+
+Copies as much of bytes as there is room for; returns how many. Less than all means events are to be taken, or body bytes consumed, first.
+
+### function `h1_client_engine::input_window`
+
+```c++
+[[nodiscard]] auto input_window(void) noexcept -> ca::span<char>;
+```
+
+Room to read into, empty when wants_input() is false.
+
+### function `h1_client_engine::received`
+
+```c++
+auto received(const ca::usz count) noexcept -> void;
+```
+
+count bytes were put at the start of input_window().
+
+### function `h1_client_engine::receive_end`
+
+```c++
+auto receive_end(void) noexcept -> void;
+```
+
+The peer closed the connection, which is how the body of some responses ends.
+
+### function `h1_client_engine::next_event`
+
+```c++
+[[nodiscard]] auto next_event(void) noexcept -> ca::result<ca::optional<ca::http::response_event>>;
+```
+
+What happened next, or nothing: more input is needed, or body bytes are to be consumed. The response may come before the request is finished; a connection it ends on then takes no other. A failure ends the connection: errc::protocol_error for a response that breaks the protocol, errc::no_space for one over a limit, errc::connection_reset for one that stops before its end.
+
+### function `h1_client_engine::consume`
+
+```c++
+[[nodiscard]] auto consume(const ca::u64 stream, const ca::usz count) noexcept -> ca::result<void>;
+```
+
+Gives back count bytes of body events: only then does their room take more, so a caller that stops consuming stops the peer.
+
+### function `h1_client_engine::cleanup`
+
+```c++
+[[nodiscard]] auto cleanup(void) noexcept -> ca::result<void>;
+```
+
+Gives the memory back; the engine is over nothing after.
 
 ## `http/h1_engine.hpp`
 
@@ -4326,6 +4549,86 @@ The host the request is for, with its port when it has one: "example.org:8080". 
 
 The body's size when the peer announced it.
 
+## `http/response.hpp`
+
+### class `response`
+
+```c++
+class response final;
+```
+
+The head of a response, borrowed from the engine that parsed it: every view lasts until the exchange ends. The same whatever the protocol: the fields that only concern the connection (connection, transfer-encoding, keep-alive, upgrade) are not among fields().
+
+### function `response::response`
+
+```c++
+constexpr response(void) noexcept
+: _fields{}, _content_length{ca::nullopt}, _status{0U}, _version{ca::http::version::http_1_1};
+```
+
+No response yet: status 0, no field.
+
+### function `response::status`
+
+```c++
+[[nodiscard]] constexpr auto status(void) const noexcept -> ca::u32;
+```
+
+The status, 200 to 999: informational ones (1xx) are never given.
+
+### function `response::content_length`
+
+```c++
+[[nodiscard]] auto content_length(void) const noexcept -> ca::optional<ca::u64>;
+```
+
+The size the peer announced. For the answer to a HEAD and for a 304, which have no body, the size it would have.
+
+## `http/response_event.hpp`
+
+### class `response_event`
+
+```c++
+class response_event final;
+```
+
+One step of an exchange as a client sees it: ca::http::event for the other side. stream() names the exchange, as the engine's begin returned it.
+
+### function `response_event::response_event`
+
+```c++
+constexpr response_event(const ca::http::response_event_kind kind, const ca::u64 stream, const ca::http::response& response, const ca::span<const ca::byte> body) noexcept
+: _response{&response}, _body{body}, _stream{stream}, _kind{kind};
+```
+
+Made by engines; body is empty unless kind is response_event_kind::body.
+
+### function `response_event::response`
+
+```c++
+[[nodiscard]] constexpr auto response(void) const noexcept -> const ca::http::response&;
+```
+
+The response the event belongs to, whatever its kind.
+
+### function `response_event::body`
+
+```c++
+[[nodiscard]] constexpr auto body(void) const noexcept -> ca::span<const ca::byte>;
+```
+
+The bytes received, valid until consumed.
+
+## `http/response_event_kind.hpp`
+
+### enum `response_event_kind`
+
+```c++
+enum class response_event_kind : ca::u8;
+```
+
+What the engine of a client reports: the head of the response, bytes of its body, the end of it (also when it had no body), once every byte before it is consumed.
+
 ## `http/status_of.hpp`
 
 ### function `status_of`
@@ -4348,12 +4651,17 @@ The protocol a request came by. Nothing a handler does depends on it.
 
 ## `http/impl/`
 
-The parts of the HTTP/1 engine.
+The parts of the HTTP/1 engines.
 
 | File | Holds |
 |---|---|
-| `h1_core` | the engine over borrowed memory: scanning, parsing, body framing, response writing |
-| `h1_memory` | how much memory an engine takes for given limits, and an `h1_core` laid over it |
+| `h1_core` | the server's engine over borrowed memory: requests in, responses out |
+| `h1_client_core` | the client's: requests out, responses in, and sending one again |
+| `head_scanner`, `take_field` | finding where a head ends, and reading it field by field |
+| `body_reader` | a body by its length, in chunks or up to the end of the connection |
+| `head_writer`, `chunk_writer` | heads and chunks into the output buffer |
+| `head_rules` | the fields an engine writes itself, and those that frame a message |
+| `h1_memory` | how much memory an engine takes for given limits, and a core laid over it |
 | `token_bytes` | which bytes a token is made of, and their lowercase |
 | `same_name` | a field name compared in any case |
 | `has_control` | whether a field value holds a byte it may not |
@@ -4361,6 +4669,329 @@ The parts of the HTTP/1 engine.
 | `status_codes` | where HTTP statuses sit among the `ca::error` codes |
 
 `h1_core` is separate from `h1_engine` so that a connection (layer 7) puts the engine's buffers in its own block, and so that the code is compiled once whatever the allocator.
+
+## `http/impl/body_reader.hpp`
+
+### enum `body_step`
+
+```c++
+enum class body_step : ca::u8;
+```
+
+What a body_reader found: bytes of the body, nothing without more input, the end of the body, or framing it refuses.
+
+### class `body_reader`
+
+```c++
+class body_reader final;
+```
+
+Takes the framing of an HTTP/1 body off, for either side of a connection: a body of known length, chunks, or everything until the peer closes. It keeps no bytes; the engine's input buffer does. Strict where two readers of the same bytes could disagree: lines end with CR LF, sizes are hexadecimal digits only, trailers are checked and dropped.
+
+### function `body_reader::body_reader`
+
+```c++
+constexpr body_reader(const ca::u64 max_body, const ca::usz max_trailers) noexcept
+: _max_body{max_body}, _max_trailers{max_trailers}, _left{0U}, _total{0U}, _framing{0U}, _refusal{0U}, _state{state::done};
+```
+
+For bodies up to max_body bytes, with up to max_trailers bytes of trailers.
+
+### function `body_reader::is_until_close`
+
+```c++
+[[nodiscard]] constexpr auto is_until_close(void) const noexcept -> bool;
+```
+
+Whether only the end of the connection ends the body.
+
+### function `body_reader::known_left`
+
+```c++
+[[nodiscard]] constexpr auto known_left(void) const noexcept -> ca::u64;
+```
+
+The bytes a body of known length still has, 0 for the others.
+
+### function `body_reader::refusal`
+
+```c++
+[[nodiscard]] constexpr auto refusal(void) const noexcept -> ca::u32;
+```
+
+The status naming why next() failed.
+
+### function `body_reader::start_fixed`
+
+```c++
+constexpr auto start_fixed(const ca::u64 length) noexcept -> void;
+```
+
+The next body is length bytes.
+
+### function `body_reader::start_chunked`
+
+```c++
+constexpr auto start_chunked(void) noexcept -> void;
+```
+
+The next body is in chunks.
+
+### function `body_reader::start_until_close`
+
+```c++
+constexpr auto start_until_close(void) noexcept -> void;
+```
+
+The next body is all that comes.
+
+### function `body_reader::next`
+
+```c++
+[[nodiscard]] auto next(const char* const input, ca::usz& at, const ca::usz end, ca::span<const ca::byte>& bytes) noexcept -> ca::http::impl::body_step;
+```
+
+Reads input from at up to end, moving at past what it read; bytes is the body found, in place, for body_step::bytes.
+
+## `http/impl/chunk_writer.hpp`
+
+### variable `FINAL_CHUNK`
+
+```c++
+inline constexpr ca::sv::str FINAL_CHUNK;
+```
+
+What ends a body in chunks.
+
+### variable `CHUNK_FRAME`
+
+```c++
+inline constexpr ca::usz CHUNK_FRAME = 12U;
+```
+
+Room to leave for a chunk's size and line ends, of a chunk under 4 GiB.
+
+### function `chunk_room`
+
+```c++
+[[nodiscard]] constexpr auto chunk_room(const ca::usz room) noexcept -> ca::usz;
+```
+
+The bytes of a body in chunks that fit in room, what ends it still to come.
+
+### function `write_chunk`
+
+```c++
+[[nodiscard]] inline auto write_chunk(char* const to, const ca::sv::str text) noexcept -> char*;
+```
+
+Writes text as one chunk at to, room already made; returns the end of it. text is not empty: that would end the body.
+
+## `http/impl/h1_client_core.hpp`
+
+### class `h1_client_core`
+
+```c++
+class h1_client_core final;
+```
+
+The client side of an HTTP/1 connection over memory the caller lends, without I/O, clock or allocation: ca::http::h1_client_engine without its block. One exchange at a time, never pipelined: a request is written with begin, send and finish, its response comes out of next_event(), and the next request may begin once the end was reported.
+
+The input buffer holds, in order, the head of the response, which stays in place while its exchange lasts, then the body bytes not consumed yet. Framing is as strict as h1_core's. The request stays in the output buffer, sent or not, as long as nothing needs its room: a request lost with a connection the peer had already given up is sent again from there (replay).
+
+### function `h1_client_core::h1_client_core`
+
+```c++
+h1_client_core(void) noexcept
+: self{nullptr, nullptr, nullptr, ca::http::engine_limits{}};
+```
+
+Over nothing: assign a usable one before any call.
+
+### function `h1_client_core::h1_client_core`
+
+```c++
+h1_client_core(char* const input, char* const output, ca::http::field* const fields, const ca::http::engine_limits& limits) noexcept
+: _input{input}, _output{output}, _fields{fields}, _input_size{limits.max_head + limits.input_buffer}, _output_size{limits.output_buffer}, _max_fields{limits.max_fields}, _max_head{limits.max_head}, _max_body{limits.max_body}, _at{0U}, _end{0U}, _pinned{0U}, _unconsumed{0U}, _output_at{0U}, _output_end{0U}, _stream{0U}, _request_left{0U}, _interims{0U}, _response{}, _scanner{0U, 0U}, _body{limits.max_body, limits.max_head}, _request{request_state::done}, _exchange{false}, _head_read{false}, _is_head{false}, _idempotent{false}, _moved{false}, _dropping{false}, _heard{false}, _last{false}, _ended{false};
+```
+
+Over max_head + input_buffer bytes at input, output_buffer at output and max_fields fields, as limits says.
+
+### function `h1_client_core::response`
+
+```c++
+[[nodiscard]] constexpr auto response(void) const noexcept -> const ca::http::response&;
+```
+
+The head of the current response, or of the last one until the next request.
+
+### function `h1_client_core::stream`
+
+```c++
+[[nodiscard]] constexpr auto stream(void) const noexcept -> ca::u64;
+```
+
+The current exchange, or the last one: 1, 2, ...
+
+### function `h1_client_core::is_ready`
+
+```c++
+[[nodiscard]] constexpr auto is_ready(void) const noexcept -> bool;
+```
+
+Whether a request may begin: no exchange, and the connection goes on.
+
+### function `h1_client_core::is_finished`
+
+```c++
+[[nodiscard]] constexpr auto is_finished(void) const noexcept -> bool;
+```
+
+Whether the connection is of no more use: no exchange, and none may begin.
+
+### function `h1_client_core::has_response`
+
+```c++
+[[nodiscard]] constexpr auto has_response(void) const noexcept -> bool;
+```
+
+Whether the response's head was read.
+
+### function `h1_client_core::request_done`
+
+```c++
+[[nodiscard]] constexpr auto request_done(void) const noexcept -> bool;
+```
+
+Whether the current request was written whole; not whether it was sent.
+
+### function `h1_client_core::wants_input`
+
+```c++
+[[nodiscard]] auto wants_input(void) const noexcept -> bool;
+```
+
+Whether it has room for more input, and a use for it. Between exchanges it has: any byte then, or the end of the connection, is one to give up.
+
+### function `h1_client_core::output`
+
+```c++
+[[nodiscard]] constexpr auto output(void) const noexcept -> ca::span<const char>;
+```
+
+Request bytes waiting to be sent; sent() takes them off.
+
+### function `h1_client_core::sendable`
+
+```c++
+[[nodiscard]] auto sendable(void) const noexcept -> ca::usz;
+```
+
+How many bytes send() would take now for the current request.
+
+### function `h1_client_core::can_replay`
+
+```c++
+[[nodiscard]] constexpr auto can_replay(void) const noexcept -> bool;
+```
+
+Whether the current request can be sent again over a new connection: nothing came back, all that was written is still held, and the peer did not get any of it or its method is one that may be repeated (RFC 9110 9.2.2).
+
+### function `h1_client_core::input_window`
+
+```c++
+[[nodiscard]] auto input_window(void) noexcept -> ca::span<char>;
+```
+
+Room for bytes from the peer, empty when wants_input() is false. Moves what is buffered when that makes room; ends the views of consumed body bytes, and between two exchanges those of the last response: whatever comes then ends the connection.
+
+### function `h1_client_core::received`
+
+```c++
+auto received(ca::usz count) noexcept -> void;
+```
+
+count bytes were put at the start of input_window().
+
+### function `h1_client_core::receive_end`
+
+```c++
+constexpr auto receive_end(void) noexcept -> void;
+```
+
+The peer will send no more.
+
+### function `h1_client_core::next_event`
+
+```c++
+[[nodiscard]] auto next_event(void) noexcept -> ca::result<ca::optional<ca::http::response_event>>;
+```
+
+The next event the input holds; nothing when it needs more input, or body bytes to be consumed. A failure ends the exchange and the connection: errc::protocol_error for a response that breaks the protocol, errc::no_space for one over a limit, errc::connection_reset for one the peer left before its end.
+
+### function `h1_client_core::consume`
+
+```c++
+[[nodiscard]] auto consume(ca::u64 stream, ca::usz count) noexcept -> ca::result<void>;
+```
+
+The caller is done with count more of the body bytes received.
+
+### function `h1_client_core::begin`
+
+```c++
+[[nodiscard]] auto begin(ca::sv::str method, ca::sv::str target, ca::sv::str authority, ca::borrowed_slice<const ca::http::field> fields, ca::optional<ca::u64> length) noexcept -> ca::result<ca::u64>;
+```
+
+Writes a request head and returns the exchange it opens; see h1_client_engine.
+
+### function `h1_client_core::send`
+
+```c++
+[[nodiscard]] auto send(ca::u64 stream, ca::span<const ca::byte> bytes) noexcept -> ca::result<ca::usz>;
+```
+
+Takes as much of bytes as there is room for.
+
+### function `h1_client_core::finish`
+
+```c++
+[[nodiscard]] auto finish(ca::u64 stream) noexcept -> ca::result<void>;
+```
+
+Ends the request.
+
+### function `h1_client_core::sent`
+
+```c++
+constexpr auto sent(const ca::usz count) noexcept -> void;
+```
+
+The first count bytes of output() are sent.
+
+### function `h1_client_core::stop_sending`
+
+```c++
+auto stop_sending(void) noexcept -> void;
+```
+
+The peer takes no more: what was not sent is dropped, as is what the caller still writes, and the connection ends with the response, which may still come.
+
+### function `h1_client_core::replay`
+
+```c++
+auto replay(void) noexcept -> void;
+```
+
+The connection is another one, new: the request goes out again from its start. Only when can_replay().
+
+### function `h1_client_core::abandon`
+
+```c++
+auto abandon(void) noexcept -> void;
+```
+
+Gives the exchange up, and the connection with it.
 
 ## `http/impl/h1_core.hpp`
 
@@ -4395,7 +5026,7 @@ Over nothing: assign a usable one before any call.
 
 ```c++
 h1_core(char* const input, char* const output, ca::http::field* const fields, const ca::http::engine_limits& limits) noexcept
-: _input{input}, _output{output}, _fields{fields}, _input_size{limits.max_head + limits.input_buffer}, _output_size{limits.output_buffer}, _max_fields{limits.max_fields}, _max_head{limits.max_head}, _max_body{limits.max_body}, _at{0U}, _end{0U}, _pinned{0U}, _scanned{0U}, _line{0U}, _unconsumed{0U}, _output_at{0U}, _output_end{0U}, _stream{0U}, _body_left{0U}, _body_total{0U}, _drained{0U}, _framing{0U}, _response_left{0U}, _refusal{0U}, _request{}, _body{body_state::done}, _response{response_state::waiting}, _exchange{false}, _end_reported{false}, _blank_skipped{false}, _expects_continue{false}, _body_abandoned{false}, _muted{false}, _last{false}, _ended{false};
+: _input{input}, _output{output}, _fields{fields}, _input_size{limits.max_head + limits.input_buffer}, _output_size{limits.output_buffer}, _max_fields{limits.max_fields}, _max_head{limits.max_head}, _max_body{limits.max_body}, _at{0U}, _end{0U}, _pinned{0U}, _unconsumed{0U}, _output_at{0U}, _output_end{0U}, _stream{0U}, _drained{0U}, _response_left{0U}, _request{}, _scanner{0U, 0U}, _body{limits.max_body, limits.max_head},_response{response_state::waiting}, _exchange{false}, _end_reported{false}, _blank_skipped{false}, _expects_continue{false}, _body_abandoned{false}, _muted{false}, _last{false}, _ended{false};
 ```
 
 Over max_head + input_buffer bytes at input, output_buffer at output and max_fields fields, as limits says.
@@ -4600,7 +5231,7 @@ Whether an engine can work within limits, and their memory be counted.
 [[nodiscard]] auto h1_memory(const ca::http::engine_limits& limits) noexcept -> ca::usz;
 ```
 
-Bytes an h1_core of limits works in, usable ones; aligned as a ca::http::field.
+Bytes an h1_core or h1_client_core of limits works in, usable ones; aligned as a ca::http::field.
 
 ### function `h1_core_over`
 
@@ -4609,6 +5240,14 @@ Bytes an h1_core of limits works in, usable ones; aligned as a ca::http::field.
 ```
 
 An h1_core for a new connection over h1_memory(limits) bytes at memory.
+
+### function `h1_client_core_over`
+
+```c++
+[[nodiscard]] auto h1_client_core_over(void* memory, const ca::http::engine_limits& limits) noexcept -> ca::http::impl::h1_client_core;
+```
+
+h1_core_over for the client side.
 
 ## `http/impl/h2_codes.hpp`
 
@@ -4924,6 +5563,90 @@ Whether text can be the host a request is for.
 
 Whether a response may be given field: a clean name and value, and no framing, which the engines write themselves.
 
+### function `is_request_field`
+
+```c++
+[[nodiscard]] auto is_request_field(const ca::http::field& field) noexcept -> bool;
+```
+
+Whether a request may be given field: what is_response_field says, and none of host, which is the request's authority, expect and te, whose answers the engines do not wait for.
+
+### function `lists_among`
+
+```c++
+[[nodiscard]] auto lists_among(ca::sv::str list, ca::sv::str lower) noexcept -> bool;
+```
+
+lists for a list of several.
+
+### function `lists`
+
+```c++
+[[nodiscard]] inline auto lists(const ca::sv::str list, const ca::sv::str lower) noexcept -> bool;
+```
+
+Whether list, comma-separated tokens in any case without blanks around the whole, holds lower. Inline for the usual list of one.
+
+## `http/impl/head_scanner.hpp`
+
+### enum `head_scan`
+
+```c++
+enum class head_scan : ca::u8;
+```
+
+What a head_scanner found: the head is not whole yet, it is, a line ends without CR LF or holds nothing, or it is over the limit, in its first line or after it.
+
+### struct `head_scanner`
+
+```c++
+struct head_scanner final;
+```
+
+Looks for the empty line that ends an HTTP/1 head, once per byte however the bytes come: it remembers where it stopped and where the current line starts.
+
+### function `head_scanner::restart`
+
+```c++
+constexpr auto restart(const ca::usz at) noexcept -> void;
+```
+
+The next head starts at at.
+
+### function `head_scanner::shift`
+
+```c++
+constexpr auto shift(const ca::usz by) noexcept -> void;
+```
+
+The buffer moved down by by bytes.
+
+### function `head_scanner::scan`
+
+```c++
+[[nodiscard]] auto scan(const char* const input, const ca::usz at, const ca::usz end, const ca::usz max_head, ca::usz& head_end) noexcept -> ca::http::impl::head_scan;
+```
+
+Goes on over input, whose head starts at at and which ends at end; head_end is past the empty line for head_scan::whole.
+
+## `http/impl/head_writer.hpp`
+
+### struct `head_writer`
+
+```c++
+struct head_writer final;
+```
+
+Writes an HTTP/1 head, text after text, up to a limit; what does not fit is dropped and remembered in _fits.
+
+### function `head_writer::put_name`
+
+```c++
+auto put_name(const ca::sv::str name) noexcept -> void;
+```
+
+name in lowercase.
+
 ## `http/impl/hpack_decoder.hpp`
 
 ### struct `field_list`
@@ -5075,6 +5798,16 @@ struct stream_memory final;
 ```
 
 Where an h2_core takes the memory of its streams, blocks aligned to _alignment, null when there is none; and _extra bytes its user wants beside each stream.
+
+## `http/impl/take_field.hpp`
+
+### function `take_field`
+
+```c++
+[[nodiscard]] inline auto take_field(char*& at, const char* const end, ca::http::field& field) noexcept -> bool;
+```
+
+Reads the field line at at, whose CR LF a head_scanner found before end, and moves at past it: field is its name, lowercased in place, and its value without the blanks around it. False for a line that is no field: no name, no colon right after it, a control character.
 
 ## `http/impl/token_bytes.hpp`
 

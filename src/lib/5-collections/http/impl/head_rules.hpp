@@ -4,6 +4,7 @@
 #include "1-primitives/integers/u64.hpp"
 #include "2-vocabulary/sv/str.hpp"
 #include "5-collections/http/field.hpp"
+#include "5-collections/http/impl/same_name.hpp"
 
 
 // -- CA HTTP IMPL NAMESPACE -------------------------------------------------
@@ -28,6 +29,19 @@ namespace ca::http::impl {
 	/* @DOC Whether a response may be given field: a clean name and value, and no framing, which the
 	   engines write themselves. */
 	[[nodiscard]] auto is_response_field(const ca::http::field& field) noexcept -> bool;
+
+	/* @DOC Whether a request may be given field: what is_response_field says, and none of host, which
+	   is the request's authority, expect and te, whose answers the engines do not wait for. */
+	[[nodiscard]] auto is_request_field(const ca::http::field& field) noexcept -> bool;
+
+	/* @DOC lists for a list of several. */
+	[[nodiscard]] auto lists_among(ca::sv::str list, ca::sv::str lower) noexcept -> bool;
+
+	/* @DOC Whether list, comma-separated tokens in any case without blanks around the whole, holds
+	   lower. Inline for the usual list of one. */
+	[[nodiscard]] inline auto lists(const ca::sv::str list, const ca::sv::str lower) noexcept -> bool {
+		return ca::http::impl::same_name(list, lower) || (list.contains(',') && ca::http::impl::lists_among(list, lower));
+	}
 
 } // namespace ca::http::impl
 

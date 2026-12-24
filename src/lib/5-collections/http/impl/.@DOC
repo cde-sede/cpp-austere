@@ -1,9 +1,14 @@
-The parts of the HTTP/1 engine.
+The parts of the HTTP/1 engines.
 
 | File | Holds |
 |---|---|
-| `h1_core` | the engine over borrowed memory: scanning, parsing, body framing, response writing |
-| `h1_memory` | how much memory an engine takes for given limits, and an `h1_core` laid over it |
+| `h1_core` | the server's engine over borrowed memory: requests in, responses out |
+| `h1_client_core` | the client's: requests out, responses in, and sending one again |
+| `head_scanner`, `take_field` | finding where a head ends, and reading it field by field |
+| `body_reader` | a body by its length, in chunks or up to the end of the connection |
+| `head_writer`, `chunk_writer` | heads and chunks into the output buffer |
+| `head_rules` | the fields an engine writes itself, and those that frame a message |
+| `h1_memory` | how much memory an engine takes for given limits, and a core laid over it |
 | `token_bytes` | which bytes a token is made of, and their lowercase |
 | `same_name` | a field name compared in any case |
 | `has_control` | whether a field value holds a byte it may not |

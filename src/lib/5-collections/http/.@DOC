@@ -1,11 +1,15 @@
-HTTP without the network: what a request and a response are, and `h1_engine` and
-`h2_engine`, which speak HTTP/1.0 and 1.1, and HTTP/2, over bytes the program carries itself. Programs that want a server use
-`ca::http::serve` or `ca::http::server` (layer 7), built on it.
+HTTP without the network: what a request and a response are, and the engines that speak it over bytes
+the program carries itself: `h1_engine` and `h2_engine` for a server, in HTTP/1.0 and 1.1 and in
+HTTP/2, and `h1_client_engine` for a client, in HTTP/1.1. Programs that want a server use
+`ca::http::serve` or `ca::http::server` (layer 7), and those that ask one `ca::http::fetch` or
+`ca::http::client`, all built on them.
 
 | Name | Is |
 |---|---|
 | `http::h1_engine<A>` | the server side of a connection: bytes in, events out, responses in, bytes out |
 | `http::h2_engine<A>` | the same for HTTP/2, many exchanges at once |
+| `http::h1_client_engine<A>` | the client side of a connection: requests in, events out |
+| `http::response`, `http::response_event` | a response's head, and one step of its arrival: the head, bytes of the body, the end |
 | `http::event`, `http::event_kind` | one step of an exchange: a request, bytes of its body, its end, or its early end |
 | `http::request` | a request's head: `method()`, `path()`, `query()`, `authority()`, `fields()`, `content_length()` |
 | `http::field`, `http::fields` | a header field, and those of a message: `fields.get("accept")`, names in any case |
@@ -129,6 +133,52 @@ auto main(void) -> int {
   exchange, and never reach the program.
 - A peer that opens and cancels exchanges without end, or sends frames that ask nothing, is cut off
   with ENHANCE_YOUR_CALM. Priorities are ignored, and nothing is pushed.
+
+### The client side
+
+`h1_client_engine` is the same machine turned round: `begin` a request, `send` its body, `finish` it,
+and take the response as events. One request at a time; the next may begin when `is_ready()`.
+
+```c++
+#include "ca/h1_client_engine.hpp"
+#include "ca/http.hpp"
+#include "ca/sv.hpp"
+
+auto main(void) -> int {
+	auto engine = ca::http::h1_client_engine<>::make();
+	if (!engine)
+		return 1;
+	auto stream = engine->begin("GET", "/greet", "example.org", {{"accept", "text/plain"}}, 0U);
+	if (!stream || !engine->finish(*stream))
+		return 2;
+	const ca::sv::str request{engine->output().data(), engine->output().size()};
+	if (request != "GET /greet HTTP/1.1\r\nhost: example.org\r\naccept: text/plain\r\n\r\n")
+		return 3;
+	engine->sent(request.size());
+
+	const ca::sv::str response = "HTTP/1.1 200 OK\r\nContent-Length: 5\r\n\r\nhello";
+	if (engine->receive(response) != response.size())
+		return 4;
+	for (;;) {
+		auto event = engine->next_event();
+		if (!event || !*event)
+			return 5;
+		const ca::http::response_event& e = **event;
+		if (e.kind() == ca::http::response_event_kind::response && e.response().status() != 200U)
+			return 6;
+		if (e.kind() == ca::http::response_event_kind::body && !engine->consume(e.stream(), e.body().size()))
+			return 7;
+		if (e.kind() == ca::http::response_event_kind::end)
+			return engine->is_ready() && engine->cleanup() ? 0 : 8;
+	}
+}
+```
+
+- A response that breaks the protocol is `errc::protocol_error`, one over a limit `errc::no_space`,
+  and one cut short `errc::connection_reset`. The connection is of no use after any of them.
+- `receive_end` tells that the peer closed: the end of a body without a length, a failure elsewhere.
+- Interim responses (100, 103) are dropped, and an upgrade, never asked for, is a protocol error.
+- `replay` puts the request back in the output for another connection, when `can_replay()`.
 
 ### HTTP/3
 

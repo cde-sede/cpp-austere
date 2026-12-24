@@ -6,7 +6,7 @@ Layer 7: services, whole protocol endpoints a program runs on a reactor. They pu
 
 | Folder | Contents |
 |---|---|
-| `http/` | `http::serve`, `http::make_simple`, `http::server`: HTTP servers |
+| `http/` | `http::serve`, `http::make_simple`, `http::server`: HTTP servers; `http::fetch`, `http::client`: HTTP clients |
 
 ```c++
 #include "ca/make_simple.hpp"
@@ -32,7 +32,7 @@ auto main(void) -> int {
 
 ## `http/`
 
-HTTP servers, at two levels. Both speak HTTP/1.0, 1.1 and 2, over TLS 1.3 when given an identity.
+HTTP servers and clients, each at two levels: whole messages, or a handler called as things happen. Servers speak HTTP/1.0, 1.1 and 2, over TLS 1.3 when given an identity; clients speak HTTP/1.1 in the clear.
 
 | Name | For |
 |---|---|
@@ -42,6 +42,12 @@ HTTP servers, at two levels. Both speak HTTP/1.0, 1.1 and 2, over TLS 1.3 when g
 | `http::exchange` | a request and its response, what functions and handlers work on |
 | `http::exchange_id`, `http::exchange_end` | an exchange's name past its end, and how it ended |
 | `http::server_options` | limits, timeouts, the number of connections, sharing a port |
+| `http::fetch(endpoint, request)` | one request, waited for: the whole client of a small program |
+| `http::client<H, A>` | many requests at once on a reactor, connections kept: an object per call |
+| `http::buffered_call<F, A>` | the handler that gathers a response and gives it to a function |
+| `http::outgoing_request`, `http::reply<A>` | what to ask, and a whole response, owned |
+| `http::call`, `http::call_id` | a request under way, what handlers work on, and its name past its end |
+| `http::client_options` | limits, timeouts, the number of connections |
 
 ### A function
 
@@ -199,6 +205,99 @@ A server runs on one reactor, so one thread. For several, give each thread its r
 
 `drain()` stops accepting and lets the exchanges under way end; `cleanup()` ends them at once.
 
+### Asking
+
+`fetch` sends one request and waits. A response is a success whatever its status; only not getting a whole one is a failure.
+
+```c++
+#include "ca/fetch.hpp"
+
+[[nodiscard]] auto is_up(const ca::u16 port) noexcept -> bool {
+	auto reply = ca::http::fetch(ca::sys::ipv4_endpoint::loopback(port), {.target = "/health", .fields = {{"accept", "text/plain"}}});
+	if (!reply)
+		return false;
+	const bool up = reply->status() == 200U && reply->body() == "ok";
+	return reply->cleanup() && up;
+}
+```
+
+It holds its thread meanwhile and opens a connection each time. A program with a reactor makes a `client`, whose `start` returns at once. With `buffered_call`, a function gets each outcome:
+
+```c++
+#include "ca/buffered_call.hpp"
+#include "ca/client.hpp"
+#include "ca/make_simple.hpp"
+#include "ca/reactor.hpp"
+
+auto main(void) -> int {
+	auto reactor = ca::io::reactor::make();
+	if (!reactor)
+		return 1;
+	auto answer = [](ca::http::exchange& x, const ca::sv::str body) noexcept -> ca::result<void> {
+		return x.respond(200U, body);
+	};
+	auto server = ca::http::make_simple(*reactor, ca::sys::ipv4_endpoint::loopback(0U), answer);
+	if (!server || !server->start())
+		return 2;
+	auto endpoint = server->endpoint();
+	if (!endpoint)
+		return 3;
+
+	ca::u32 good = 0U;
+	auto done = [&good](ca::result<ca::http::reply<>>& outcome) noexcept -> void {
+		if (outcome && outcome->body() == "hello")
+			++good;
+	};
+	auto client = ca::http::client<ca::http::buffered_call<decltype(done)>>::make(*reactor);
+	if (!client)
+		return 4;
+	for (int i = 0; i < 3; ++i)
+		if (!client->start(*endpoint, {.method = "POST", .target = "/", .body = "hello"}, {&done}))
+			return 5;
+	while (client->calls() != 0U)
+		if (!reactor->run_once(1000000))
+			return 6;
+	return good == 3U && client->cleanup() && server->cleanup() && reactor->cleanup() ? 0 : 7;
+}
+```
+
+`client<H>` with a handler of its own streams both ways, as `server<H>` does: `on_response` when the head is there, `on_body` for each piece, given back with `consume`, `on_body_end`, and always `on_close`, with the reason when the call failed. A request with `.streamed = true` gets its body from `on_writable`, through `send` and `finish`.
+
+- **Copies**: `start` copies the head, and what does not fit of the body, so nothing of the request has to outlive it.
+- **Connections** are kept after a call and reused for the same endpoint, one call at a time each. At `max_connections` an idle one is given up for another endpoint; when all are busy, `start` fails with `errc::busy`. A connection is free again when `on_close` runs, so the next call starts there.
+- **Sent again**: a kept connection is looked at before it is used again, and left when the peer closed it or sent bytes nobody asked for. It may still be closed just as a request goes out: the request is then sent once more, over a new one, if nothing came back and its method may be repeated. A POST that may have arrived fails with `errc::connection_reset` instead: only the program knows.
+- **Timeouts** bound the connection, each wait and, with `total_timeout`, the whole call: `errc::timed_out`. A handler that holds bytes back is not timed.
+- **Ending**: `call.abort()` ends one call, `drain()` lets those under way end and takes no more, `cleanup()` ends them all.
+
+It takes addresses, not names: there is no resolver yet. It does no TLS, no HTTP/2, no proxy, and follows no redirect.
+
+## `http/buffered_call.hpp`
+
+### class `buffered_call`
+
+```c++
+template <typename F, ca::is_allocator A = ca::heap>
+class buffered_call final;
+```
+
+The handler (is_call_handler) for responses taken whole: it gathers the head and the body into a ca::http::reply, then calls F once, with it or with why the call failed. Start one with the function to call, which stays where it is until then: `client.start(endpoint, request, {&f})`. F (is_reply_function) may be incomplete where the type is named.
+
+### alias `buffered_call::context_type`
+
+```c++
+using context_type = call_target;
+```
+
+The function, the largest body to hold (16 MiB; errc::no_space past it), and where the reply is kept.
+
+### function `buffered_call::on_response`
+
+```c++
+[[nodiscard]] auto on_response(ca::http::call& c) noexcept -> ca::result<void>;
+```
+
+Makes room for the length announced, up to 64 KiB: past that, only for bytes that came.
+
 ## `http/buffered_handler.hpp`
 
 ### class `buffered_handler`
@@ -225,6 +324,233 @@ The function, and where bodies are gathered.
 ```
 
 Makes room for the length announced, up to 64 KiB: past that, only for bytes that came.
+
+## `http/call.hpp`
+
+### class `call`
+
+```c++
+class call final;
+```
+
+One request of a client and the response to it, as a handler sees them: ca::http::exchange for the other side. It exists, at the same address, until the handler's on_close: keep its address, or its id(), to go on later, from a timer, a task or another watcher of the same reactor. In on_close itself it is over: every method fails, and there is no response left.
+
+Used on the reactor's thread only. Another thread posts a task that calls client::find.
+
+### function `call::response`
+
+```c++
+[[nodiscard]] auto response(void) const noexcept -> const ca::http::response&;
+```
+
+The response's head, from on_response on; its views last as long as the call. Status 0 before.
+
+### function `call::status`
+
+```c++
+[[nodiscard]] auto status(void) const noexcept -> ca::u32;
+```
+
+response().status().
+
+### function `call::field`
+
+```c++
+[[nodiscard]] auto field(ca::sv::str name) const noexcept -> ca::optional<ca::sv::str>;
+```
+
+The value of the response's first field called name, in any case.
+
+### function `call::id`
+
+```c++
+[[nodiscard]] auto id(void) const noexcept -> ca::http::call_id;
+```
+
+Its name past this thread or its end.
+
+### function `call::reactor`
+
+```c++
+[[nodiscard]] auto reactor(void) const noexcept -> ca::io::reactor&;
+```
+
+The reactor it runs on.
+
+### function `call::send`
+
+```c++
+[[nodiscard]] auto send(ca::span<const ca::byte> bytes) noexcept -> ca::result<ca::usz>;
+```
+
+For a streamed request: takes as much of bytes as the connection has room for, copied, and returns how much. After less than all, on_writable is called once there is room again.
+
+### function `call::finish`
+
+```c++
+[[nodiscard]] auto finish(void) noexcept -> ca::result<void>;
+```
+
+Ends a streamed request; errc::invalid_argument when it is shorter than announced, or for one that is not streamed.
+
+### function `call::consume`
+
+```c++
+[[nodiscard]] auto consume(ca::usz count) noexcept -> ca::result<void>;
+```
+
+Gives back count of the bytes on_body got: their room takes more of the body only then, so not calling it holds the peer back, and on_body_end waits for the last of them. The bytes stay valid until all those received are consumed. errc::invalid_argument past what was received.
+
+### function `call::abort`
+
+```c++
+auto abort(void) noexcept -> void;
+```
+
+Gives the call up, and its connection: on_close gets errc::connection_aborted.
+
+## `http/call_id.hpp`
+
+### class `call_id`
+
+```c++
+class call_id final;
+```
+
+Names a call of a client for as long as the client lives: never reused, so it can be kept past the call's end, and by another thread, and looked up with client::find. The default one names no call.
+
+### function `call_id::call_id`
+
+```c++
+constexpr explicit call_id(const ca::u64 serial) noexcept
+: _serial{serial};
+```
+
+Made by clients.
+
+## `http/client.hpp`
+
+### class `client`
+
+```c++
+template <typename H, ca::is_allocator A = ca::heap>
+class client final : private ca::http::impl::client_core;
+```
+
+Sends HTTP/1.1 requests from a reactor, building an H (is_call_handler) for each. In the clear only, to addresses: it knows neither TLS nor names, and follows no redirect.
+
+Connections are kept once their call is over, and carry the next one to the same endpoint; a connection carries one call at a time. When the peer closed a kept one just as a request went out, the request goes out again over a new one, once, if nothing came back and it may be repeated (GET, HEAD, PUT, DELETE, OPTIONS, TRACE, or none of it was sent).
+
+One client belongs to one reactor, so to one thread, and stays put from the first start() to cleanup(). Memory comes from A: a table of connections at make, one block per connection, one per call, and what a large body leaves to send. H may still be incomplete where the type is named, so a handler can hold a pointer to its client and start the next call.
+
+### alias `client::context_type`
+
+```c++
+using context_type = ca::http::impl::context_of<H>;
+```
+
+What handlers are built from: H::context_type, or an empty type.
+
+### alias `client::rebind`
+
+```c++
+template <ca::is_allocator B>
+using rebind = ca::http::client<H, B>;
+```
+
+The same client over allocator B.
+
+### function `client::client`
+
+```c++
+client(self&& other) noexcept
+: core{ca::move(other)}, _allocator{other._allocator};
+```
+
+Takes other's memory. Traps once other has a connection.
+
+### function `client::make_in`
+
+```c++
+[[nodiscard]] static auto make_in(const A& allocator, ca::io::reactor& reactor, const ca::http::client_options& options = ca::http::impl::DEFAULT_CLIENT_OPTIONS) noexcept -> ca::result<self>;
+```
+
+A client without a connection yet, its memory from allocator. errc::invalid_argument for limits too small to work with, or no connection.
+
+### function `client::make`
+
+```c++
+[[nodiscard]] static auto make(ca::io::reactor& reactor, const ca::http::client_options& options = ca::http::impl::DEFAULT_CLIENT_OPTIONS) noexcept -> ca::result<self> requires ca::is_stateless_allocator<A>;
+```
+
+make_in over A{}.
+
+### function `client::connections`
+
+```c++
+[[nodiscard]] auto connections(void) const noexcept -> ca::u32;
+```
+
+Connections open now, idle ones included.
+
+### function `client::calls`
+
+```c++
+[[nodiscard]] auto calls(void) const noexcept -> ca::u32;
+```
+
+Calls not over yet.
+
+### function `client::find`
+
+```c++
+[[nodiscard]] auto find(const ca::http::call_id id) const noexcept -> ca::optional<ca::http::call&>;
+```
+
+The call named id, or nothing when it is over. On the reactor's thread. Linear in client_options::max_connections.
+
+### function `client::start`
+
+```c++
+[[nodiscard]] auto start(const ca::sys::ipv4_endpoint endpoint, const ca::http::outgoing_request& request, const context_type& context) noexcept -> ca::result<ca::http::call_id> requires ca::http::impl::has_context<H>;
+```
+
+Sends request to endpoint, H built from context, and returns the call's name; its callbacks come from the reactor, never from here. A failure means there is no call, and no handler: errc::invalid_argument for a request that cannot be written, errc::no_space for a head over the output buffer, errc::busy when max_connections calls are under way (start the next from on_close), errc::not_connected after drain() or cleanup().
+
+### function `client::drain`
+
+```c++
+auto drain(void) noexcept -> void;
+```
+
+Takes no more calls and closes idle connections, now and as calls end: the reactor's run returns after the last one when it has nothing else to watch.
+
+### function `client::cleanup`
+
+```c++
+[[nodiscard]] auto cleanup(void) noexcept -> ca::result<void>;
+```
+
+Ends every call at once (errc::connection_aborted), closes the connections and gives the memory back. errc::busy, nothing done, from inside a handler's callback.
+
+## `http/client_options.hpp`
+
+### struct `client_options`
+
+```c++
+struct client_options final;
+```
+
+How a client treats its connections. Times are in nanoseconds, negative for no limit; past one, the call ends with errc::timed_out.
+
+- limits: what each response may send and hold. Bodies have no limit unless given one: a handler takes them in pieces.
+- max_connections: connections at once, so calls at once, idle ones included; an idle one makes room for a call to another endpoint.
+- connect_timeout: for the connection to be made.
+- write_timeout: between two pieces of a request the peer reads.
+- response_timeout: from the request sent to the whole head of the response.
+- body_timeout: between two pieces of a body, while the handler wants more.
+- total_timeout: for a whole call.
+- idle_timeout: how long a connection is kept for a next call to its endpoint; 0 keeps none.
 
 ## `http/exchange.hpp`
 
@@ -419,6 +745,35 @@ constexpr exchange_id(const ca::u32 slot, const ca::u32 serial, const ca::u64 st
 
 The exchange stream of the connection in slot, the serial-th to be there.
 
+## `http/fetch.hpp`
+
+### function `fetch`
+
+```c++
+[[nodiscard]] auto fetch(ca::sys::ipv4_endpoint endpoint, const ca::http::outgoing_request& request, const ca::http::client_options& options = ca::http::impl::DEFAULT_FETCH_OPTIONS) noexcept -> ca::result<ca::http::reply<>>;
+```
+
+Sends request to endpoint and waits for the whole response, whatever its status: the whole client of a small program. The thread does nothing else meanwhile, and the connection is closed after; for several calls at once or in a row, give a client buffered_call or a handler. A body over limits.max_body, 16 MiB unless set, is errc::no_space. The reply is the caller's to clean up.
+
+## `http/is_call_handler.hpp`
+
+### concept `is_call_handler`
+
+```c++
+template <typename H>
+concept is_call_handler = requires (H& handler, ca::http::call& c) {
+    { handler.on_response(c) } -> ca::is_same<ca::result<void>>;
+};
+```
+
+What follows a call: an H is built for each, called as it goes, and dropped at the end. Only on_response is required; each returns result\<void>, except on_close.
+
+- on_writable(call&): for a streamed request, its body may be sent; again when there is room after a send that took less than all.
+- on_response(call&): the head of the response is there, whatever its status.
+- on_body(call&, span\<const byte>): more of the body, to be consumed. Without it the body is read and dropped.
+- on_body_end(call&): the response is whole, also when it had no body.
+- on_close(const result\<void>&): the last call, always made: H releases what it holds here. Ok when the response came whole, otherwise why it did not: errc::connection_refused, errc::timed_out, errc::connection_reset (the peer left), errc::protocol_error, errc::no_space (over a limit), errc::connection_aborted (abort, or client::cleanup), the error of a callback. The connection is free by then: it may start the next call. A callback that fails ends the call, and its connection, with that error. With a type context_type, H is built from the context_type given to client::start; without, from nothing.
+
 ## `http/is_handler.hpp`
 
 ### concept `is_handler`
@@ -437,6 +792,19 @@ What answers a request: an H is built for each, called as it comes, and dropped 
 - on_body_end(exchange&): the request is whole, also when it had no body. Not called once the response is finished.
 - on_writable(exchange&): there is room again after a send that took less than all.
 - on_close(exchange_end): the last call, always made: H releases what it holds here. A failure answers with its status (ca::http::refuse, 500 for other errors) when no response has begun, and aborts the exchange otherwise. With a type context_type, H is built from the context_type given to the server (a pointer to the program's state, say); without, from nothing.
+
+## `http/is_reply_function.hpp`
+
+### concept `is_reply_function`
+
+```c++
+template <typename F, typename A = ca::heap>
+concept is_reply_function = requires (F& f, ca::result<ca::http::reply<A>>& outcome) {
+    f(outcome);
+};
+```
+
+A function that takes whole responses, for buffered_call: f(result<reply\<A>>&), the reply, whatever its status, or why there is none. It moves the reply out to keep it; one left there is cleaned up after.
 
 ## `http/is_simple_handler.hpp`
 
@@ -459,6 +827,102 @@ template <ca::http::is_simple_handler F>
 ```
 
 A server calling f for each request, its body gathered, on a reactor of the caller's: start() it as any other. f stays where it is until the server is cleaned up. Bodies are held in memory: at most limits.max_body bytes each, max_connections at once.
+
+## `http/outgoing_request.hpp`
+
+### struct `outgoing_request`
+
+```c++
+struct outgoing_request final;
+```
+
+What a client is to ask, borrowed for the time of the call that takes it: write it in place, `client.start(endpoint, {.method = "POST", .target = "/new", .body = text})`.
+
+- method: any but CONNECT.
+- target: the path and the query, percent-encoded already: "/a?b=c".
+- authority: the host the request is for, with its port when it is not 80; the endpoint's address when empty.
+- fields: header fields. Naming one that frames the message (host, content-length, transfer-encoding, connection, ...) is errc::invalid_argument.
+- body: the whole body, copied.
+- streamed: the handler sends the body instead, from on_writable, and body is empty.
+- length: how long a streamed body is, when known.
+
+## `http/reply.hpp`
+
+### class `reply`
+
+```c++
+template <ca::is_allocator A = ca::heap>
+class reply final;
+```
+
+A whole response, head and body, in memory of its own: what fetch returns, and outlives the connection it came by. Its views last until cleanup(), moves included.
+
+### alias `reply::rebind`
+
+```c++
+template <ca::is_allocator B>
+using rebind = ca::http::reply<B>;
+```
+
+The same reply over allocator B.
+
+### function `reply::reply`
+
+```c++
+explicit reply(const A& allocator) noexcept
+: _text{allocator}, _fields{allocator}, _body{allocator}, _status{0U};
+```
+
+An empty one, status 0, its memory to come from allocator.
+
+### function `reply::reply`
+
+```c++
+reply(self&& other) noexcept
+: _text{ca::move(other._text)}, _fields{ca::move(other._fields)}, _body{ca::move(other._body)}, _status{other._status};
+```
+
+Takes other's memory, leaving it empty.
+
+### function `reply::field`
+
+```c++
+[[nodiscard]] auto field(const ca::sv::str name) const noexcept -> ca::optional<ca::sv::str>;
+```
+
+The value of the first field called name, in any case.
+
+### function `reply::set_head`
+
+```c++
+[[nodiscard]] auto set_head(const ca::http::response& response) noexcept -> ca::result<void>;
+```
+
+Copies the head of response, for an empty reply.
+
+### function `reply::reserve_body`
+
+```c++
+[[nodiscard]] auto reserve_body(const ca::usz size) noexcept -> ca::result<void>;
+```
+
+Makes room for size bytes of body in all.
+
+### function `reply::append_body`
+
+```c++
+[[nodiscard]] auto append_body(const ca::span<const ca::byte> bytes) noexcept -> ca::result<void>;
+```
+
+Adds a copy of bytes to the body.
+
+### function `reply::cleanup`
+
+```c++
+[[nodiscard]] auto cleanup(void) noexcept -> ca::result<void>;
+```
+
+Gives the memory back; the reply is empty after.
 
 ## `http/serve.hpp`
 
@@ -598,7 +1062,7 @@ How a server treats its connections. Times are in nanoseconds.
 
 ## `http/impl/`
 
-The untyped half of `http::server`, compiled once for every handler and allocator.
+The untyped halves of `http::server` and `http::client`, compiled once for every handler and allocator.
 
 | File | Holds |
 |---|---|
@@ -607,10 +1071,194 @@ The untyped half of `http::server`, compiled once for every handler and allocato
 | `service_table` | the calls into the types of a `server<H, A>` |
 | `context_of` | the context a handler is built from |
 | `default_options` | the options of a server given none |
+| `client_core` | the table of a client's connections, which of them a call gets, their memory |
+| `client_connection` | a socket to a server, its engine, its timer and the call it carries |
+| `call_table` | the calls into the types of a `client<H, A>` |
+| `default_client_options` | the options of a client, and of a `fetch`, given none |
 
 A connection does everything in one loop, `_advance`: settle what the handler left to do, take the engine's next event, send what is out, until nothing moves. Handlers are only called from it, and a connection is only freed at its end, so a callback may call anything on its exchange.
 
 Closing takes two steps, for a socket closed with input unread makes the kernel reset the connection and drop what the peer had not read yet: the sending side is shut first, and input dropped until the peer closes or `linger_timeout` passes.
+
+A client's connection works the same way, from its own `_advance`. A call has a block of its own, apart from the connection's, so the connection is back in the table, ready for another call, before `on_close` runs. A socket the peer hung up is no longer watched, since epoll would report it for ever; what it still holds is read as the handler consumes.
+
+## `http/impl/call_table.hpp`
+
+### struct `call_table`
+
+```c++
+struct call_table final;
+```
+
+What an untyped client_core calls of the ca::http::client<H, A> over it: the handler's size, how to build one at an address from a context, its callbacks (on_close destroys it too), and the allocator.
+
+## `http/impl/client_connection.hpp`
+
+### class `client_connection`
+
+```c++
+class client_connection final : public ca::io::watcher<ca::http::impl::client_connection>, public ca::io::timer<ca::http::impl::client_connection>;
+```
+
+One connection of a client to an endpoint: moves bytes between its socket and its engine, turns the engine's events into calls of the handler, and keeps the time. It lives in one block, from client_core, with the engine's buffers, and carries one call after another; between two it waits, watched, for the peer to close it or for its time to pass.
+
+Everything goes through _advance, as in the server's connection: handlers are only called from there, and a call only ends there or in on_timer and end. Ending a call gives the connection back, or releases it, before the handler hears of it, so nothing here is touched after.
+
+A connection kept from an earlier call may have been closed by the peer while the request was on its way. When nothing came back and the request may be repeated, it goes out again, once, over a new socket.
+
+### function `client_connection::client_connection`
+
+```c++
+client_connection(ca::http::impl::client_core& client, void* buffers, ca::sys::ipv4_endpoint endpoint, ca::u32 slot) noexcept;
+```
+
+To endpoint, without a socket yet, its engine over buffers.
+
+### function `client_connection::current`
+
+```c++
+[[nodiscard]] auto current(void) const noexcept -> ca::http::call*;
+```
+
+The call it carries, or null.
+
+### function `client_connection::is_advancing`
+
+```c++
+[[nodiscard]] auto is_advancing(void) const noexcept -> bool;
+```
+
+Whether a callback of its call may be running.
+
+### function `client_connection::due`
+
+```c++
+[[nodiscard]] auto due(void) const noexcept -> ca::i64;
+```
+
+When an idle one is given up.
+
+### function `client_connection::open`
+
+```c++
+[[nodiscard]] auto open(void) noexcept -> ca::result<void>;
+```
+
+Opens the socket: connecting, and watched.
+
+### function `client_connection::take`
+
+```c++
+[[nodiscard]] auto take(ca::http::call& c, const ca::http::outgoing_request& request) noexcept -> ca::result<void>;
+```
+
+Writes request for c, which it carries from then on; its reactor does the rest. On failure it carries nothing, and is to be released unless it is_ready().
+
+### function `client_connection::is_ready`
+
+```c++
+[[nodiscard]] auto is_ready(void) const noexcept -> bool;
+```
+
+Whether it could take a call.
+
+### function `client_connection::is_fresh`
+
+```c++
+[[nodiscard]] auto is_fresh(void) noexcept -> bool;
+```
+
+Whether an idle one may be used again, by a look at its socket: the peer may have closed it, or sent what would pass for the next answer, since the reactor last ran.
+
+### function `client_connection::end`
+
+```c++
+auto end(ca::error why) noexcept -> void;
+```
+
+Ends the call it carries with why, and is released.
+
+### function `client_connection::close`
+
+```c++
+auto close(void) noexcept -> void;
+```
+
+Leaves the reactor and closes the socket: for client_core::release.
+
+## `http/impl/client_core.hpp`
+
+### class `client_core`
+
+```c++
+class client_core;
+```
+
+ca::http::client without its types: the connections, idle or not, and the memory of them and of the calls through the call table. A call has a block of its own, its handler after it, so its connection is free for the next one while on_close runs.
+
+### function `client_core::client_core`
+
+```c++
+client_core(ca::io::reactor& reactor, const ca::http::impl::call_table& table, const ca::http::client_options& options) noexcept;
+```
+
+Not live.
+
+### function `client_core::client_core`
+
+```c++
+client_core(self&& other) noexcept;
+```
+
+Takes other's slots. Traps once other has a connection.
+
+### function `client_core::open`
+
+```c++
+[[nodiscard]] auto open(void) noexcept -> ca::result<void>;
+```
+
+Takes the slots, the memory from the table's allocator.
+
+### function `client_core::keeps_connections`
+
+```c++
+[[nodiscard]] auto keeps_connections(void) const noexcept -> bool;
+```
+
+Whether a connection waits for a next call once its own is over.
+
+### function `client_core::after`
+
+```c++
+[[nodiscard]] static auto after(ca::i64 delay) noexcept -> ca::i64;
+```
+
+delay nanoseconds from now on the reactor's clock; never for a negative one.
+
+### function `client_core::start`
+
+```c++
+[[nodiscard]] auto start(ca::sys::ipv4_endpoint endpoint, const ca::http::outgoing_request& request, const void* context) noexcept -> ca::result<ca::http::call_id>;
+```
+
+Opens a call, its handler built from what context points to.
+
+### function `client_core::release`
+
+```c++
+auto release(ca::http::impl::client_connection& connection) noexcept -> void;
+```
+
+Closes a connection that carries no call, and takes its memory and slot back.
+
+### function `client_core::end_call`
+
+```c++
+auto end_call(ca::http::call& c, const ca::result<void>& done) noexcept -> void;
+```
+
+Tells c's handler, and takes the memory of both back.
 
 ## `http/impl/connection.hpp`
 
@@ -682,6 +1330,24 @@ using context_of = typename ca::http::impl::context_type_of<H>::type;
 ```
 
 H::context_type, or no_context.
+
+## `http/impl/default_client_options.hpp`
+
+### variable `DEFAULT_CLIENT_OPTIONS`
+
+```c++
+inline constexpr ca::http::client_options DEFAULT_CLIENT_OPTIONS;
+```
+
+The options of a client given none.
+
+### variable `DEFAULT_FETCH_OPTIONS`
+
+```c++
+inline constexpr ca::http::client_options DEFAULT_FETCH_OPTIONS;
+```
+
+The options of a fetch given none: a response is held in memory, so its body has a limit, 16 MiB.
 
 ## `http/impl/default_options.hpp`
 

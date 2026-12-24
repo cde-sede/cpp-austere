@@ -44,3 +44,4 @@ static_assert(ca::errc::in_progress.code() == EINPROGRESS);
 static_assert(ca::errc::not_implemented.code() == ENOSYS);
 static_assert(ca::errc::timed_out.code() == ETIMEDOUT);
 static_assert(ca::errc::not_recoverable.code() == ENOTRECOVERABLE);
+static_assert(ca::errc::protocol_error.code() == EPROTO);

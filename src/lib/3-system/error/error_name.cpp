@@ -45,6 +45,7 @@
 		case ca::errc::not_implemented.code():  return "not_implemented";
 		case ca::errc::timed_out.code():        return "timed_out";
 		case ca::errc::not_recoverable.code():  return "not_recoverable";
+		case ca::errc::protocol_error.code():   return "protocol_error";
 		default:                                return {};
 	}
 }

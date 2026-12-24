@@ -14,6 +14,8 @@
 #include "5-collections/http/engine_limits.hpp"
 #include "5-collections/http/event.hpp"
 #include "5-collections/http/field.hpp"
+#include "5-collections/http/impl/body_reader.hpp"
+#include "5-collections/http/impl/head_scanner.hpp"
 #include "5-collections/http/request.hpp"
 
 
@@ -53,29 +55,6 @@ namespace ca::http::impl {
 
 			using self = ca::http::impl::h1_core;
 
-			enum class body_state : ca::u8 {
-				fixed,
-				chunk_size_first,
-				chunk_size,
-				chunk_extension,
-				chunk_size_lf,
-				chunk_data,
-				chunk_data_cr,
-				chunk_data_lf,
-				trailer_first,
-				trailer_line,
-				trailer_lf,
-				last_lf,
-				done,
-			};
-
-			enum class body_step : ca::u8 {
-				bytes,
-				more,
-				done,
-				failed,
-			};
-
 			enum class response_state : ca::u8 {
 				waiting,
 				fixed,
@@ -87,8 +66,6 @@ namespace ca::http::impl {
 
 			// -- private constants ------------------------------------------
 
-			static constexpr ca::usz FINAL_CHUNK = 5U;
-			static constexpr ca::usz CHUNK_FRAME = 12U;
 			static constexpr ca::u64 DRAIN_LIMIT = 65536U;
 
 
@@ -106,23 +83,18 @@ namespace ca::http::impl {
 			ca::usz _at;
 			ca::usz _end;
 			ca::usz _pinned;
-			ca::usz _scanned;
-			ca::usz _line;
 			ca::usz _unconsumed;
 
 			ca::usz _output_at;
 			ca::usz _output_end;
 
 			ca::u64 _stream;
-			ca::u64 _body_left;
-			ca::u64 _body_total;
 			ca::u64 _drained;
-			ca::usz _framing;
 			ca::u64 _response_left;
-			ca::u32 _refusal;
 
 			ca::http::request _request;
-			body_state _body;
+			ca::http::impl::head_scanner _scanner;
+			ca::http::impl::body_reader _body;
 			response_state _response;
 			bool _exchange;
 			bool _end_reported;
@@ -146,7 +118,7 @@ namespace ca::http::impl {
 			/* @DOC Over max_head + input_buffer bytes at input, output_buffer at output and max_fields
 			   fields, as limits says. */
 			h1_core(char* const input, char* const output, ca::http::field* const fields, const ca::http::engine_limits& limits) noexcept
-			: _input{input}, _output{output}, _fields{fields}, _input_size{limits.max_head + limits.input_buffer}, _output_size{limits.output_buffer}, _max_fields{limits.max_fields}, _max_head{limits.max_head}, _max_body{limits.max_body}, _at{0U}, _end{0U}, _pinned{0U}, _scanned{0U}, _line{0U}, _unconsumed{0U}, _output_at{0U}, _output_end{0U}, _stream{0U}, _body_left{0U}, _body_total{0U}, _drained{0U}, _framing{0U}, _response_left{0U}, _refusal{0U}, _request{}, _body{body_state::done}, _response{response_state::waiting}, _exchange{false}, _end_reported{false}, _blank_skipped{false}, _expects_continue{false}, _body_abandoned{false}, _muted{false}, _last{false}, _ended{false} {
+			: _input{input}, _output{output}, _fields{fields}, _input_size{limits.max_head + limits.input_buffer}, _output_size{limits.output_buffer}, _max_fields{limits.max_fields}, _max_head{limits.max_head}, _max_body{limits.max_body}, _at{0U}, _end{0U}, _pinned{0U}, _unconsumed{0U}, _output_at{0U}, _output_end{0U}, _stream{0U}, _drained{0U}, _response_left{0U}, _request{}, _scanner{0U, 0U}, _body{limits.max_body, limits.max_head},_response{response_state::waiting}, _exchange{false}, _end_reported{false}, _blank_skipped{false}, _expects_continue{false}, _body_abandoned{false}, _muted{false}, _last{false}, _ended{false} {
 			}
 
 
@@ -270,10 +242,6 @@ namespace ca::http::impl {
 			[[nodiscard]] auto _parse_request_line(ca::sv::str line) noexcept -> ca::u32;
 
 			[[nodiscard]] auto _parse_target(ca::sv::str target) noexcept -> ca::u32;
-
-			[[nodiscard]] auto _next_body(ca::span<const ca::byte>& bytes) noexcept -> body_step;
-
-			[[nodiscard]] auto _frame(char c) noexcept -> ca::u32;
 
 			auto _end_exchange(void) noexcept -> void;
 

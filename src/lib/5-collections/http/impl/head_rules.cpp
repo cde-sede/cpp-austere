@@ -67,3 +67,15 @@ namespace {
 [[nodiscard]] auto ca::http::impl::is_response_field(const ca::http::field& field) noexcept -> bool {
 	return ca::http::impl::is_token(field.name()) && !ca::http::impl::has_control(field.value()) && !is_framing_name(field.name());
 }
+
+[[nodiscard]] auto ca::http::impl::is_request_field(const ca::http::field& field) noexcept -> bool {
+	return ca::http::impl::is_response_field(field) && !ca::http::impl::same_name(field.name(), "host") && !ca::http::impl::same_name(field.name(), "expect") && !ca::http::impl::same_name(field.name(), "te");
+}
+
+[[nodiscard]] auto ca::http::impl::lists_among(const ca::sv::str list, const ca::sv::str lower) noexcept -> bool {
+
+	for (const ca::sv::str item : list.split(","))
+		if (ca::http::impl::same_name(ca::http::impl::without_blanks(item), lower))
+			return true;
+	return false;
+}

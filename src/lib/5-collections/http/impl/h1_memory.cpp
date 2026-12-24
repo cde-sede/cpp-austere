@@ -8,6 +8,16 @@ namespace {
 	constexpr ca::usz MAX_PART = 1U << 30U;
 	constexpr ca::usz MAX_STREAMS = 1U << 20U;
 
+	template <typename Core>
+	[[nodiscard]] auto core_over(void* const memory, const ca::http::engine_limits& limits) noexcept -> Core {
+
+		ca::http::field* const fields = static_cast<ca::http::field*>(memory);
+		for (ca::usz i = 0U; i < limits.max_fields; ++i)
+			ca::construct_at(fields + i);
+		char* const input = reinterpret_cast<char*>(fields + limits.max_fields);
+		return Core{input, input + limits.max_head + limits.input_buffer, fields, limits};
+	}
+
 } // namespace
 
 
@@ -22,10 +32,9 @@ namespace {
 }
 
 [[nodiscard]] auto ca::http::impl::h1_core_over(void* const memory, const ca::http::engine_limits& limits) noexcept -> ca::http::impl::h1_core {
+	return core_over<ca::http::impl::h1_core>(memory, limits);
+}
 
-	ca::http::field* const fields = static_cast<ca::http::field*>(memory);
-	for (ca::usz i = 0U; i < limits.max_fields; ++i)
-		ca::construct_at(fields + i);
-	char* const input = reinterpret_cast<char*>(fields + limits.max_fields);
-	return ca::http::impl::h1_core{input, input + limits.max_head + limits.input_buffer, fields, limits};
+[[nodiscard]] auto ca::http::impl::h1_client_core_over(void* const memory, const ca::http::engine_limits& limits) noexcept -> ca::http::impl::h1_client_core {
+	return core_over<ca::http::impl::h1_client_core>(memory, limits);
 }

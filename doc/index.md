@@ -16,7 +16,7 @@ The library is built in seven ordered layers. A layer depends only on the layers
 | 4-lifecycle | creation and destruction: allocators, arena, heap, `make`, `unique`, contexts |
 | 5-collections | containers, strings, maps, lists, paths, formatting, in-memory I/O, reports |
 | 6-resources | descriptors, buffered I/O, stdout and stderr, `print` |
-| 7-services | protocol servers on a reactor: `http::serve`, `http::server` |
+| 7-services | protocol servers and clients on a reactor: `http::serve`, `http::server`, `http::fetch`, `http::client` |
 
 Programs include the facade instead of the layer paths: `#include "ca/print.hpp"`, or `"ca/all.hpp"` for everything.
 
@@ -78,10 +78,10 @@ c++ -std=c++2c -nostdinc++ -fno-exceptions -fno-rtti -I src/lib prog.cpp -nostdl
 | [2-vocabulary](2-vocabulary.md) | 67 | 20/20 |
 | [3-system](3-system.md) | 283 | 5/5 |
 | [4-lifecycle](4-lifecycle.md) | 46 | 69/69 |
-| [5-collections](5-collections.md) | 146 | 47/47 |
+| [5-collections](5-collections.md) | 156 | 47/47 |
 | [6-resources](6-resources.md) | 38 | 4/4 |
-| [7-services](7-services.md) | 16 | 0/0 |
-| [ca](ca.md) | 185 | 0/0 |
+| [7-services](7-services.md) | 30 | 0/0 |
+| [ca](ca.md) | 199 | 0/0 |
 
 ## [1-primitives](1-primitives.md)
 
@@ -916,12 +916,19 @@ Layer 5: the owning data structures, and formatting, which only needs them and t
 - [`http/event_kind.hpp`](5-collections.md#httpeventkindhpp) - What an engine reports: the head of a request, bytes of its body, the end of it (also when it had...
 - [`http/field.hpp`](5-collections.md#httpfieldhpp) - A header field, borrowed: `{"content-type", "text/plain"}`.
 - [`http/fields.hpp`](5-collections.md#httpfieldshpp) - The header fields of a message, in the order received, borrowed.
+- [`http/h1_client_engine.hpp`](5-collections.md#httph1clientenginehpp) - The client side of an HTTP/1.1 connection without I/O: requests in, bytes out, bytes in, events out.
 - [`http/h1_engine.hpp`](5-collections.md#httph1enginehpp) - The server side of an HTTP/1.0 and 1.1 connection without I/O: bytes in, events out, responses in...
 - [`http/h2_engine.hpp`](5-collections.md#httph2enginehpp) - The server side of an HTTP/1.0 and 1.1 connection without I/O: bytes in, events out, responses in...
 - [`http/refuse.hpp`](5-collections.md#httprefusehpp) - The failure a handler returns to answer with an error status, 400 to 599 (500 for anything else):...
 - [`http/request.hpp`](5-collections.md#httprequesthpp) - The head of a request, borrowed from the engine that parsed it: every view lasts until the exchan...
+- [`http/response.hpp`](5-collections.md#httpresponsehpp) - The head of a response, borrowed from the engine that parsed it: every view lasts until the excha...
+- [`http/response_event.hpp`](5-collections.md#httpresponseeventhpp) - One step of an exchange as a client sees it: ca::http::event for the other side.
+- [`http/response_event_kind.hpp`](5-collections.md#httpresponseeventkindhpp) - What the engine of a client reports: the head of the response, bytes of its body, the end of it (...
 - [`http/status_of.hpp`](5-collections.md#httpstatusofhpp) - The status an error answers a request with: its own when it comes from ca::http::refuse or an eng...
 - [`http/version.hpp`](5-collections.md#httpversionhpp) - The protocol a request came by.
+- [`http/impl/body_reader.hpp`](5-collections.md#httpimplbodyreaderhpp) - What a body_reader found: bytes of the body, nothing without more input, the end of the body, or...
+- [`http/impl/chunk_writer.hpp`](5-collections.md#httpimplchunkwriterhpp) - What ends a body in chunks.
+- [`http/impl/h1_client_core.hpp`](5-collections.md#httpimplh1clientcorehpp) - The client side of an HTTP/1 connection over memory the caller lends, without I/O, clock or alloc...
 - [`http/impl/h1_core.hpp`](5-collections.md#httpimplh1corehpp) - What an h1_core waits for: nothing (between requests), the rest of a head, of a body, or the resp...
 - [`http/impl/h1_memory.hpp`](5-collections.md#httpimplh1memoryhpp) - Whether an engine can work within limits, and their memory be counted.
 - [`http/impl/h2_codes.hpp`](5-collections.md#httpimplh2codeshpp) - Types of HTTP/2 frames (RFC 9113 6).
@@ -930,6 +937,8 @@ Layer 5: the owning data structures, and formatting, which only needs them and t
 - [`http/impl/h2_stream.hpp`](5-collections.md#httpimplh2streamhpp) - An exchange of an HTTP/2 connection, at the start of a block of _size bytes that also holds what...
 - [`http/impl/has_control.hpp`](5-collections.md#httpimplhascontrolhpp) - Whether text holds a byte a field value may not: a control character other than a tab (CR, LF and...
 - [`http/impl/head_rules.hpp`](5-collections.md#httpimplheadruleshpp) - Whether text is a token: a method, a field name.
+- [`http/impl/head_scanner.hpp`](5-collections.md#httpimplheadscannerhpp) - What a head_scanner found: the head is not whole yet, it is, a line ends without CR LF or holds n...
+- [`http/impl/head_writer.hpp`](5-collections.md#httpimplheadwriterhpp) - Writes an HTTP/1 head, text after text, up to a limit; what does not fit is dropped and remembere...
 - [`http/impl/hpack_decoder.hpp`](5-collections.md#httpimplhpackdecoderhpp) - Where decoded fields go: up to _max_fields at _fields, their text in _max_text bytes at _text, an...
 - [`http/impl/hpack_writer.hpp`](5-collections.md#httpimplhpackwriterhpp) - Writes a header block into memory its user knows is large enough.
 - [`http/impl/huffman.hpp`](5-collections.md#httpimplhuffmanhpp) - Decodes HPACK's Huffman code (RFC 7541, appendix B) into out, as much as room holds; size is what...
@@ -938,6 +947,7 @@ Layer 5: the owning data structures, and formatting, which only needs them and t
 - [`http/impl/static_table.hpp`](5-collections.md#httpimplstatictablehpp) - The size of HPACK's static table (RFC 7541, appendix A).
 - [`http/impl/status_codes.hpp`](5-collections.md#httpimplstatuscodeshpp) - HTTP statuses as ca::error codes, past every errno: STATUS_BASE + status.
 - [`http/impl/stream_memory.hpp`](5-collections.md#httpimplstreammemoryhpp) - Where an h2_core takes the memory of its streams, blocks aligned to _alignment, null when there i...
+- [`http/impl/take_field.hpp`](5-collections.md#httpimpltakefieldhpp) - Reads the field line at at, whose CR LF a head_scanner found before end, and moves at past it: fi...
 - [`http/impl/token_bytes.hpp`](5-collections.md#httpimpltokenbyteshpp) - The bytes a token (a method, a field name) is made of, RFC 9110 5.6.2: each mapped to its lowerca...
 - [`io/memory_reader.hpp`](5-collections.md#iomemoryreaderhpp) - Buffered reader over text it does not own, which must outlive it: parse a string with the code th...
 - [`io/memory_writer.hpp`](5-collections.md#iomemorywriterhpp) - Writer into fixed memory the caller provides: format_to's snprintf.
@@ -1067,18 +1077,32 @@ Layer 6: objects backed by the operating system, and the services a program uses
 
 Layer 7: services, whole protocol endpoints a program runs on a reactor.
 
+- [`http/buffered_call.hpp`](7-services.md#httpbufferedcallhpp) - The handler (is_call_handler) for responses taken whole: it gathers the head and the body into a...
 - [`http/buffered_handler.hpp`](7-services.md#httpbufferedhandlerhpp) - The handler (is_handler) behind serve and make_simple: it gathers the whole body, then calls F once.
+- [`http/call.hpp`](7-services.md#httpcallhpp) - One request of a client and the response to it, as a handler sees them: ca::http::exchange for th...
+- [`http/call_id.hpp`](7-services.md#httpcallidhpp) - Names a call of a client for as long as the client lives: never reused, so it can be kept past th...
+- [`http/client.hpp`](7-services.md#httpclienthpp) - Sends HTTP/1.1 requests from a reactor, building an H (is_call_handler) for each.
+- [`http/client_options.hpp`](7-services.md#httpclientoptionshpp) - How a client treats its connections.
 - [`http/exchange.hpp`](7-services.md#httpexchangehpp) - One request and the response to it, as a handler sees them.
 - [`http/exchange_end.hpp`](7-services.md#httpexchangeendhpp) - How an exchange ended, for on_close:
 - [`http/exchange_id.hpp`](7-services.md#httpexchangeidhpp) - Names an exchange of a server for as long as the server lives: never reused, so it can be kept pa...
+- [`http/fetch.hpp`](7-services.md#httpfetchhpp) - Sends request to endpoint and waits for the whole response, whatever its status: the whole client...
+- [`http/is_call_handler.hpp`](7-services.md#httpiscallhandlerhpp) - What follows a call: an H is built for each, called as it goes, and dropped at the end.
 - [`http/is_handler.hpp`](7-services.md#httpishandlerhpp) - What answers a request: an H is built for each, called as it comes, and dropped at the end.
+- [`http/is_reply_function.hpp`](7-services.md#httpisreplyfunctionhpp) - A function that takes whole responses, for buffered_call: f(result<reply\<A>>&), the reply, whatev...
 - [`http/is_simple_handler.hpp`](7-services.md#httpissimplehandlerhpp) - A function that answers whole requests, for serve and make_simple: f(exchange&) or f(exchange&, s...
 - [`http/make_simple.hpp`](7-services.md#httpmakesimplehpp) - A server calling f for each request, its body gathered, on a reactor of the caller's: start() it...
+- [`http/outgoing_request.hpp`](7-services.md#httpoutgoingrequesthpp) - What a client is to ask, borrowed for the time of the call that takes it: write it in place, `cli...
+- [`http/reply.hpp`](7-services.md#httpreplyhpp) - A whole response, head and body, in memory of its own: what fetch returns, and outlives the conne...
 - [`http/serve.hpp`](7-services.md#httpservehpp) - Answers requests on endpoint with f, on this thread, for as long as the program runs: the whole s...
 - [`http/server.hpp`](7-services.md#httpserverhpp) - Answers HTTP requests on a reactor, building an H (is_handler) for each.
 - [`http/server_options.hpp`](7-services.md#httpserveroptionshpp) - How a server treats its connections.
+- [`http/impl/call_table.hpp`](7-services.md#httpimplcalltablehpp) - What an untyped client_core calls of the ca::http::client<H, A> over it: the handler's size, how...
+- [`http/impl/client_connection.hpp`](7-services.md#httpimplclientconnectionhpp) - One connection of a client to an endpoint: moves bytes between its socket and its engine, turns t...
+- [`http/impl/client_core.hpp`](7-services.md#httpimplclientcorehpp) - ca::http::client without its types: the connections, idle or not, and the memory of them and of t...
 - [`http/impl/connection.hpp`](7-services.md#httpimplconnectionhpp) - One accepted socket: moves bytes between it and its engine, turns the engine's events into calls...
 - [`http/impl/context_of.hpp`](7-services.md#httpimplcontextofhpp) - The context of handlers that have none.
+- [`http/impl/default_client_options.hpp`](7-services.md#httpimpldefaultclientoptionshpp) - The options of a client given none.
 - [`http/impl/default_options.hpp`](7-services.md#httpimpldefaultoptionshpp) - The options of a server given none.
 - [`http/impl/protocol.hpp`](7-services.md#httpimplprotocolhpp) - The engine of a connection: HTTP/1's until upgrade() puts an HTTP/2 one in its place.
 - [`http/impl/server_core.hpp`](7-services.md#httpimplservercorehpp) - A place for a connection: the one there, or null and the next free place.
@@ -1099,12 +1123,17 @@ The include facade: what programs include.
 - [`bit.hpp`](ca.md#bithpp) - `#include "ca/bit.hpp"`: 1-primitives/bit/.
 - [`bit_array.hpp`](ca.md#bitarrayhpp) - `#include "ca/bit_array.hpp"`: 5-collections/array/bit_array.hpp.
 - [`borrowed_slice.hpp`](ca.md#borrowedslicehpp) - `#include "ca/borrowed_slice.hpp"`: 2-vocabulary/borrowed_slice.hpp.
+- [`buffered_call.hpp`](ca.md#bufferedcallhpp) - `#include "ca/buffered_call.hpp"`: 7-services/http/buffered_call.hpp.
 - [`buffered_handler.hpp`](ca.md#bufferedhandlerhpp) - `#include "ca/buffered_handler.hpp"`: 7-services/http/buffered_handler.hpp.
 - [`buffered_reader.hpp`](ca.md#bufferedreaderhpp) - `#include "ca/buffered_reader.hpp"`: 6-resources/io/buffered_reader.hpp.
 - [`buffered_writer.hpp`](ca.md#bufferedwriterhpp) - `#include "ca/buffered_writer.hpp"`: 6-resources/io/buffered_writer.hpp.
 - [`buffering.hpp`](ca.md#bufferinghpp) - `#include "ca/buffering.hpp"`: 6-resources/io/buffering.hpp.
+- [`call.hpp`](ca.md#callhpp) - `#include "ca/call.hpp"`: 7-services/http/call.hpp.
+- [`call_id.hpp`](ca.md#callidhpp) - `#include "ca/call_id.hpp"`: 7-services/http/call_id.hpp.
 - [`channel.hpp`](ca.md#channelhpp) - `#include "ca/channel.hpp"`: 5-collections/concurrent/channel.hpp.
 - [`cipher.hpp`](ca.md#cipherhpp) - `#include "ca/cipher.hpp"`: 5-collections/tls/cipher.hpp.
+- [`client.hpp`](ca.md#clienthpp) - `#include "ca/client.hpp"`: 7-services/http/client.hpp.
+- [`client_options.hpp`](ca.md#clientoptionshpp) - `#include "ca/client_options.hpp"`: 7-services/http/client_options.hpp.
 - [`collect.hpp`](ca.md#collecthpp) - `#include "ca/collect.hpp"`: 5-collections/array/collect.hpp.
 - [`concurrent.hpp`](ca.md#concurrenthpp) - `#include "ca/concurrent.hpp"`: 5-collections/concurrent/.
 - [`config.hpp`](ca.md#confighpp) - `#include "ca/config.hpp"`: 1-primitives/config/.
@@ -1135,6 +1164,7 @@ The include facade: what programs include.
 - [`exchange_id.hpp`](ca.md#exchangeidhpp) - `#include "ca/exchange_id.hpp"`: 7-services/http/exchange_id.hpp.
 - [`fail.hpp`](ca.md#failhpp) - `#include "ca/fail.hpp"`: 2-vocabulary/fail.hpp.
 - [`failure.hpp`](ca.md#failurehpp) - `#include "ca/failure.hpp"`: 2-vocabulary/failure.hpp.
+- [`fetch.hpp`](ca.md#fetchhpp) - `#include "ca/fetch.hpp"`: 7-services/http/fetch.hpp.
 - [`field.hpp`](ca.md#fieldhpp) - `#include "ca/field.hpp"`: 5-collections/http/field.hpp.
 - [`fields.hpp`](ca.md#fieldshpp) - `#include "ca/fields.hpp"`: 5-collections/http/fields.hpp.
 - [`file.hpp`](ca.md#filehpp) - `#include "ca/file.hpp"`: 3-system/file/.
@@ -1151,6 +1181,7 @@ The include facade: what programs include.
 - [`format_to.hpp`](ca.md#formattohpp) - `#include "ca/format_to.hpp"`: 5-collections/format/format_to.hpp.
 - [`fs.hpp`](ca.md#fshpp) - `#include "ca/fs.hpp"`: 3-system/fs/, 5-collections/fs/, 6-resources/fs/.
 - [`group.hpp`](ca.md#grouphpp) - `#include "ca/group.hpp"`: 5-collections/tls/group.hpp.
+- [`h1_client_engine.hpp`](ca.md#h1clientenginehpp) - `#include "ca/h1_client_engine.hpp"`: 5-collections/http/h1_client_engine.hpp.
 - [`h1_engine.hpp`](ca.md#h1enginehpp) - `#include "ca/h1_engine.hpp"`: 5-collections/http/h1_engine.hpp.
 - [`h2_engine.hpp`](ca.md#h2enginehpp) - `#include "ca/h2_engine.hpp"`: 5-collections/http/h2_engine.hpp.
 - [`handler.hpp`](ca.md#handlerhpp) - `#include "ca/handler.hpp"`: 4-lifecycle/handler.hpp.
@@ -1168,6 +1199,7 @@ The include facade: what programs include.
 - [`intrusive_list.hpp`](ca.md#intrusivelisthpp) - `#include "ca/intrusive_list.hpp"`: 5-collections/list/intrusive_list.hpp.
 - [`inverted.hpp`](ca.md#invertedhpp) - `#include "ca/inverted.hpp"`: 2-vocabulary/inverted.hpp.
 - [`io.hpp`](ca.md#iohpp) - `#include "ca/io.hpp"`: 2-vocabulary/io/, 3-system/io/, 5-collections/io/, 6-resources/io/.
+- [`is_call_handler.hpp`](ca.md#iscallhandlerhpp) - `#include "ca/is_call_handler.hpp"`: 7-services/http/is_call_handler.hpp.
 - [`is_cleanable.hpp`](ca.md#iscleanablehpp) - `#include "ca/is_cleanable.hpp"`: 4-lifecycle/is_cleanable.hpp.
 - [`is_clonable.hpp`](ca.md#isclonablehpp) - `#include "ca/is_clonable.hpp"`: 4-lifecycle/is_clonable.hpp.
 - [`is_contiguous.hpp`](ca.md#iscontiguoushpp) - `#include "ca/is_contiguous.hpp"`: 2-vocabulary/is_contiguous.hpp.
@@ -1177,6 +1209,7 @@ The include facade: what programs include.
 - [`is_map.hpp`](ca.md#ismaphpp) - `#include "ca/is_map.hpp"`: 5-collections/map/is_map.hpp.
 - [`is_option.hpp`](ca.md#isoptionhpp) - `#include "ca/is_option.hpp"`: 2-vocabulary/is_option.hpp.
 - [`is_realizable.hpp`](ca.md#isrealizablehpp) - `#include "ca/is_realizable.hpp"`: 2-vocabulary/is_realizable.hpp.
+- [`is_reply_function.hpp`](ca.md#isreplyfunctionhpp) - `#include "ca/is_reply_function.hpp"`: 7-services/http/is_reply_function.hpp.
 - [`is_simple_handler.hpp`](ca.md#issimplehandlerhpp) - `#include "ca/is_simple_handler.hpp"`: 7-services/http/is_simple_handler.hpp.
 - [`item.hpp`](ca.md#itemhpp) - `#include "ca/item.hpp"`: 5-collections/map/item.hpp.
 - [`join.hpp`](ca.md#joinhpp) - `#include "ca/join.hpp"`: 5-collections/string/join.hpp.
@@ -1204,6 +1237,7 @@ The include facade: what programs include.
 - [`optional.hpp`](ca.md#optionalhpp) - `#include "ca/optional.hpp"`: 2-vocabulary/optional.hpp.
 - [`out.hpp`](ca.md#outhpp) - `#include "ca/out.hpp"`: 6-resources/io/out.hpp.
 - [`outcome.hpp`](ca.md#outcomehpp) - `#include "ca/outcome.hpp"`: 4-lifecycle/outcome.hpp.
+- [`outgoing_request.hpp`](ca.md#outgoingrequesthpp) - `#include "ca/outgoing_request.hpp"`: 7-services/http/outgoing_request.hpp.
 - [`path.hpp`](ca.md#pathhpp) - `#include "ca/path.hpp"`: 5-collections/fs/path.hpp.
 - [`print.hpp`](ca.md#printhpp) - `#include "ca/print.hpp"`: 6-resources/print/.
 - [`print_trace.hpp`](ca.md#printtracehpp) - `#include "ca/print_trace.hpp"`: 6-resources/print/print_trace.hpp.
@@ -1225,8 +1259,12 @@ The include facade: what programs include.
 - [`regex_match.hpp`](ca.md#regexmatchhpp) - `#include "ca/regex_match.hpp"`: 5-collections/regex/regex_match.hpp.
 - [`regex_matches.hpp`](ca.md#regexmatcheshpp) - `#include "ca/regex_matches.hpp"`: 5-collections/regex/regex_matches.hpp.
 - [`regex_pattern.hpp`](ca.md#regexpatternhpp) - `#include "ca/regex_pattern.hpp"`: 5-collections/regex/regex_pattern.hpp.
+- [`reply.hpp`](ca.md#replyhpp) - `#include "ca/reply.hpp"`: 7-services/http/reply.hpp.
 - [`report.hpp`](ca.md#reporthpp) - `#include "ca/report.hpp"`: 5-collections/trace/report.hpp.
 - [`request.hpp`](ca.md#requesthpp) - `#include "ca/request.hpp"`: 5-collections/http/request.hpp.
+- [`response.hpp`](ca.md#responsehpp) - `#include "ca/response.hpp"`: 5-collections/http/response.hpp.
+- [`response_event.hpp`](ca.md#responseeventhpp) - `#include "ca/response_event.hpp"`: 5-collections/http/response_event.hpp.
+- [`response_event_kind.hpp`](ca.md#responseeventkindhpp) - `#include "ca/response_event_kind.hpp"`: 5-collections/http/response_event_kind.hpp.
 - [`result.hpp`](ca.md#resulthpp) - `#include "ca/result.hpp"`: 2-vocabulary/result.hpp.
 - [`ring_buffer.hpp`](ca.md#ringbufferhpp) - `#include "ca/ring_buffer.hpp"`: 5-collections/io/ring_buffer.hpp.
 - [`serve.hpp`](ca.md#servehpp) - `#include "ca/serve.hpp"`: 7-services/http/serve.hpp.
