@@ -2,6 +2,7 @@
 #define ca_system_trace_backtrace_hpp
 
 #include "1-primitives/integers/usz.hpp"
+#include "1-primitives/numeric/min.hpp"
 #include "2-vocabulary/borrowed_slice.hpp"
 #include "2-vocabulary/sv/str.hpp"
 
@@ -88,6 +89,14 @@ namespace ca {
 
 				constexpr backtrace(void) noexcept
 				: _addresses{}, _size{0U} {
+				}
+
+				/* @DOC A copy of addresses, as another backtrace's addresses() gives them; those past
+				   CAPACITY are left out. */
+				constexpr explicit backtrace(const ca::borrowed_slice<const ca::usz> addresses) noexcept
+				: _addresses{}, _size{ca::min(addresses.size(), CAPACITY)} {
+					for (ca::usz i = 0U; i < _size; ++i)
+						_addresses[i] = addresses[i];
 				}
 
 				/* @DOC The calls leading to the caller of capture, the caller first. */

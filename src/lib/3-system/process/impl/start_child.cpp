@@ -2,14 +2,17 @@
 #include "2-vocabulary/failure.hpp"
 #include "3-system/environment/environ.hpp"
 #include "3-system/error/errc.hpp"
+#include "3-system/process/impl/native_signal_set.hpp"
 #include "3-system/process/impl/spawn.hpp"
 #include "3-system/process/impl/start_child.hpp"
 
+#include <signal.h>
 #include <spawn.h>
 #include <sys/types.h>
 
 
 static_assert(ca::sys::impl::spawn_sets_process_group == POSIX_SPAWN_SETPGROUP);
+static_assert(ca::sys::impl::spawn_sets_signal_mask == POSIX_SPAWN_SETSIGMASK);
 static_assert(sizeof(ca::sys::impl::spawn_attributes) <= sizeof(::posix_spawnattr_t));
 static_assert(alignof(ca::sys::impl::spawn_attributes) <= alignof(::posix_spawnattr_t));
 
@@ -28,7 +31,8 @@ static_assert(alignof(ca::sys::impl::spawn_attributes) <= alignof(::posix_spawna
 	char* const* const environment = envp != nullptr ? envp : ca::sys::environ();
 	pid_t child{-1};
 	const auto group = options.process_group();
-	if (!group) {
+	const auto mask = options.signal_mask();
+	if (!group && !mask) {
 		const int code = spawn(&child, path, search, argv, environment, native_actions, nullptr);
 		if (code != 0) [[unlikely]]
 			return ca::failure{ca::error{code}};
@@ -38,9 +42,14 @@ static_assert(alignof(ca::sys::impl::spawn_attributes) <= alignof(::posix_spawna
 	int code = ::posix_spawnattr_init(&attributes);
 	if (code != 0) [[unlikely]]
 		return ca::failure{ca::error{code}};
-	code = ::posix_spawnattr_setflags(&attributes, POSIX_SPAWN_SETPGROUP);
-	if (code == 0)
+	code = ::posix_spawnattr_setflags(&attributes, static_cast<short>((group ? POSIX_SPAWN_SETPGROUP : 0) | (mask ? POSIX_SPAWN_SETSIGMASK : 0)));
+	if (code == 0 && group)
 		code = ::posix_spawnattr_setpgroup(&attributes, static_cast<pid_t>(*group));
+	if (code == 0 && mask) {
+		sigset_t native_mask{};
+		ca::sys::impl::to_native(*mask, &native_mask);
+		code = ::posix_spawnattr_setsigmask(&attributes, &native_mask);
+	}
 	if (code == 0)
 		code = spawn(&child, path, search, argv, environment, native_actions, &attributes);
 	static_cast<void>(::posix_spawnattr_destroy(&attributes));

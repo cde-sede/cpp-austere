@@ -65,6 +65,25 @@ call, or from another thread) starts a new trace instead of extending a wrong on
 returns no frames for it. A `record` borrows from the thread's trace and stays valid until the
 thread starts another.
 
+An error crosses to another thread with a copy of its trace: `trace::snapshot::of(error)` where it
+happened, then `trace::import(snapshot.record())` where it is handled, which makes the trace that
+thread's own and returns the error to go on with. `ca::thread` (layer 6) does both on join.
+
+```c++
+#include "ca/error.hpp"
+#include "ca/trace.hpp"
+
+auto main(void) -> int {
+	const ca::error first = ca::trace::fail(ca::errc::no_entry, "opening").error();
+	const ca::trace::snapshot kept = ca::trace::snapshot::of(first);
+	if (ca::trace::fail(ca::errc::busy, "something else").error() != ca::errc::busy)
+		return 1;
+	const ca::error back = ca::trace::import(kept.record());
+	const ca::trace::record trace = ca::trace::of(ca::trace::context(back, "after").error());
+	return back == ca::errc::no_entry && trace.frames().size() == 2U ? 0 : 2;
+}
+```
+
 Traps join the same trace: when a trap fails a context (`ca::with`), the context's error carries
 a frame with the trap's reason, and `result::raise` adds an "error raised" frame.
 

@@ -3,7 +3,9 @@ Layer 6: objects backed by the operating system, and the services a program uses
 | Folder | Contents |
 |---|---|
 | `fs/` | `fs::descriptor`: an owned file descriptor with typed, compile-time-checked flags |
-| `io/` | buffered `io::writer`, `io::reader`, `io::stream` over descriptors; `io::out()`, `io::err()`, `io::in()` |
+| `io/` | buffered `io::writer`, `io::reader`, `io::stream` over descriptors; `io::out()`, `io::err()`, `io::in()`; `io::reactor` and what runs on it: watchers, timers, tasks, `io::signal_watcher`, `io::file_watcher`, `io::async` coroutines |
+| `thread/` | `ca::thread<R>`, `ca::threads::start`, `ca::threads::scope`: threads whose results, errors and traps come back on join |
+| `process/` | `process::command`, `process::child`: programs run as child processes, their streams, output and end |
 | `tls/` | `tls::openssl`: the host's libcrypto as the cryptography of `ca::tls` |
 | `print/` | `ca::print`, `ca::printf`, `ca::flush`, `ca::print_trace` |
 

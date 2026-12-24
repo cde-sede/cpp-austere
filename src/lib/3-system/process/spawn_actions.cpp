@@ -71,6 +71,13 @@ static auto native(ca::byte* const storage) noexcept -> posix_spawn_file_actions
 	return check(::posix_spawn_file_actions_addopen(native(_storage), fd, path, flags, static_cast<mode_t>(mode)));
 }
 
+[[nodiscard]] auto ca::sys::spawn_actions::add_chdir(const char* const path) noexcept -> ca::result<void> {
+
+	if (!_live) [[unlikely]]
+		return ca::failure{ca::errc::invalid_argument};
+	return check(::posix_spawn_file_actions_addchdir_np(native(_storage), path));
+}
+
 [[nodiscard]] auto ca::sys::spawn_actions::cleanup(void) noexcept -> ca::result<void> {
 
 	if (!_live)

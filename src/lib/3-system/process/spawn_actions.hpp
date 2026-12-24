@@ -119,6 +119,11 @@ namespace ca {
 				   the spawn. */
 				[[nodiscard]] auto add_open(int fd, const char* path, int flags, ca::u32 mode) noexcept -> ca::result<void>;
 
+				/* @DOC The child's working directory becomes path, before the actions added after and
+				   the program: a relative one of either is looked up from there. path must outlive
+				   the spawn. */
+				[[nodiscard]] auto add_chdir(const char* path) noexcept -> ca::result<void>;
+
 				/* @DOC Frees the list: not live after, even on failure. One not live succeeds. */
 				[[nodiscard]] auto cleanup(void) noexcept -> ca::result<void>;
 

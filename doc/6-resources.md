@@ -7,7 +7,9 @@ Layer 6: objects backed by the operating system, and the services a program uses
 | Folder | Contents |
 |---|---|
 | `fs/` | `fs::descriptor`: an owned file descriptor with typed, compile-time-checked flags |
-| `io/` | buffered `io::writer`, `io::reader`, `io::stream` over descriptors; `io::out()`, `io::err()`, `io::in()` |
+| `io/` | buffered `io::writer`, `io::reader`, `io::stream` over descriptors; `io::out()`, `io::err()`, `io::in()`; `io::reactor` and what runs on it: watchers, timers, tasks, `io::signal_watcher`, `io::file_watcher`, `io::async` coroutines |
+| `thread/` | `ca::thread<R>`, `ca::threads::start`, `ca::threads::scope`: threads whose results, errors and traps come back on join |
+| `process/` | `process::command`, `process::child`: programs run as child processes, their streams, output and end |
 | `tls/` | `tls::openssl`: the host's libcrypto as the cryptography of `ca::tls` |
 | `print/` | `ca::print`, `ca::printf`, `ca::flush`, `ca::print_trace` |
 
@@ -921,6 +923,8 @@ Buffered I/O over file descriptors, the process's standard streams, and an event
 | `io::buffered_reader<A>` | owned, from A, resizable | borrowed or owned |
 | `io::out()`, `io::err()`, `io::in()` | per-thread stdout, stderr, process stdin | fds 1, 2 and 0 |
 
+On a reactor: `io::watcher`, `io::timer` and `io::task` handlers, `io::signal_watcher`, `io::file_watcher`, and `io::async` coroutines.
+
 ### Writers
 
 An `io::writer` is a windowed writer (`io::is_windowed_writer`): `ca::print` and `format_to` format straight into its buffer, which is written out according to its `buffering` policy: `full` when it fills or on `flush()`, `line` also after every message holding a newline, `none` after every message. Each call returns its own error, and the first error since the last check is kept, sticky, so code that writes in many places checks once with `flush()`. When writing out fails, the unwritten bytes stay pending: `flush()` retries them and `discard()` drops them; nothing is retried behind the caller's back.
@@ -1157,6 +1161,287 @@ auto main(void) -> int {
 }
 ```
 
+### Signals
+
+`io::signal_watcher<Self>` turns signals into calls from the loop: `start(r, set)` blocks the signals of set and reads them from a signalfd, so `on_signal(reactor&, const sys::signal_info&)` is an ordinary function that may allocate, print or stop the reactor. `cleanup()` unblocks those it blocked, leaving the ones that were blocked before.
+
+- Blocking is per thread and inherited: call `start` before starting threads. A signal sent to the process goes to any thread that does not block it.
+- Child processes inherit the blocked signals through `posix_spawn`, fork and exec: one started while `terminate` is watched does not end on it, unless it unblocks it. `ca::process::command` starts its children with no signal blocked.
+- Several instances of one signal may come as one call. After `signals::child`, call `sys::try_waitpid` until it has nothing more.
+
+```c++
+#include "ca/process.hpp"
+#include "ca/reactor.hpp"
+#include "ca/signal_watcher.hpp"
+
+struct shutdown final : ca::io::signal_watcher<shutdown> {
+
+	int signal = 0;
+
+	auto on_signal(ca::io::reactor& r, const ca::sys::signal_info& info) noexcept -> void {
+		signal = info.signal();
+		r.stop();
+	}
+
+};
+
+auto main(void) -> int {
+	auto r = ca::io::reactor::make();
+	if (!r)
+		return 1;
+	ca::sys::signal_set set{};
+	set.add(ca::sys::signals::terminate).add(ca::sys::signals::interrupt);
+	shutdown s{};
+	if (!s.start(*r, set) || !ca::sys::raise(ca::sys::signals::terminate) || !r->run())
+		return 2;
+	return s.signal == ca::sys::signals::terminate && s.cleanup() && r->cleanup() ? 0 : 3;
+}
+```
+
+### File changes
+
+`io::file_watcher<Self>` is inotify on a reactor: `start(r)`, then `add(path, events)` for each file or directory, with the bits of `sys::file_events`. `on_change` gets each event; `on_overflow` is required, since the kernel drops events when they come faster than they are read, and only looking at the files again makes up for it; `on_ignored` tells that a watch is gone.
+
+```c++
+#include "ca/file.hpp"
+#include "ca/file_watcher.hpp"
+#include "ca/reactor.hpp"
+
+struct changes final : ca::io::file_watcher<changes> {
+
+	int created = 0;
+	bool stale = false;
+
+	auto on_change(ca::io::reactor& r, const ca::sys::inotify_event& event) noexcept -> void {
+		created += event.name() == ca::sv::str{"new"} ? 1 : 0;
+		r.stop();
+	}
+
+	auto on_overflow(ca::io::reactor&) noexcept -> void {
+		stale = true;
+	}
+
+};
+
+auto main(void) -> int {
+	char dir[] = "/tmp/example_XXXXXX";
+	auto r = ca::io::reactor::make();
+	if (!r || !ca::sys::mkdtemp(dir) || !ca::sys::chdir(dir))
+		return 1;
+	changes c{};
+	if (!c.start(*r) || !c.add(".", ca::sys::file_events::created) || !ca::sys::mkdir("new", 0700U) || !r->run())
+		return 2;
+	if (c.created != 1 || c.stale || !c.cleanup() || !r->cleanup())
+		return 3;
+	return ca::sys::rmdir("new") && ca::sys::rmdir(dir) ? 0 : 4;
+}
+```
+
+### Coroutines
+
+`io::async<T>` writes what waits as straight code. A coroutine returns `async<T>`, ends with `co_return` of a value or a `ca::failure`, and awaiting one gives a `ca::result<T>`.
+
+| In a coroutine | Waits for | Gives |
+|---|---|---|
+| `co_await f(...)`, `co_await ca::move(job)` | another async, run to its end | `result<T>` |
+| `co_await io::ready(fd, interest)` | the descriptor | `result<u32>`: the interest bits ready |
+| `co_await io::ready(fd, interest, timeout_ns)` | the descriptor or the timeout | the same, or `errc::timed_out` |
+| `co_await io::sleep_for(ns)`, `io::sleep_until(ns)` | the clock | `result<void>` |
+| `co_await io::this_reactor()` | nothing | `reactor&` |
+
+| From ordinary code | Does |
+|---|---|
+| `f(...).run(r)` | runs the reactor until the coroutine ends; its result |
+| `job.start(r)` | runs it until its first wait; `r.run()` does the rest, beside the reactor's other work |
+| `job.is_done()`, `job.take()` | whether it ended, its result |
+| `job.cancel()` | its waits fail with `errc::canceled`, so it ends by its own error paths |
+| `job.cleanup()` | cancels it if needed, and frees it |
+
+Calling a coroutine runs nothing yet. Its frame comes from `ca::heap`, or from the allocator or allocator resource (an arena) it takes as its first parameter; when that fails, awaiting or running it fails with `errc::out_of_memory`. An allocator elsewhere in the parameters, a member function's or a lambda's included, is not used for the frame.
+
+```c++
+#include "ca/async.hpp"
+#include "ca/error.hpp"
+#include "ca/file.hpp"
+#include "ca/fs.hpp"
+#include "ca/interest.hpp"
+#include "ca/io.hpp"
+#include "ca/reactor.hpp"
+#include "ca/ready.hpp"
+#include "ca/sleep_for.hpp"
+
+static auto receive(const int fd, const ca::span<char> buffer) -> ca::io::async<ca::usz> {
+	for (;;) {
+		auto got = ca::sys::read(fd, buffer);
+		if (got || got.error() != ca::errc::try_again)
+			co_return got;
+		auto ready = co_await ca::io::ready(fd, ca::io::interest::readable, 1000000000);
+		if (!ready)
+			co_return ready.propagate();
+	}
+}
+
+static auto greet(const int fd) -> ca::io::async<void> {
+	auto slept = co_await ca::io::sleep_for(1000000);
+	if (!slept)
+		co_return slept;
+	auto sent = ca::sys::write(fd, ca::sv::str{"hello"});
+	if (!sent)
+		co_return sent.propagate();
+	co_return ca::result<void>{};
+}
+
+auto main(void) -> int {
+	auto r = ca::io::reactor::make();
+	auto ends = ca::sys::pipe(ca::fs::cloexec_t::OPEN_VALUE | ca::fs::nonblock_t::OPEN_VALUE);
+	if (!r || !ends)
+		return 1;
+	auto sender = greet(ends->write_end());
+	if (!sender.start(*r))
+		return 2;
+	char text[16];
+	auto size = receive(ends->read_end(), text).run(*r);
+	if (!size || ca::sv::str{text, *size} != ca::sv::str{"hello"})
+		return 3;
+	if (!sender.is_done() || !sender.take() || !sender.cleanup())
+		return 4;
+	return ca::sys::close(ends->read_end()) && ca::sys::close(ends->write_end()) && r->cleanup() ? 0 : 5;
+}
+```
+
+What to know:
+
+- One waiter per descriptor and reactor, as for watchers: a second gets `errc::exists`. Wait for both directions at once, or give the second coroutine a `sys::dup`.
+- Cancellation is an error, not a teardown: the body sees `errc::canceled` where it waited and must release what it holds and return. Waits made after it fail at once too, so a loop that retries on any error never ends.
+- A coroutine never started never runs; parameters it owns by value are not released.
+- References and views passed to a coroutine must outlive it, not just the call: with `co_await f(x)` they do, with `start` that is up to the caller.
+- A trap goes to the innermost context, as anywhere. A `ca::with` in the body contains it. One around `run` takes it too, but the chain it left can neither go on nor be freed: `cleanup()` says `errc::busy`. The reactor and its other coroutines go on.
+
+## `io/async.hpp`
+
+A coroutine that waits on a reactor, written as straight code: `co_await` in place of handlers and hand-kept state.
+
+Performance:
+
+- A call allocates one frame (ca::heap, or the allocator passed first): the coroutine's locals that live across a suspension, its promise (40 bytes and the result on x86-64) and 16 bytes to find the allocator again. The compiler may place the frame of a callee in its caller's.
+- Awaiting a coroutine is a call: one that ends without waiting returns like a function, so a loop of them uses constant stack in every build, and nested ones use stack until the first wait, as function calls do. One that waited hands control to its caller by symmetric transfer, a jump.
+- Waiting allocates nothing: the watch and the timer are in the frame, 128 bytes. Each ca::io::ready costs two epoll_ctl, one to watch and one to unwatch, so try the read or write first and await only on errc::try_again. ca::io::sleep_for costs no syscall but the clock's.
+- Resuming after an event walks nothing: the reactor calls the innermost coroutine directly, whatever the depth of the chain.
+
+### class `async`
+
+```c++
+template <typename T>
+class async final;
+```
+
+A coroutine returning a ca::result\<T>, lazy and move-only. Its body ends with `co_return value;` or `co_return ca::failure{error};` (`co_return ca::result<void>{};` for void) and may await other asyncs, ca::io::ready, ca::io::sleep_for, ca::io::sleep_until and ca::io::this_reactor.
+
+- Calling it runs nothing. `co_await f()` from another async runs it to its end and gives its result, freeing it; `co_await ca::move(job)` for one held in a variable. f().run(r) runs it from ordinary code. start(r) runs it until it first waits, the reactor's rounds then carry it on, and take() gives the result once is_done().
+- When its frame cannot be allocated, the call still returns: awaiting, starting or running it fails with errc::out_of_memory.
+- cancel() makes its waits fail with errc::canceled, so the body runs to its end by its ordinary error paths and releases what it holds. Nothing is ever torn down half way.
+- cleanup() cancels it when needed, then frees it. One neither awaited nor cleaned up leaks.
+- One never started never runs: what its parameters own by value is not released. Pass owners by reference, or start it.
+- A trap in the body leaves as from any handler of the reactor: for the innermost context, around run(r) or reactor::run, or the program stops. The chain cannot be resumed after: cleanup() of its root fails with errc::busy, and its frames leak. To contain a trap, put the context in the body; ca::with takes a function, which cannot co_await, so a context never spans a wait. All of it on the reactor's thread.
+
+### function `async::async`
+
+```c++
+async(void) noexcept
+: _coroutine{}, _unallocated{false};
+```
+
+No coroutine: what moving and cleanup() leave.
+
+### function `async::async`
+
+```c++
+async(self&& other) noexcept
+: _coroutine{ca::exchange(other._coroutine, nullptr)}, _unallocated{ca::exchange(other._unallocated, false)};
+```
+
+Takes other's coroutine, which may be started: it does not move.
+
+### function `async::operator=`
+
+```c++
+auto operator=(self&& other) noexcept -> self&;
+```
+
+Takes other's coroutine. Traps when this one holds one, its release being fallible: cleanup() first.
+
+### function `async::is_live`
+
+```c++
+[[nodiscard]] auto is_live(void) const noexcept -> bool;
+```
+
+Whether it holds a coroutine, started or not, ended or not.
+
+### function `async::is_started`
+
+```c++
+[[nodiscard]] auto is_started(void) const noexcept -> bool;
+```
+
+Whether start() or an await ran it.
+
+### function `async::is_done`
+
+```c++
+[[nodiscard]] auto is_done(void) const noexcept -> bool;
+```
+
+Whether it ran to its end, so take() gives its result.
+
+### function `async::operator co_await`
+
+```c++
+[[nodiscard]] auto operator co_await(void) && noexcept -> awaiter;
+```
+
+From an async coroutine: runs this one, not started yet, and gives its result. errc::out_of_memory when its frame could not be allocated, errc::busy when start() ran it and it has not ended (it stays as it is), errc::invalid_argument when it holds no coroutine.
+
+### function `async::start`
+
+```c++
+[[nodiscard]] auto start(ca::io::reactor& r) noexcept -> ca::result<void>;
+```
+
+Runs it on r until it first waits; r's rounds do the rest. r must outlive it. errc::out_of_memory when its frame could not be allocated, errc::busy when already started, errc::invalid_argument when it holds no coroutine.
+
+### function `async::run`
+
+```c++
+[[nodiscard]] auto run(ca::io::reactor& r) noexcept -> ca::result<T>;
+```
+
+Starts it on r, runs r until it ends, frees it and gives its result: how ordinary code calls a coroutine. Whatever else r has goes on meanwhile and stays when run returns. When the reactor ends first (reactor::stop, or an error of its wait), it is canceled and what it then returns is the result, the reactor's error in place of its own. The errors of start(). errc::busy, canceled but still held, when it cannot end: it waits on an awaitable of the program's own. Not from a handler or coroutine of r.
+
+### function `async::cancel`
+
+```c++
+auto cancel(void) noexcept -> void;
+```
+
+Its waits fail with errc::canceled from now on: the one it is suspended on, whose watch and timer are removed at once, resuming the body before cancel returns, then every other at once, those made to clean up included. A body that ignores the error and waits again in a loop never ends. From inside the coroutine it only marks the waits to come. Nothing when not started or ended.
+
+### function `async::take`
+
+```c++
+[[nodiscard]] auto take(void) noexcept -> ca::result<T>;
+```
+
+Its result, once. errc::busy when it has not ended, errc::out_of_memory when its frame could not be allocated, errc::invalid_argument when it holds no coroutine or the result was taken.
+
+### function `async::cleanup`
+
+```c++
+[[nodiscard]] auto cleanup(void) noexcept -> ca::result<void>;
+```
+
+Cancels it when started and not ended, then frees it, with a result not taken (cleaned up when T is cleanable, whose failure is returned). errc::busy, nothing freed, when it cannot end now: called from inside the coroutine, left by a trap, or suspended on an awaitable of the program's own. Holding none succeeds.
+
 ## `io/buffered_reader.hpp`
 
 Input writer owning its buffer (and optionally its descriptor).
@@ -1385,6 +1670,22 @@ When a writer writes its buffer out: full when it fills (or on flush), line also
 ```
 
 This thread's standard error (fd 2), unbuffered: each message is one write as it happens. Nothing is ever pending; flush() only reports the sticky error.
+
+## `io/file_watcher.hpp`
+
+### class `file_watcher`
+
+```c++
+template <typename Self>
+class file_watcher : public ca::io::impl::file_source;
+```
+
+Base of a handler of file changes, Self deriving from file_watcher\<Self>: start(r), then add(path, events) for each file or directory. Self has, public:
+
+- on_change(ca::io::reactor&, const ca::sys::inotify_event&), called for each event, in the order they happened. Its name is valid during the call.
+- on_overflow(reactor&), required: the kernel's queue filled (16384 events by default) and events were lost; whatever Self knows of the files must be read again.
+- on_ignored(reactor&, int watch), optional: watch is gone, because it was removed, its file deleted, its file system unmounted, or it was watched once. Nothing comes through it any more; a file replaced by a rename needs a new add().
+- on_error(reactor&, ca::error), optional: reading failed, the reactor stopped watching. Identical events in a row may be merged by the kernel. Any handler may cleanup() and destroy Self. Up to 4 KiB of events are read a round. Not movable: the reactor knows its address.
 
 ## `io/in.hpp`
 
@@ -1715,6 +2016,60 @@ constexpr auto tie(ca::io::writer* const writer) noexcept -> void;
 
 Writes writer's pending bytes out before each read that may block (null: none), as C ties stdin to stdout. writer must outlive the tie.
 
+## `io/ready.hpp`
+
+### class `impl::ready_awaiter`
+
+```c++
+class ready_awaiter final : public ca::io::impl::async_wait;
+```
+
+What ca::io::ready returns, to await at once.
+
+### function `ready`
+
+```c++
+[[nodiscard]] inline auto ready(const int fd, const ca::u32 interest) noexcept -> ca::io::impl::ready_awaiter;
+```
+
+In a ca::io::async: `co_await ca::io::ready(fd, interest)` waits until fd is ready for some of interest (ca::io::interest::readable, writable) and gives which, a result\<u32>. An error or hangup on fd counts as ready for all of it: the next read or write tells; interest::none waits for that alone, and gives 0. With timeout, in nanoseconds, errc::timed_out when nothing came by then; an event of the same round wins. errc::canceled when the coroutine is; the errors of reactor::watch: errc::exists when another coroutine or watcher waits on fd in this reactor (dup it), errc::not_permitted for a regular file. fd stays open meanwhile: cancel before closing it.
+
+## `io/signal_watcher.hpp`
+
+### class `signal_watcher`
+
+```c++
+template <typename Self>
+class signal_watcher : public ca::io::impl::signal_source;
+```
+
+Base of a signal handler run by a reactor, Self deriving from signal_watcher\<Self>: start(r, set) blocks the signals of set and the reactor calls Self's public on_signal(ca::io::reactor&, const ca::sys::signal_info&) for each, as an ordinary function, free of what a signal handler may not do. cleanup() gives the signals back.
+
+- Blocked signals are per thread, and a new thread starts with its creator's: start() before starting threads, or a signal sent to the process reaches one that does not block it, by its handler or default action.
+- A process started meanwhile (spawn, fork then exec) inherits the blocked signals too, and would ignore terminate unless it unblocks them; ca::process::command starts its children with none blocked.
+- The kernel keeps one pending instance of each standard signal: several sent close together may call on_signal once. After signals::child, reap in a loop.
+- on_signal may cleanup() and destroy Self. Should reading fail, the reactor stops watching and Self's on_error(reactor&, ca::error) is called when it has one. Not movable: the reactor knows its address.
+
+## `io/sleep_for.hpp`
+
+### function `sleep_for`
+
+```c++
+[[nodiscard]] inline auto sleep_for(const ca::i64 delay) noexcept -> ca::io::impl::sleep_awaiter;
+```
+
+In a ca::io::async: `co_await ca::io::sleep_for(delay)` waits delay nanoseconds, the reactor running others meanwhile; 0 or less waits one round, after the descriptors ready in it. A result\<void>, errc::canceled when the coroutine is.
+
+## `io/sleep_until.hpp`
+
+### function `sleep_until`
+
+```c++
+[[nodiscard]] inline auto sleep_until(const ca::i64 deadline) noexcept -> ca::io::impl::sleep_awaiter;
+```
+
+In a ca::io::async: `co_await ca::io::sleep_until(deadline)` waits until sys::now(clock::monotonic) reaches deadline, in nanoseconds. A result\<void>, errc::canceled when the coroutine is.
+
 ## `io/stream.hpp`
 
 Buffered input and output over file descriptors: sockets, terminals, pipe pairs.
@@ -1835,6 +2190,24 @@ class task : public ca::io::impl::task_node;
 ```
 
 Base of work handed to a reactor from any thread, Self deriving from task\<Self>: reactor::post queues it and the reactor's thread calls Self's public on_posted(ca::io::reactor&), no longer posted by then, so it may be posted again. The way other threads reach a reactor's watchers and timers. A copy of a task is not posted; a posted one stays alive until it has run.
+
+## `io/this_reactor.hpp`
+
+### class `impl::reactor_awaiter`
+
+```c++
+class reactor_awaiter final;
+```
+
+What ca::io::this_reactor returns, to await at once.
+
+### function `this_reactor`
+
+```c++
+[[nodiscard]] constexpr auto this_reactor(void) noexcept -> ca::io::impl::reactor_awaiter;
+```
+
+In a ca::io::async: `co_await ca::io::this_reactor()` is the reactor it runs on, to start others there. Never waits.
 
 ## `io/timer.hpp`
 
@@ -2045,8 +2418,291 @@ The parts of the reactor's handlers that the reactor itself touches, kept out of
 | `watch_node` | dispatch function, owning reactor, descriptor, interest | `io::watcher<Self>`; its address is the epoll word |
 | `timer_node` | dispatch function, owning reactor, deadline, scheduling sequence, pairing-heap links (first child, next sibling, previous sibling or parent) | `io::timer<Self>` |
 | `task_node` | dispatch function, link in the posted stack, an atomic posted flag | `io::task<Self>` |
+| `signal_source` | a `watch_node`, its signalfd, the signals it blocked | `io::signal_watcher<Self>` |
+| `file_source` | a `watch_node`, its inotify descriptor | `io::file_watcher<Self>` |
+| `async_wait` | a `watch_node` and a `timer_node`, the coroutine to resume, the outcome | `io::ready`, `io::sleep_for`, `io::sleep_until`; lives in the awaiting frame |
 
 Each `Self` base passes a static function that casts the node back to `Self` and calls its handlers, so a dispatch is one indirect call and no virtual table exists. Only the reactor writes the links (it is their friend). A copy of a node is never registered and assigning one leaves both registrations as they were: registrations belong to the place, as `list_link`'s do.
+
+A `ca::io::async` is a frame holding an `async_promise<T>`: an `async_state`, the part that does not depend on T, and the result. Coroutines awaiting each other form a chain, whose root is the one `start` was called on; only the root's state counts for the chain: its reactor, the `async_wait` it is suspended on, and whether it runs or is canceled. `async_frame` gives the promise its `operator new`: the frame's block ends with an `async_tail_of<A>`, a copy of the allocator and the function that gives the block back through it.
+
+An `async_wait` unregisters its watch and timer before it resumes the coroutine, and touches nothing after: the coroutine may end, and the frame holding the wait be freed, before `resume` returns. A state that runs is never freed: `cleanup()` refuses while the root is running.
+
+## `io/impl/async_frame.hpp`
+
+### struct `impl::async_tail`
+
+```c++
+struct async_tail;
+```
+
+What follows a frame in its block: how to give the block back, and a copy of the allocator it came from.
+
+### concept `impl::is_frame_source`
+
+```c++
+template <typename R>
+concept is_frame_source = requires { sizeof(R); } && ca::is_allocator_source<R>;
+```
+
+An allocator or a resource as a coroutine's first parameter. In a lambda that is the closure, incomplete when gcc asks: no type to ask is_allocator_source about.
+
+### class `impl::async_frame`
+
+```c++
+class async_frame;
+```
+
+Where the frames of ca::io::async come from: the allocator or allocator resource the coroutine takes as its first parameter, else ca::heap. A failed allocation is a null frame, which the compiler turns into get_return_object_on_allocation_failure().
+
+## `io/impl/async_promise.hpp`
+
+### struct `impl::async_end`
+
+```c++
+struct async_end final;
+```
+
+How an async coroutine ends: control passes to its caller without growing the stack.
+
+### class `impl::async_promise`
+
+```c++
+template <typename T>
+class async_promise final : public ca::io::impl::async_state, public ca::io::impl::async_frame;
+```
+
+The promise of ca::io::async\<T>: the chain state, where the frame comes from, and the result once the coroutine ended.
+
+## `io/impl/async_state.hpp`
+
+### class `impl::async_state`
+
+```c++
+class async_state;
+```
+
+What every ca::io::async promise holds whatever its type: who awaits it, and the root of its chain, the coroutine started on a reactor. The root's state is the chain's: its reactor, the wait it is suspended on, whether it is running or canceled. Lives in the frame, so it never moves.
+
+### function `impl::async_state::is_running`
+
+```c++
+[[nodiscard]] auto is_running(void) const noexcept -> bool;
+```
+
+On a root: whether its chain is running now, or was when a trap left it.
+
+### function `impl::async_state::reactor`
+
+```c++
+[[nodiscard]] auto reactor(void) const noexcept -> ca::io::reactor&;
+```
+
+The reactor the chain runs on.
+
+### function `impl::async_state::start`
+
+```c++
+auto start(ca::coroutine_handle<> coroutine, ca::io::reactor& r) noexcept -> void;
+```
+
+Makes this the root of a chain on r and runs its coroutine until it first suspends.
+
+### function `impl::async_state::enter`
+
+```c++
+[[nodiscard]] auto enter(ca::coroutine_handle<> coroutine, ca::coroutine_handle<> caller, self& state) noexcept -> bool;
+```
+
+Runs coroutine, this state's, as the callee of caller, whose state is given; whether it suspended. If so it resumes caller when it ends. A call rather than a transfer: gcc makes those tail calls from -O2 only, and a loop awaiting coroutines that never suspend would grow the stack below.
+
+### function `impl::async_state::finish`
+
+```c++
+[[nodiscard]] auto finish(void) noexcept -> ca::coroutine_handle<>;
+```
+
+The coroutine ended: what runs next, its caller when it is suspended, else nothing.
+
+### function `impl::async_state::cancel`
+
+```c++
+auto cancel(void) noexcept -> void;
+```
+
+On a root: from now on every wait of the chain fails with errc::canceled, the one it is suspended on first, which resumes it here.
+
+### function `impl::async_state::stop_reactor_when_done`
+
+```c++
+auto stop_reactor_when_done(const bool stops) noexcept -> void;
+```
+
+On a root: whether its end stops the reactor.
+
+## `io/impl/async_wait.hpp`
+
+### concept `impl::is_async_promise`
+
+```c++
+template <typename P>
+concept is_async_promise = ca::is_base_of<ca::io::impl::async_state, P>;
+```
+
+A coroutine of a ca::io::async chain, by its promise: the only ones that may await the reactor.
+
+### class `impl::async_wait`
+
+```c++
+class async_wait : private ca::io::impl::watch_node, private ca::io::impl::timer_node;
+```
+
+The state of a coroutine suspended on its reactor: a watch, a timer or both, in the coroutine's frame, so waiting allocates nothing. Whichever comes first (the event, the deadline, a cancellation) unregisters both, then resumes the coroutine once.
+
+### function `impl::async_wait::async_wait`
+
+```c++
+async_wait(int descriptor, ca::u32 wanted, bool timed, ca::i64 nanoseconds) noexcept;
+```
+
+Until descriptor is ready for wanted, or, when timed, nanoseconds have passed.
+
+### function `impl::async_wait::async_wait`
+
+```c++
+async_wait(bool absolute, ca::i64 nanoseconds) noexcept;
+```
+
+For nanoseconds, or, when absolute, until the monotonic clock reads them.
+
+### function `impl::async_wait::_outcome`
+
+```c++
+[[nodiscard]] auto _outcome(void) const noexcept -> ca::result<ca::u32>;
+```
+
+The events that came, or the wait's error.
+
+## `io/impl/file_source.hpp`
+
+### class `impl::file_source`
+
+```c++
+class file_source : public ca::io::impl::watch_node;
+```
+
+What ca::io::file_watcher\<Self> is without Self: an inotify descriptor watched by a reactor.
+
+### function `impl::file_source::is_live`
+
+```c++
+[[nodiscard]] constexpr auto is_live(void) const noexcept -> bool;
+```
+
+Whether start() opened it and cleanup() has not closed it.
+
+### function `impl::file_source::start`
+
+```c++
+[[nodiscard]] auto start(ca::io::reactor& r) noexcept -> ca::result<void>;
+```
+
+Opens an inotify descriptor r watches; add() then gives it files. errc::busy when live, errc::too_many_files past the user's limit, errc::not_supported off Linux.
+
+### function `impl::file_source::add`
+
+```c++
+[[nodiscard]] auto add(const char* path, ca::u32 events) noexcept -> ca::result<int>;
+```
+
+Watches path for events (sys::file_events bits): a file, or a directory and its entries, not its subdirectories' own. Returns the watch's number, which its events carry. A file already watched gets the new events under the same number. errc::bad_descriptor when not live, errc::no_space past the user's limit of watches.
+
+### function `impl::file_source::remove`
+
+```c++
+[[nodiscard]] auto remove(int watch) noexcept -> ca::result<void>;
+```
+
+Ends watch. Events queued before still come, then on_ignored. errc::invalid_argument for a watch already gone.
+
+### function `impl::file_source::cleanup`
+
+```c++
+[[nodiscard]] auto cleanup(void) noexcept -> ca::result<void>;
+```
+
+Closes the descriptor, ending every watch: no handler is called after, even for events already read. Not live after, even on failure. One not live succeeds.
+
+### function `impl::file_source::_guard`
+
+```c++
+auto _guard(bool* ended) noexcept -> void;
+```
+
+cleanup() sets *ended from now on (nullptr: nothing), so a loop over events knows, without touching a handler that may be gone, that it must stop.
+
+## `io/impl/has_on_error.hpp`
+
+### concept `impl::has_on_error`
+
+```c++
+template <typename Self>
+concept has_on_error = requires (Self& self, ca::io::reactor& r, const ca::error error) { self.on_error(r, error); };
+```
+
+A signal_watcher or file_watcher told when its descriptor cannot be read.
+
+## `io/impl/signal_source.hpp`
+
+### class `impl::signal_source`
+
+```c++
+class signal_source : public ca::io::impl::watch_node;
+```
+
+What ca::io::signal_watcher\<Self> is without Self: a signalfd watched by a reactor, and the signals it blocked.
+
+### function `impl::signal_source::is_live`
+
+```c++
+[[nodiscard]] constexpr auto is_live(void) const noexcept -> bool;
+```
+
+Whether start() took its signals and cleanup() has not given them back.
+
+### function `impl::signal_source::blocked`
+
+```c++
+[[nodiscard]] constexpr auto blocked(void) const noexcept -> const ca::sys::signal_set&;
+```
+
+The signals start() blocked, those the thread did not block before.
+
+### function `impl::signal_source::start`
+
+```c++
+[[nodiscard]] auto start(ca::io::reactor& r, const ca::sys::signal_set& set) noexcept -> ca::result<void>;
+```
+
+Blocks the signals of set in the calling thread, r's, and has r call on_signal for each that comes. All or nothing. errc::busy when live; errc::invalid_argument for an empty set, or one with a signal that cannot be blocked (kill, stop, and 32 and 33, libc's own); errc::not_supported off Linux.
+
+### function `impl::signal_source::cleanup`
+
+```c++
+[[nodiscard]] auto cleanup(void) noexcept -> ca::result<void>;
+```
+
+Stops watching, closes the descriptor and unblocks blocked(), in the thread that called start(). Not live after, even on failure; returns the first one. A signal still pending is then delivered as any other: to its handler, or by its default action, which may end the process. One not live succeeds.
+
+## `io/impl/sleep_awaiter.hpp`
+
+### class `impl::sleep_awaiter`
+
+```c++
+class sleep_awaiter final : public ca::io::impl::async_wait;
+```
+
+What ca::io::sleep_for and sleep_until return, to await at once.
 
 ## `io/impl/task_node.hpp`
 
@@ -2231,6 +2887,993 @@ requires (ca::is_displayable<Args> && ...)
 ```
 
 print with C % syntax (see printf_string), typed and checked at compile time, no varargs: `ca::printf("%-8s|%5.2f\n", name, ratio)`. Same targets, buffering and errors (per call and sticky) as print.
+
+## `process/`
+
+Programs run as child processes: `process::command` says what to run and how, `process::child` is one that was started.
+
+No shell is involved. `command::make(program)` then `arg` and `args` give the program its arguments exactly as they are, spaces, quotes and `$` included. A program named without a `/` is looked up in this process's `PATH`. Like every owner of ca, a command and what it returns are released by `cleanup()`.
+
+### Run and gather
+
+`output()` runs the program to its end and returns its status, standard output and standard error. `output(input)` also writes input to its standard input. All of them move at once, so none can fill up and block the others, whatever their size. A program that fails, or ignores its input, is not an error of `output()`: ask `succeeded()` or `status()`. A program that cannot be started is one (`errc::no_entry`, `errc::access_denied`), and leaves nothing behind.
+
+```c++
+#include "ca/command.hpp"
+#include "ca/error.hpp"
+#include "ca/output.hpp"
+#include "ca/sv.hpp"
+
+auto main(void) -> int {
+	auto sort = ca::process::command::make("sort");
+	if (!sort || !sort->arg("-r") || !sort->set_env("LC_ALL", "C"))
+		return 1;
+	auto sorted = sort->output(ca::sv::str{"alpha\nbeta\ngamma\n"});
+	if (!sorted || !sorted->succeeded() || sorted->out() != "gamma\nbeta\nalpha\n")
+		return 2;
+
+	auto missing = ca::process::command::make("no-such-program");
+	if (!missing)
+		return 3;
+	auto failed = missing->output();
+	if (failed || failed.error() != ca::errc::no_entry)
+		return 4;
+	return sorted->cleanup() && sort->cleanup() && missing->cleanup() ? 0 : 5;
+}
+```
+
+### Settings
+
+| Call | The child |
+|---|---|
+| `set_env(name, value)`, `unset_env(name)`, `clear_env()` | sees that change to this process's environment, or only what is set after `clear_env` |
+| `set_directory(path)` | starts there |
+| `set_process_group(group)` | joins that process group, or leads a new one with 0 |
+| `set_signal_mask(set)` | starts with those signals blocked; none by default, even when this thread blocks some to take them with `sigwait` |
+| `set_in`, `set_out`, `set_err` | has that stream: `stdio::inherit()`, `null()`, `piped()` or `from(descriptor)` |
+
+A stream not chosen is inherited by `spawn()`; for `output()`, the input is `/dev/null` and the outputs are gathered. Descriptors ca opens are close-on-exec, so no child holds another's pipe; a descriptor of yours reaches the child when it is not, as with any program.
+
+### Start and follow
+
+`spawn()` returns a `child` while the program runs. Its piped streams are descriptors: `in()` to write to, `out()` and `err()` to read from. `wait()` closes `in()`, waits, and returns the status; `try_wait()` does not block; `kill(signal)` sends a signal, never to another process that took the id. With both outputs piped, read them as they come (`sys::poll`): one read to its end while the other is full blocks both processes.
+
+`write` to a child that closed its input raises SIGPIPE, which ends a process that did not say otherwise; `sys::write_no_signal(child.in().native(), bytes)` fails with `errc::broken_pipe` instead and leaves the signal's setting alone.
+
+```c++
+#include "ca/child.hpp"
+#include "ca/command.hpp"
+#include "ca/error.hpp"
+#include "ca/process.hpp"
+#include "ca/stdio.hpp"
+#include "ca/sv.hpp"
+
+auto main(void) -> int {
+	auto cat = ca::process::command::make("cat");
+	if (!cat)
+		return 1;
+	cat->set_in(ca::process::stdio::piped()).set_out(ca::process::stdio::piped());
+	auto child = cat->spawn();
+	if (!child || !ca::sys::write_no_signal(child->in().native(), ca::sv::str{"hello"}))
+		return 2;
+	char text[5];
+	auto got = child->out().read(text);
+	if (!got || ca::sv::str{text, *got} != "hello")
+		return 3;
+
+	auto early = child->cleanup();
+	if (early || early.error() != ca::errc::busy)
+		return 4;
+	auto status = child->wait();
+	return status && status->succeeded() && child->cleanup() && cat->cleanup() ? 0 : 5;
+}
+```
+
+### Ending
+
+Every child must be reaped, or it stays as a zombie until this process ends. `cleanup()` on a child that still runs does not choose for you: it fails with `errc::busy` and releases nothing. The choices are `wait()`, `kill()` then `wait()`, or `detach()`, which hands back the id to reap with `sys::waitpid`. A program that closed its output may still be about to exit, so call `wait()` before `cleanup()` rather than count on it being gone.
+
+### With a reactor
+
+`exit_descriptor()` is readable from the moment the child ends, so any `io::watcher` learns of it without SIGCHLD and without blocking.
+
+```c++
+#include "ca/child.hpp"
+#include "ca/command.hpp"
+#include "ca/interest.hpp"
+#include "ca/reactor.hpp"
+#include "ca/utility.hpp"
+#include "ca/watcher.hpp"
+
+struct job final : ca::io::watcher<job> {
+	ca::process::child child{};
+	bool succeeded{false};
+
+	auto on_readable(ca::io::reactor& reactor) noexcept -> void {
+		auto status = child.wait();
+		succeeded = status && status->succeeded() && reactor.unwatch(*this) && child.cleanup();
+	}
+};
+
+auto main(void) -> int {
+	auto reactor = ca::io::reactor::make();
+	auto program = ca::process::command::make("true");
+	if (!reactor || !program)
+		return 1;
+	auto child = program->spawn();
+	if (!child)
+		return 2;
+	job job;
+	job.child = ca::move(*child);
+	auto ended = job.child.exit_descriptor();
+	if (!ended || !reactor->watch(job, *ended, ca::io::interest::readable) || !reactor->run())
+		return 3;
+	return job.succeeded && program->cleanup() && reactor->cleanup() ? 0 : 4;
+}
+```
+
+Off Linux there is no such descriptor (`errc::not_supported`); the rest works on any POSIX system. On Windows none of this is available.
+
+## `process/basic_command.hpp`
+
+A program to run as a child process: program, arguments, environment, directory, process group and standard streams.
+
+Performance:
+
+- Layout: three arrays of strings and two strings; arguments shorter than a string's inline capacity (23 bytes) allocate nothing but their slot.
+- spawn: one array of pointers for the arguments, one for the environment when it is changed (names compared against each change, O(variables * changes)), then posix_spawn, which does not copy the address space: its cost is the kernel's, whatever this process holds. Two syscalls per piped stream before it, one for the exit descriptor after.
+- output: one poll per round, then one read or write per ready stream, straight into the result's buffers, which double as they fill (each byte copied O(1) times amortized).
+
+### class `basic_command`
+
+```c++
+template <ca::is_allocator A = ca::heap>
+class basic_command final;
+```
+
+How to run a program as a child process, started as many times as wanted by spawn() or output(). No shell is involved: each argument reaches the program as given, whatever it contains. Texts are copied, into memory from A; one with a NUL inside is errc::invalid_argument. make(program) then cleanup().
+
+### alias `basic_command::rebind`
+
+```c++
+template <ca::is_allocator B>
+using rebind = ca::process::basic_command<B>;
+```
+
+The same command over allocator B.
+
+### function `basic_command::make_in`
+
+```c++
+[[nodiscard]] static auto make_in(const A& allocator, const ca::sv::str program) noexcept -> ca::result<self>;
+```
+
+Runs program, its only argument so far its own name. Without a '/' it is looked up in this process's PATH when started, whatever the child's environment says; relative with one, it is found from the child's directory.
+
+### function `basic_command::arg`
+
+```c++
+[[nodiscard]] auto arg(const ca::sv::str text) noexcept -> ca::result<void>;
+```
+
+Adds one argument.
+
+### function `basic_command::args`
+
+```c++
+[[nodiscard]] auto args(const ca::borrowed_slice<const ca::sv::str> texts) noexcept -> ca::result<void>;
+```
+
+Adds every one of texts, or none on failure: `args({"-l", path})`.
+
+### function `basic_command::set_env`
+
+```c++
+[[nodiscard]] auto set_env(const ca::sv::str name, const ca::sv::str value) noexcept -> ca::result<void>;
+```
+
+The child sees variable name as value, over this process's or an earlier one. Without any change the child gets this process's environment as it is when started. errc::invalid_argument for a name empty or with a '='.
+
+### function `basic_command::unset_env`
+
+```c++
+[[nodiscard]] auto unset_env(const ca::sv::str name) noexcept -> ca::result<void>;
+```
+
+The child does not see variable name.
+
+### function `basic_command::clear_env`
+
+```c++
+[[nodiscard]] auto clear_env(void) noexcept -> ca::result<void>;
+```
+
+The child sees only the variables set after this.
+
+### function `basic_command::set_directory`
+
+```c++
+[[nodiscard]] auto set_directory(const ca::sv::str directory) noexcept -> ca::result<void>;
+```
+
+The child starts in directory, this process's when empty.
+
+### function `basic_command::set_process_group`
+
+```c++
+auto set_process_group(const ca::i32 group) noexcept -> self&;
+```
+
+The child joins process group group, 0 for a new one it leads: sys::kill(-id, signal) then reaches it and what it starts, and the terminal's interrupt does not.
+
+### function `basic_command::set_signal_mask`
+
+```c++
+auto set_signal_mask(const ca::sys::signal_set& mask) noexcept -> self&;
+```
+
+The signals the child starts with blocked. None by default, not even those this thread blocks to take them itself. Signals this process ignores stay ignored.
+
+### function `basic_command::set_in`
+
+```c++
+auto set_in(const ca::process::stdio source) noexcept -> self&;
+```
+
+Where the child's standard input comes from.
+
+### function `basic_command::set_out`
+
+```c++
+auto set_out(const ca::process::stdio target) noexcept -> self&;
+```
+
+Where the child's standard output goes.
+
+### function `basic_command::set_err`
+
+```c++
+auto set_err(const ca::process::stdio target) noexcept -> self&;
+```
+
+Where the child's standard error goes.
+
+### function `basic_command::spawn`
+
+```c++
+[[nodiscard]] auto spawn(void) const noexcept -> ca::result<ca::process::child>;
+```
+
+Starts the program and returns at once, the streams not chosen inherited. Fails, leaving no child, when the program cannot be run: errc::no_entry for one not found (or a directory not found), errc::access_denied, ... The child gets no descriptor of ca's, but any other of this process that is not close-on-exec.
+
+### function `basic_command::output`
+
+```c++
+[[nodiscard]] auto output(void) const noexcept -> ca::result<output_type>;
+```
+
+Runs the program to its end and gathers what it writes to its standard output and error, both piped unless chosen otherwise; its input is empty unless chosen. Ends when the child has ended and nobody holds its streams any more, a process it started included. When gathering fails (no memory), the child is killed and reaped, and the failure returned. A child that fails is no error: see status().
+
+### function `basic_command::output`
+
+```c++
+[[nodiscard]] auto output(const ca::span<const ca::byte> input) const noexcept -> ca::result<output_type>;
+```
+
+output(), input written to the child's standard input, whatever set_in chose, while its outputs are read, so sizes do not matter. A child that stops reading early is no error.
+
+### function `basic_command::cleanup`
+
+```c++
+[[nodiscard]] auto cleanup(void) noexcept -> ca::result<void>;
+```
+
+Frees the texts. The children started are not concerned.
+
+### function `basic_command::_names`
+
+```c++
+[[nodiscard]] static auto _names(const ca::sv::str entry, const ca::sv::str name) noexcept -> bool;
+```
+
+Whether entry, "NAME=value" or "NAME" alone, is about variable name.
+
+## `process/basic_output.hpp`
+
+### class `basic_output`
+
+```c++
+template <ca::is_allocator A = ca::heap>
+class basic_output final;
+```
+
+What command::output gathered: how the child ended, and every byte of its standard output and error, whatever they are (text is not checked), in memory from A. Clean up with cleanup().
+
+### function `basic_output::succeeded`
+
+```c++
+[[nodiscard]] constexpr auto succeeded(void) const noexcept -> bool;
+```
+
+Whether the child exited with code 0.
+
+### function `basic_output::out`
+
+```c++
+[[nodiscard]] constexpr auto out(void) noexcept -> string_type&;
+```
+
+The standard output; empty when command::set_out sent it elsewhere.
+
+### function `basic_output::err`
+
+```c++
+[[nodiscard]] constexpr auto err(void) noexcept -> string_type&;
+```
+
+The standard error; empty when command::set_err sent it elsewhere.
+
+## `process/child.hpp`
+
+### class `child`
+
+```c++
+class child final;
+```
+
+A child process command::spawn started: its id, our ends of its piped streams, and a descriptor telling when it ends. wait() or try_wait() reaps it and remembers its status; cleanup() releases the rest. An object dropped without either leaves a zombie until this process ends, as every ca owner leaks what is not cleaned up. Move-only.
+
+### function `child::child`
+
+```c++
+child(void) noexcept;
+```
+
+Not live: what moving, cleanup() and detach() leave.
+
+### function `child::operator=`
+
+```c++
+auto operator=(self&& other) noexcept -> self&;
+```
+
+Takes other's child. Traps when this one is live: cleanup() first.
+
+### function `child::is_live`
+
+```c++
+[[nodiscard]] constexpr auto is_live(void) const noexcept -> bool;
+```
+
+Whether it holds a child, ended or not.
+
+### function `child::id`
+
+```c++
+[[nodiscard]] constexpr auto id(void) const noexcept -> ca::i32;
+```
+
+The process id, another process's perhaps once the child is reaped.
+
+### function `child::in`
+
+```c++
+[[nodiscard]] constexpr auto in(void) noexcept -> ca::fs::descriptor&;
+```
+
+Our end of the child's standard input, to write to when it was piped, not open otherwise. cleanup() on it is the end of the child's input. Writing once the child stopped reading raises SIGPIPE, except through sys::write_no_signal.
+
+### function `child::out`
+
+```c++
+[[nodiscard]] constexpr auto out(void) noexcept -> ca::fs::descriptor&;
+```
+
+Our end of the child's standard output, to read from when it was piped, not open otherwise.
+
+### function `child::err`
+
+```c++
+[[nodiscard]] constexpr auto err(void) noexcept -> ca::fs::descriptor&;
+```
+
+out(), for the standard error. Reading one to its end while the child fills the other blocks both: poll them, or let command::output do it.
+
+### function `child::exit_descriptor`
+
+```c++
+[[nodiscard]] auto exit_descriptor(void) noexcept -> ca::result<int>;
+```
+
+A descriptor that is readable once the child has ended (poll, epoll, any ca::io::watcher), then stays so: call wait(), which does not block then. It stays ours, valid until cleanup(): never read it, unwatch it first. The sys::pidfd_open error when there is none, errc::not_supported off Linux.
+
+### function `child::wait`
+
+```c++
+[[nodiscard]] auto wait(void) noexcept -> ca::result<ca::sys::wait_status>;
+```
+
+Closes in(), so that a child reading to the end of its input gets there, then waits for the child to end and reaps it. The same status again once reaped. A child writing more than a pipe holds to a piped stream nobody reads never ends. errc::no_child when not live, or when something else reaped it (a waitpid(-1), an ignored SIGCHLD): the status is lost.
+
+### function `child::try_wait`
+
+```c++
+[[nodiscard]] auto try_wait(void) noexcept -> ca::result<ca::optional<ca::sys::wait_status>>;
+```
+
+wait() without blocking nor closing in(): nothing while the child runs.
+
+### function `child::kill`
+
+```c++
+[[nodiscard]] auto kill(int signal = ca::sys::signals::kill) noexcept -> ca::result<void>;
+```
+
+Sends signal (see sys::signals) to the child, by default the one that ends it for certain; wait() is still to be called. Never reaches another process: errc::no_process once reaped. A child ended and not reaped takes it silently.
+
+### function `child::detach`
+
+```c++
+[[nodiscard]] auto detach(void) noexcept -> ca::result<ca::i32>;
+```
+
+Gives the child up while it runs: closes our descriptors and returns its id, for the caller to reap (sys::waitpid), or to leave to init when this process ends first. Not live after, even on failure to close. errc::no_child, nothing done, when it is reaped already or not live.
+
+### function `child::cleanup`
+
+```c++
+[[nodiscard]] auto cleanup(void) noexcept -> ca::result<void>;
+```
+
+Reaps the child if it has ended and closes every descriptor: not live after. errc::busy, nothing released, while it still runs: it is neither killed nor left behind unsaid. Choose between wait(), kill() then wait(), and detach(). One not live succeeds.
+
+## `process/command.hpp`
+
+### alias `command`
+
+```c++
+using command = ca::process::basic_command<>;
+```
+
+A program to run as a child process, its texts on the heap (see basic_command).
+
+## `process/output.hpp`
+
+### alias `output`
+
+```c++
+using output = ca::process::basic_output<>;
+```
+
+What command::output gathered, on the heap (see basic_output).
+
+## `process/stdio.hpp`
+
+### namespace `process`
+
+```c++
+namespace process;
+```
+
+Programs run as child processes: ca::process::command describes one, ca::process::child is one started.
+
+### class `stdio`
+
+```c++
+class stdio final;
+```
+
+What one of a child's standard streams is: ours (inherit), /dev/null (null), a new pipe whose other end the child object holds (piped), or a descriptor of ours (from). A plain value, owning nothing.
+
+### function `stdio::stdio`
+
+```c++
+constexpr stdio(void) noexcept
+: self{ca::process::impl::stdio_kind::unset, -1};
+```
+
+Not chosen: inherit for command::spawn; for command::output, null as the input and piped as the outputs.
+
+### function `stdio::inherit`
+
+```c++
+[[nodiscard]] static constexpr auto inherit(void) noexcept -> self;
+```
+
+The stream of the same number of this process, closed if it is closed here.
+
+### function `stdio::null`
+
+```c++
+[[nodiscard]] static constexpr auto null(void) noexcept -> self;
+```
+
+/dev/null: reads as empty, swallows what is written.
+
+### function `stdio::piped`
+
+```c++
+[[nodiscard]] static constexpr auto piped(void) noexcept -> self;
+```
+
+One end of a new pipe; the other is child::in(), out() or err().
+
+### function `stdio::from`
+
+```c++
+[[nodiscard]] static constexpr auto from(const int fd) noexcept -> self;
+```
+
+A duplicate of fd, which stays the caller's and stays open until the spawn: a file, another child's pipe end, or 1 to send errors where this process's output goes.
+
+### function `stdio::fd`
+
+```c++
+[[nodiscard]] constexpr auto fd(void) const noexcept -> int;
+```
+
+The descriptor given to from, -1 for the others.
+
+### function `stdio::value_or`
+
+```c++
+[[nodiscard]] constexpr auto value_or(const self fallback) const noexcept -> self;
+```
+
+This, or fallback when not chosen.
+
+## `process/impl/`
+
+What `ca::process::command` is made of below its template.
+
+`launch` is a command as the system takes it: C strings, null-terminated arrays, the three streams. `start(launch)` opens the pipes, `/dev/null` and the exit descriptor, spawns, and returns the `child`. Everything it opens is close-on-exec and numbered 3 or more, duplicated upwards when the kernel gave a lower number (a process may have closed its own standard streams): the child then applies plain `dup2(source, 0..2)` calls, none of which can overwrite a source still to be used.
+
+`gather(child, input, out, err)` is the loop of `command::output`: a poll over the three pipes, one nonblocking write or one read per ready one. A single thread can then neither block on a full pipe the child does not read while the child blocks on another, nor wait on the wrong stream.
+
+## `process/impl/gather.hpp`
+
+### function `impl::read_some`
+
+```c++
+template <ca::is_allocator A>
+[[nodiscard]] auto read_some(ca::fs::descriptor& from, ca::basic_str<char, A>& into) noexcept -> ca::result<void>;
+```
+
+One read of from, which has something to say, at the end of into; closes from at the end of the stream.
+
+### function `impl::write_some`
+
+```c++
+[[nodiscard]] inline auto write_some(ca::fs::descriptor& to, ca::span<const ca::byte>& left) noexcept -> ca::result<void>;
+```
+
+One write of what is left to to, nonblocking; closes it once all is written or the reader is gone, which is no error: a program may ignore its input.
+
+### function `impl::gather`
+
+```c++
+template <ca::is_allocator A>
+[[nodiscard]] auto gather(ca::process::child& child, ca::span<const ca::byte> input, ca::basic_str<char, A>& out, ca::basic_str<char, A>& err) noexcept -> ca::result<void>;
+```
+
+Writes input to child's in() and reads its out() and err() into out and err, each as it is ready, until all three are closed.
+
+## `process/impl/launch.hpp`
+
+### struct `impl::launch`
+
+```c++
+struct launch final;
+```
+
+A command as the system takes it, borrowed from the command for the call: the program, its null-terminated arguments and environment (null: ours), its directory (null: ours), and streams 0, 1 and 2.
+
+### function `impl::start`
+
+```c++
+[[nodiscard]] auto start(const ca::process::impl::launch& launch) noexcept -> ca::result<ca::process::child>;
+```
+
+Starts it. Every descriptor opened on the way is close-on-exec and above 2, so placing one stream never overwrites the source of another, nor does a pipe end of ours become a standard stream of a process that closed its own. On failure nothing stays open and no child is left.
+
+## `thread/`
+
+Threads that return values and errors, and groups of them.
+
+| Piece | Does |
+|---|---|
+| `ca::threads::start(f)` | runs f() in a new thread: `result<ca::thread<R>>`, f returning R or `result<R>` |
+| `ca::thread<R>` | its owner: `join() -> result<R>`, `join_for`, `join_until`, `is_finished`, `cleanup` |
+| `ca::threads::scope(body)` | threads that all end before the call returns |
+| `ca::thread_scope<A>` | the group itself: `start(f)`, `join()` |
+| `start_in`, `scope_in` | the same, memory from an allocator or an arena |
+
+```c++
+#include "ca/start.hpp"
+#include "ca/thread.hpp"
+
+auto main(void) -> int {
+	int half = 21;
+	auto worker = ca::threads::start([half](void) noexcept { return 2 * half; });
+	half = 0;
+	if (!worker)
+		return 1;
+	auto answer = worker->join();
+	return answer && *answer == 42 ? 0 : 2;
+}
+```
+
+### Failures
+
+`join()` returns what the function returned. When it returned a failed `result<R>`, or trapped, `join()` fails with that error, and the error's trace, frames and backtrace, becomes the joining thread's: `ca::print_trace` and `ca::trace::context` go on from it. A trap ends its thread, not the program: the thread is a context, like `ca::with`. Reading a failed result fails with that result's error, any other trap with `errc::not_recoverable`.
+
+```c++
+#include "ca/debug.hpp"
+#include "ca/error.hpp"
+#include "ca/start.hpp"
+#include "ca/thread.hpp"
+#include "ca/trace.hpp"
+
+auto main(void) -> int {
+	auto worker = ca::threads::start([](void) noexcept { ca::trap("negative size"); });
+	if (!worker)
+		return 1;
+	auto ended = worker->join();
+	if (ended || ended.error() != ca::errc::not_recoverable)
+		return 2;
+	const ca::trace::record trace = ca::trace::of(ended.error());
+	return trace.frames().size() == 1U && trace.frames()[0].message() == ca::sv::str{"negative size"} ? 0 : 3;
+}
+```
+
+A trap skips destructors, in a thread as in any context: what the function held is not released. A trap in a `thread_local` destructor, after the function, stops the program.
+
+### Scopes
+
+`ca::threads::scope(body)` joins every thread body started, also when body fails or traps, so the threads may borrow the caller's variables. They may not borrow variables of body itself, which are gone while the join waits.
+
+```c++
+#include "ca/atomic.hpp"
+#include "ca/scope.hpp"
+#include "ca/thread_scope.hpp"
+
+auto main(void) -> int {
+	int parts[4]{};
+	auto done = ca::threads::scope([&parts](ca::thread_scope<>& threads) noexcept -> ca::result<void> {
+		for (int i = 0; i < 4; ++i) {
+			auto started = threads.start([&parts, i](void) noexcept { parts[i] = i * i; });
+			if (!started)
+				return started;
+		}
+		return {};
+	});
+	return done && parts[0] + parts[1] + parts[2] + parts[3] == 14 ? 0 : 1;
+}
+```
+
+### Ownership
+
+An owner is joined or cleaned up: nothing else waits for the thread or frees its stack. `detach()` is not available, and using it does not compile. When a thread cannot be started, the function has already been moved from and destroyed: capture what needs `cleanup()` by reference.
+
+Threads work with libc (as pthreads) and without it (on raw clone); not on Windows yet, where starting one fails with `errc::not_supported`.
+
+## `thread/scope.hpp`
+
+### function `impl::scope_access::join_untraced`
+
+```c++
+template <typename A>
+static auto join_untraced(ca::thread_scope<A>& scope) noexcept -> void;
+```
+
+Joins the threads of scope, the calling thread's trace left alone.
+
+### function `scope`
+
+```c++
+template <typename F>
+requires ca::is_invocable<F&, ca::thread_scope<>&>
+[[nodiscard]] auto scope(F&& body) noexcept -> ca::result<void>;
+```
+
+body(ca::thread_scope<>&) in a context (ca::with), then a join of every thread it started, whatever ended it: nothing the threads use needs to outlive this call. body returns void or result\<void>. Fails with body's error, or the error of a trap in it, else with the first thread's failure. The threads may borrow what lives outside body, not body's own variables: those are gone while the join waits. A thread waiting for something body would have done waits for ever when body failed before.
+
+### function `scope_in`
+
+```c++
+template <ca::is_allocator_source S, typename F>
+requires ca::is_invocable<F&, ca::thread_scope<ca::allocator_of<S>>&>
+[[nodiscard]] auto scope_in(S&& source, F&& body) noexcept -> ca::result<void>;
+```
+
+scope over a ca::thread_scope drawing from source, an allocator or a resource.
+
+## `thread/start.hpp`
+
+### alias `impl::thread_running`
+
+```c++
+template <typename F, typename A = ca::heap>
+using thread_running = ca::thread<ca::impl::thread_value<ca::decay<F>>, A>;
+```
+
+The thread type start gives for function F.
+
+### namespace `threads`
+
+```c++
+namespace threads;
+```
+
+Starting threads: start and start_in for one ca::thread\<R>, scope and scope_in for threads that all end before the call does.
+
+### function `start`
+
+```c++
+template <typename F>
+requires ca::is_invocable<ca::decay<F>&>
+[[nodiscard]] auto start(F&& function, const ca::usz stack_size = ca::sys::thread::DEFAULT_STACK_SIZE) noexcept -> ca::result<ca::impl::thread_running<F>>;
+```
+
+Runs function() in a new thread; returns its owner, a ca::thread\<R> for a function returning R or result\<R>. function is copied or moved into the thread; what it captures by reference outlives the join. See ca::thread::make_in for failures.
+
+### function `start_in`
+
+```c++
+template <ca::is_allocator_source S, typename F>
+requires ca::is_invocable<ca::decay<F>&>
+[[nodiscard]] auto start_in(S&& source, F&& function, const ca::usz stack_size = ca::sys::thread::DEFAULT_STACK_SIZE) noexcept -> ca::result<ca::impl::thread_running<F, ca::allocator_of<S>>>;
+```
+
+start, the thread's block coming from source, an allocator or a resource (an arena), used by the calling thread and the one that joins only.
+
+## `thread/thread.hpp`
+
+Performance: starting a ca::thread costs one allocation (the callable, room for the result and a trace, about 1.6 KiB) on top of sys::thread, whose clone and stack mapping dominate it. Running costs one context around the callable. Joining sleeps on the kernel's word for the thread, then moves the result out. An owner is 32 bytes on 64-bit targets.
+
+### class `thread`
+
+```c++
+template <typename R = void, ca::is_allocator A = ca::heap>
+class thread final;
+```
+
+A thread and the R it will return, from ca::threads::start(f). The thread is a context of its own (as ca::with): a trap f does not handle ends f, not the program, and becomes the error join() returns, errc::not_recoverable or the error of the failed result accessed, with the trap's reason, trace and backtrace; ca::ask passes it, so it is refused. An f returning result\<R> fails join() the same way. Move-only: join() or cleanup() before it goes, a live one dropped leaks its stack and block while the thread runs on.
+
+### alias `thread::rebind`
+
+```c++
+template <ca::is_allocator B>
+using rebind = ca::thread<R, B>;
+```
+
+The same thread type over allocator B.
+
+### function `thread::thread`
+
+```c++
+thread(void) noexcept requires ca::is_stateless_allocator<A>
+: _thread{}, _packet{nullptr}, _allocator{};
+```
+
+Not live: what moving, join() and cleanup() leave.
+
+### function `thread::thread`
+
+```c++
+explicit thread(const A& allocator) noexcept
+: _thread{}, _packet{nullptr}, _allocator{allocator};
+```
+
+Not live, with allocator.
+
+### function `thread::make_in`
+
+```c++
+template <typename F>
+requires ca::is_invocable<ca::decay<F>&>
+[[nodiscard]] static auto make_in(const A& allocator, F&& function, const ca::usz stack_size = DEFAULT_STACK_SIZE) noexcept -> ca::result<self>;
+```
+
+Starts function(), copied or moved into a block from allocator, in a new thread with stack_size bytes of stack. The block is freed by this side, never by the thread: allocator need not be thread-safe. On failure (the allocation, sys::thread::make) function has been destroyed: resources needing cleanup() are better captured by reference than moved in.
+
+### function `thread::make`
+
+```c++
+template <typename F>
+requires ca::is_stateless_allocator<A> && ca::is_invocable<ca::decay<F>&>
+[[nodiscard]] static auto make(F&& function, const ca::usz stack_size = DEFAULT_STACK_SIZE) noexcept -> ca::result<self>;
+```
+
+make_in over A{}.
+
+### function `thread::operator=`
+
+```c++
+auto operator=(self&& other) noexcept -> self&;
+```
+
+Takes other's thread. Traps when this one is live: join() or cleanup() first.
+
+### function `thread::is_live`
+
+```c++
+[[nodiscard]] auto is_live(void) const noexcept -> bool;
+```
+
+Whether it was started and not joined yet. It may have ended.
+
+### function `thread::is_finished`
+
+```c++
+[[nodiscard]] auto is_finished(void) const noexcept -> bool;
+```
+
+Whether its function has ended, so that join() hardly waits; true when not live.
+
+### function `thread::id`
+
+```c++
+[[nodiscard]] auto id(void) const noexcept -> ca::i32;
+```
+
+The kernel's id of the thread, 0 once it has ended. A live one only.
+
+### function `thread::join`
+
+```c++
+[[nodiscard]] auto join(void) noexcept -> ca::result<R>;
+```
+
+Waits for the thread's end, its thread_local destructors included, and returns what it returned, or the error it failed with, whose trace becomes the calling thread's (trace::import). Not live after. errc::invalid_argument when not live. A thread does not join itself.
+
+### function `thread::join_until`
+
+```c++
+[[nodiscard]] auto join_until(const ca::i64 deadline) noexcept -> ca::result<R>;
+```
+
+join(), giving up with errc::timed_out at deadline (sys::now(clock::monotonic) nanoseconds): it is live then, to join again.
+
+### function `thread::join_for`
+
+```c++
+[[nodiscard]] auto join_for(const ca::i64 nanoseconds) noexcept -> ca::result<R>;
+```
+
+join_until nanoseconds from now.
+
+### function `thread::cleanup`
+
+```c++
+[[nodiscard]] auto cleanup(void) noexcept -> ca::result<void>;
+```
+
+join(), dropping the result, cleaned up when it is cleanable; fails as join() or that cleanup. One not live succeeds.
+
+### function `thread::detach`
+
+```c++
+template <typename T = R>
+auto detach(void) noexcept -> void;
+```
+
+Not available: a detached thread would have to free the stack it runs on. Using it does not compile.
+
+### function `thread::_join`
+
+```c++
+[[nodiscard]] auto _join(const bool traced) noexcept -> ca::result<R>;
+```
+
+join(); traced false leaves the calling thread's trace alone, the error then carrying none.
+
+## `thread/thread_scope.hpp`
+
+### function `impl::thread_access::join`
+
+```c++
+template <typename R, typename A>
+[[nodiscard]] static auto join(ca::thread<R, A>& thread, const bool traced) noexcept -> ca::result<R>;
+```
+
+thread.join(); traced false leaves the calling thread's trace alone.
+
+### class `thread_scope`
+
+```c++
+template <ca::is_allocator A = ca::heap>
+class thread_scope final;
+```
+
+A group of threads joined together. start(f) adds one, f returning void or result\<void>; join() waits for all of them and fails with the first failure, in starting order. ca::threads::scope(body) runs body over one and joins on every way out, a trap included; made by hand, its owner calls join() or cleanup(). One thread at a time uses it. Neither copyable nor movable.
+
+### alias `thread_scope::rebind`
+
+```c++
+template <ca::is_allocator B>
+using rebind = ca::thread_scope<B>;
+```
+
+The same scope type over allocator B.
+
+### function `thread_scope::thread_scope`
+
+```c++
+thread_scope(void) noexcept requires ca::is_stateless_allocator<A>
+: _first{nullptr}, _last{nullptr}, _size{0U}, _allocator{};
+```
+
+No thread.
+
+### function `thread_scope::size`
+
+```c++
+[[nodiscard]] auto size(void) const noexcept -> ca::usz;
+```
+
+Threads started and not joined.
+
+### function `thread_scope::start`
+
+```c++
+template <typename F>
+requires ca::is_invocable<ca::decay<F>&>
+[[nodiscard]] auto start(F&& function, const ca::usz stack_size = ca::thread<void, A>::DEFAULT_STACK_SIZE) noexcept -> ca::result<void>;
+```
+
+Runs function(), returning void or result\<void>, in a new thread of the scope; see ca::thread::make_in. On failure the scope is as before.
+
+### function `thread_scope::join`
+
+```c++
+[[nodiscard]] auto join(void) noexcept -> ca::result<void>;
+```
+
+Waits for every thread, even after one failed; fails with the error of the first started that failed, its trace now the calling thread's. Empty after, ready for more threads.
+
+### function `thread_scope::cleanup`
+
+```c++
+[[nodiscard]] auto cleanup(void) noexcept -> ca::result<void>;
+```
+
+join().
+
+## `thread/impl/`
+
+What `ca::thread<R>` shares with its owner: `thread_packet<R>`, the outcome, its trace and the latch that opens when both are written, and `thread_task<F, R>`, the packet with the callable, whose `run` is the thread's entry. One block from the owner's allocator, allocated and freed by the owner's side, so the allocator is never used from the new thread.
+
+## `thread/impl/thread_packet.hpp`
+
+### struct `impl::thread_packet`
+
+```c++
+template <typename R>
+struct thread_packet;
+```
+
+What a ca::thread\<R> and its owner share: the outcome and, when it failed, its trace, both written by the thread before _ended opens and read by the owner after; and the size and alignment of the whole block, a thread_task.
+
+## `thread/impl/thread_task.hpp`
+
+### alias `impl::thread_value`
+
+```c++
+template <typename F>
+using thread_value = typename ca::impl::thread_value_of<ca::invoke_result<F&>>::type;
+```
+
+The R of the ca::thread\<R> running F: what F returns, or the T of a result\<T>.
+
+### struct `impl::thread_task`
+
+```c++
+template <typename F, typename R>
+struct thread_task final : ca::impl::thread_packet<R>;
+```
+
+The block of a thread running F: its packet and F. run, the thread's entry, calls F in the thread's root context, records the outcome, destroys F, then opens the latch.
 
 ## `tls/`
 

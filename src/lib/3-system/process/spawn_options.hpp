@@ -4,6 +4,7 @@
 #include "1-primitives/integers/i32.hpp"
 #include "2-vocabulary/nullopt.hpp"
 #include "2-vocabulary/optional.hpp"
+#include "3-system/process/signal_set.hpp"
 
 
 // -- CA NAMESPACE -----------------------------------------------------------
@@ -34,6 +35,8 @@ namespace ca {
 
 				ca::i32 _process_group;
 				bool _sets_process_group;
+				bool _sets_signal_mask;
+				ca::sys::signal_set _signal_mask;
 
 
 			public:
@@ -41,7 +44,7 @@ namespace ca {
 				// -- public lifecycle ---------------------------------------
 
 				constexpr spawn_options(void) noexcept
-				: _process_group{0}, _sets_process_group{false} {
+				: _process_group{0}, _sets_process_group{false}, _sets_signal_mask{false}, _signal_mask{} {
 				}
 
 
@@ -55,6 +58,14 @@ namespace ca {
 					return _process_group;
 				}
 
+				/* @DOC The signals the child starts with blocked, when set. */
+				[[nodiscard]] constexpr auto signal_mask(void) const noexcept -> ca::optional<ca::sys::signal_set> {
+
+					if (!_sets_signal_mask)
+						return ca::nullopt;
+					return _signal_mask;
+				}
+
 
 				// -- modifiers ----------------------------------------------
 
@@ -65,6 +76,16 @@ namespace ca {
 
 					     _process_group = group;
 					_sets_process_group = true;
+					return *this;
+				}
+
+				/* @DOC The child starts with the signals of mask blocked instead of those the calling
+				   thread blocks: an empty set for a program that expects to be interruptible, when
+				   this one takes its signals through sigwait. */
+				constexpr auto set_signal_mask(const ca::sys::signal_set& mask) noexcept -> self& {
+
+					     _signal_mask = mask;
+					_sets_signal_mask = true;
 					return *this;
 				}
 

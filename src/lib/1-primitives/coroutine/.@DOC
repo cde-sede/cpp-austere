@@ -8,6 +8,7 @@ at each `co_yield`, at the end, and where the frame's memory comes from.
 | `ca::coroutine_traits<R, Args...>` | where the compiler finds the promise: `R::promise_type` unless specialized |
 | `ca::coroutine_handle<P>` | a suspended coroutine: `resume()`, `done()`, `destroy()`, `promise()`, `address()`; `coroutine_handle<>` for any |
 | `ca::suspend_always`, `ca::suspend_never` | awaitables that always or never suspend |
+| `ca::noop_coroutine()` | a coroutine that does nothing when resumed |
 
 The compiler looks the first two up as `std::coroutine_traits` and `std::coroutine_handle`, so
 they are defined in std, like `std::initializer_list` (`impl/std_coroutine.hpp`), and used as
@@ -91,4 +92,8 @@ auto main(void) -> int {
 ```
 
 An `await_suspend` that returns a `coroutine_handle<>` resumes that coroutine in place of the
-current one, without growing the stack: chains of tasks hand control along this way.
+current one: chains of tasks hand control along this way, and return `ca::noop_coroutine()` when
+nobody waits, which gives control back to the resumer. The stack does not grow when the compiler
+makes the transfer a tail call: clang always, gcc from `-O2` only.
+
+`ca::io::async` (layer 6) is a ready-made coroutine type over a reactor.

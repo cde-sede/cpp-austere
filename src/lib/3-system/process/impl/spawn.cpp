@@ -59,6 +59,7 @@ namespace ca {
 static constexpr int CLOSE = 0;
 static constexpr int DUP2 = 1;
 static constexpr int OPEN = 2;
+static constexpr int CHDIR = 3;
 static constexpr ca::usz CHILD_STACK = 65536U;
 static constexpr ca::isz CLONE_VM = 0x100;
 static constexpr ca::isz CLONE_VFORK = 0x4000;
@@ -97,7 +98,8 @@ static auto spawned(void* const argument) noexcept -> int {
 			static_cast<void>(raw(ca::syscall::number::rt_sigaction, signal, action, 0, 8));
 		}
 	}
-	static_cast<void>(raw(ca::syscall::number::rt_sigprocmask, 2, &job._mask, 0, 8));
+	const bool masked = job._attributes != nullptr && (job._attributes->_flags & ca::sys::impl::spawn_sets_signal_mask) != 0;
+	static_cast<void>(raw(ca::syscall::number::rt_sigprocmask, 2, masked ? &job._attributes->_signal_mask : &job._mask, 0, 8));
 	if (job._attributes != nullptr && (job._attributes->_flags & ca::sys::impl::spawn_sets_process_group) != 0) {
 		const ca::isz joined = raw(ca::syscall::number::setpgid, 0, job._attributes->_process_group);
 		if (failed(joined)) {
@@ -119,6 +121,8 @@ static auto spawned(void* const argument) noexcept -> int {
 					const ca::isz flags = raw(ca::syscall::number::fcntl, action._fd, 1, 0);
 					result = failed(flags) ? flags : raw(ca::syscall::number::fcntl, action._fd, 2, flags & ~ca::isz{1});
 				}
+			} else if (action._kind == CHDIR) {
+				result = raw(ca::syscall::number::chdir, action._path);
 			} else {
 				const ca::isz fd = raw(ca::syscall::number::openat, -100, action._path, action._flags, action._mode);
 				result = fd;
@@ -154,6 +158,21 @@ static auto spawned(void* const argument) noexcept -> int {
 	return ca::result<void>{};
 }
 
+/* add(list, action), action's path a copy of path. */
+[[nodiscard]] static auto add_path(ca::sys::impl::spawn_list& list, ca::sys::impl::spawn_action action, const char* const path) noexcept -> ca::result<void> {
+
+	const ca::usz length = ca::string_length(path);
+	const auto block = ca::sys::mallocarray(length + 1U, 1U);
+	if (!block) [[unlikely]]
+		return ca::failure{ca::errc::out_of_memory};
+	action._path = static_cast<char*>(*block);
+	ca::copy_bytes(action._path, path, length + 1U);
+	auto added = add(list, action);
+	if (!added) [[unlikely]]
+		ca::sys::free(action._path);
+	return added;
+}
+
 auto ca::sys::impl::spawn_list_init(ca::sys::impl::spawn_list& list) noexcept -> void {
 	list = ca::sys::impl::spawn_list{0, 0, nullptr};
 }
@@ -184,16 +203,11 @@ auto ca::sys::impl::spawn_list_destroy(ca::sys::impl::spawn_list& list) noexcept
 
 	if (fd < 0) [[unlikely]]
 		return ca::failure{ca::errc::bad_descriptor};
-	const ca::usz length = ca::string_length(path);
-	const auto block = ca::sys::mallocarray(length + 1U, 1U);
-	if (!block) [[unlikely]]
-		return ca::failure{ca::errc::out_of_memory};
-	char* const copy = static_cast<char*>(*block);
-	ca::copy_bytes(copy, path, length + 1U);
-	auto added = add(list, {OPEN, fd, 0, flags, mode, copy});
-	if (!added) [[unlikely]]
-		ca::sys::free(copy);
-	return added;
+	return add_path(list, {OPEN, fd, 0, flags, mode, nullptr}, path);
+}
+
+[[nodiscard]] auto ca::sys::impl::spawn_list_add_chdir(ca::sys::impl::spawn_list& list, const char* const path) noexcept -> ca::result<void> {
+	return add_path(list, {CHDIR, 0, 0, 0, 0U, nullptr}, path);
 }
 
 [[nodiscard]] auto ca::sys::impl::execute_searching(const char* const file, char* const* const argv, char* const* const envp) noexcept -> ca::error {

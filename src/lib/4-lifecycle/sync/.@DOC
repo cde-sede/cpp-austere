@@ -1,0 +1,46 @@
+Locks tied to the code they protect. The primitives are in layer 3 (`ca::mutex`, `ca::condition`);
+here a lock is released whatever ends the code under it, a trap included, which layer 3 cannot do.
+
+| Piece | Does |
+|---|---|
+| `ca::locked(m, f)` | f() with m locked; returns what f returns |
+| `ca::guarded<T>` | a T with its mutex: `with(f)` calls f(T&) under the lock |
+| `guarded::with_when(changed, predicate, f)` | the same, once predicate(const T&) holds |
+| `guarded::unguarded()` | the T without locking, when no other thread can reach it |
+
+A trap inside f unlocks on its way to the context that takes it (`ca::with`, or the root of a
+`ca::thread`). It does not undo what f had done: the value may be half changed, and there is no
+poisoning. When no context takes the trap the program stops there, the mutex still held.
+
+```c++
+#include "ca/debug.hpp"
+#include "ca/sync.hpp"
+#include "ca/with.hpp"
+
+struct account final {
+	int balance;
+};
+
+static constinit ca::guarded<account> savings{account{100}};
+static constinit ca::mutex lock;
+
+auto main(void) -> int {
+	const int left = savings.with([](account& a) noexcept {
+		a.balance -= 30;
+		return a.balance;
+	});
+	if (left != 70)
+		return 1;
+
+	auto failed = ca::with(
+		[](void) noexcept {
+			ca::locked(lock, [](void) noexcept { ca::trap("half way"); });
+		},
+		[](const ca::error*) noexcept {});
+	return !failed && !lock.is_locked() ? 0 : 2;
+}
+```
+
+`ca::condition` works with a guarded value through `with_when`: the predicate reads the value under
+the lock, and the thread sleeps, the lock released, until it holds. The thread that changes the
+value notifies the condition after `with`.

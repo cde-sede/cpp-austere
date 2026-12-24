@@ -1,0 +1,4 @@
+What `ca::thread<R>` shares with its owner: `thread_packet<R>`, the outcome, its trace and the latch
+that opens when both are written, and `thread_task<F, R>`, the packet with the callable, whose
+`run` is the thread's entry. One block from the owner's allocator, allocated and freed by the
+owner's side, so the allocator is never used from the new thread.

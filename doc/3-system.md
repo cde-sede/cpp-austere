@@ -857,6 +857,7 @@ Files and directories through their POSIX calls, one wrapper per call, each retu
 | names | `rename`, `rename_noreplace`, `renameat`, `link`, `linkat`, `symlink`, `symlinkat`, `readlink`, `readlinkat`, `realpath`, `unlink`, `unlinkat` |
 | directories | `mkdir`, `mkdirat`, `mkdtemp`, `rmdir`, `opendir`, `fdopendir`, `readdir`, `dirfd`, `closedir`, `chdir`, `getcwd` |
 | ownership | `chmod`, `fchmod`, `chown`, `fchown`, `lchown`, `umask`, `utimens` |
+| changes | `inotify_init`, `inotify_add`, `inotify_remove`, `inotify_read` (bits in `file_events`) |
 | file systems | `mount`, `umount` (flags in `mount_flags`, `umount_flags`), `sync` |
 
 The flags of `open` are the raw values of the `ca::fs` options (`fs::access::READ_ONLY`, `fs::create_t::OPEN_VALUE`, ...), defined without `<fcntl.h>`; `fs::descriptor` (layer 6) combines them as typed options instead, and closes the descriptor for you.
@@ -909,6 +910,45 @@ auto main(void) -> int {
 	if (!ca::sys::unlinkat(*here, "notes.txt", 0) || !ca::sys::close(*here))
 		return 10;
 	return ca::sys::rmdir(dir) ? 0 : 11;
+}
+```
+
+### Watching for changes
+
+An inotify descriptor queues what happens to the files and directories `inotify_add` gives it, and polls readable meanwhile. `inotify_read` fills a buffer and returns an `inotify_events`, which hands them out one by one: the watch's number, `file_events` bits, a cookie pairing the two halves of a rename, and the name of the entry in a watched directory. Three things to expect: `overflowed` (the queue filled, events were lost: look at the files again), `ignored` (the watch is gone: removed, or its file was), and that a watch follows the file, not the path, so a file replaced by a rename is no longer watched under its name; watch its directory instead. Linux only. `ca::io::file_watcher` (layer 6) is the same on a reactor.
+
+```c++
+#include "ca/file.hpp"
+#include "ca/fs.hpp"
+#include "ca/integers.hpp"
+
+namespace events = ca::sys::file_events;
+
+auto main(void) -> int {
+	char dir[] = "/tmp/example_XXXXXX";
+	const int flags = ca::fs::cloexec_t::OPEN_VALUE | ca::fs::nonblock_t::OPEN_VALUE;
+	auto fd = ca::sys::inotify_init(flags);
+	if (!fd || !ca::sys::mkdtemp(dir) || !ca::sys::chdir(dir))
+		return 1;
+	auto watch = ca::sys::inotify_add(*fd, ".", events::created | events::deleted);
+	if (!watch || !ca::sys::mkdir("inside", 0700U) || !ca::sys::rmdir("inside"))
+		return 2;
+
+	ca::byte buffer[4096];
+	auto got = ca::sys::inotify_read(*fd, buffer);
+	if (!got)
+		return 3;
+	int created = 0;
+	int deleted = 0;
+	for (auto event = got->next(); event; event = got->next()) {
+		if (event->watch() != *watch || event->name() != ca::sv::str{"inside"} || !event->has(events::directory))
+			return 4;
+		created += event->has(events::created) ? 1 : 0;
+		deleted += event->has(events::deleted) ? 1 : 0;
+	}
+	if (created != 1 || deleted != 1)
+		return 5;
+	return ca::sys::close(*fd) && ca::sys::rmdir(dir) ? 0 : 6;
 }
 ```
 
@@ -1042,6 +1082,16 @@ Descriptor of the directory stream lists, for the *at calls. The stream still ow
 
 A new descriptor for fd's open file description, close-on-exec when asked (atomically).
 
+## `file/dup_from.hpp`
+
+### function `dup_from`
+
+```c++
+[[nodiscard]] auto dup_from(int fd, int minimum, bool cloexec) noexcept -> ca::result<int>;
+```
+
+sys::dup, the new descriptor being the lowest free one from minimum up: 3 keeps it off the standard streams.
+
 ## `file/faccessat.hpp`
 
 ### function `faccessat`
@@ -1111,6 +1161,20 @@ Flushes the data of fd to the device, and only the metadata needed to read it ba
 ```
 
 Lists open directory fd, which the stream then owns: closedir closes it.
+
+## `file/file_events.hpp`
+
+### namespace `file_events`
+
+```c++
+namespace file_events;
+```
+
+What inotify_add watches a file or a directory's entries for, and what an inotify_event reports, combined with |. Values are checked against \<sys/inotify.h> when the library builds.
+
+- Watched and reported: accessed to moved_self; closed_written is the end of a writer, the usual sign that a file is complete. moved_from and moved_to of one rename share a cookie.
+- Reported only: unmounted, overflowed (events were lost), ignored (the watch is gone), directory (the subject is one).
+- Watch only: only_directory (fail with not_a_directory on anything else), no_follow (a symlink itself), skip_unlinked (no events for entries unlinked but open), add (to the events already watched, which are replaced otherwise), once (one event, then ignored).
 
 ## `file/file_kind.hpp`
 
@@ -1269,6 +1333,107 @@ Sets the size of open file fd: cut, or extended with zeros. Retries on EINTR.
 ```
 
 Writes the working directory into buffer, NUL-terminated; returns its length. errc::out_of_range when it does not fit.
+
+## `file/inotify_add.hpp`
+
+### function `inotify_add`
+
+```c++
+[[nodiscard]] auto inotify_add(int fd, const char* path, ca::u32 events) noexcept -> ca::result<int>;
+```
+
+inotify descriptor fd watches path for events (file_events bits); returns the watch's number, which its events carry. A directory reports its entries too, not those of its subdirectories. A watch belongs to the file, not to the name: a file already watched gets the new events under the same number. errc::no_space past the user's limit of watches.
+
+## `file/inotify_event.hpp`
+
+### class `inotify_event`
+
+```c++
+class inotify_event final;
+```
+
+One event of an inotify descriptor: the watch it came through (-1 for overflowed), its file_events bits, the cookie shared by the moved_from and moved_to of one rename (0 otherwise), and, in a watched directory, the entry's name, empty for the directory itself. The name is a view into the buffer read, not NUL-terminated.
+
+### function `inotify_event::has`
+
+```c++
+[[nodiscard]] constexpr auto has(const ca::u32 bits) const noexcept -> bool;
+```
+
+Whether it reports any of bits.
+
+## `file/inotify_events.hpp`
+
+### class `inotify_events`
+
+```c++
+class inotify_events final;
+```
+
+The events one inotify_read left in its buffer, taken in order with next(). Each event has its own length, checked against the bytes read: a cut one ends the sequence instead of being read past its end. Bytes of any alignment.
+
+### function `inotify_events::inotify_events`
+
+```c++
+constexpr explicit inotify_events(const ca::span<const ca::byte> bytes) noexcept
+: _bytes{bytes};
+```
+
+Over bytes as read from an inotify descriptor, borrowed.
+
+### function `inotify_events::left`
+
+```c++
+[[nodiscard]] constexpr auto left(void) const noexcept -> ca::usz;
+```
+
+Bytes not taken yet.
+
+### function `inotify_events::next`
+
+```c++
+[[nodiscard]] auto next(void) noexcept -> ca::optional<ca::sys::inotify_event>;
+```
+
+Takes the next event, or nothing at the end.
+
+## `file/inotify_init.hpp`
+
+### function `inotify_init`
+
+```c++
+[[nodiscard]] auto inotify_init(int flags) noexcept -> ca::result<int>;
+```
+
+A new descriptor that queues the events of the files inotify_add gives it, polls readable while one is queued, and is read with inotify_read. flags: 0, or the OPEN_VALUE of fs::cloexec and fs::nonblock; any other bit fails with errc::invalid_argument. errc::too_many_files past the user's limit. Linux only: errc::not_supported elsewhere. The caller closes it with sys::close, which ends its watches.
+
+## `file/inotify_read.hpp`
+
+### variable `inotify_minimum_buffer`
+
+```c++
+inline constexpr ca::usz inotify_minimum_buffer = 272U;
+```
+
+A buffer that holds any one event: its header and a name of 255 bytes.
+
+### function `inotify_read`
+
+```c++
+[[nodiscard]] auto inotify_read(int fd, ca::span<ca::byte> buffer) noexcept -> ca::result<ca::sys::inotify_events>;
+```
+
+Reads the queued events that fit whole in buffer, at least inotify_minimum_buffer bytes (errc::invalid_argument otherwise); they stay valid as long as buffer is. With none queued it waits, or, nonblocking, fails with errc::try_again; interrupted calls are restarted.
+
+## `file/inotify_remove.hpp`
+
+### function `inotify_remove`
+
+```c++
+[[nodiscard]] auto inotify_remove(int fd, int watch) noexcept -> ca::result<void>;
+```
+
+Ends watch of inotify descriptor fd: its events already queued still come, then one file_events::ignored. errc::invalid_argument when fd has no such watch.
 
 ## `file/lchown.hpp`
 
@@ -3724,11 +3889,13 @@ Processes and signals: starting programs, waiting for them, identities, resource
 | `sys::execve`, `sys::execvp` | replace the process image |
 | `sys::waitpid(pid)` | waits for a child and reaps it: a `wait_status` |
 | `sys::try_waitpid(pid)` | the same without blocking: nothing while the child runs |
+| `sys::pidfd_open(pid)`, `sys::pidfd_send_signal(pidfd, signal)` | a descriptor for a process, readable once it ended; a signal through it, never to a later owner of the id (Linux) |
+| `sys::write_no_signal(fd, bytes)` | `write` with `errc::broken_pipe` for a pipe nobody reads, never SIGPIPE |
 | `sys::exit(status)`, `sys::exit_immediately(status)` | end the process, with or without atexit handlers |
 
 `argv` and `envp` are null-terminated arrays of mutable C strings, as POSIX takes them; a null `envp` passes the current environment. A `wait_status` tells which child ended (`child()`, what a wait for -1 or `-group` needs) and how: `exit_code()` and `signal()` are optionals, `succeeded()` means exit code 0.
 
-`spawn_actions` lists descriptor changes the child applies before running the program (dup2, close, open), so a child's standard streams can be redirected without fork. It follows ca's explicit lifecycle: `make()` builds it, `cleanup()` frees it; it moves but does not copy. `spawn_options` is a plain value (the default changes nothing): `set_process_group(group)` has the child join group first, or with 0 lead a new one, as a shell starts a job.
+`spawn_actions` lists descriptor changes the child applies before running the program (dup2, close, open) and of directory (`add_chdir`), so a child's standard streams can be redirected without fork. It follows ca's explicit lifecycle: `make()` builds it, `cleanup()` frees it; it moves but does not copy. `spawn_options` is a plain value (the default changes nothing): `set_process_group(group)` has the child join group first, or with 0 lead a new one, as a shell starts a job; `set_signal_mask(set)` replaces the blocked signals it would inherit. `ca::process::command` (layer 6) puts all of this together.
 
 ```c++
 #include "ca/file.hpp"
@@ -3797,6 +3964,8 @@ auto main(void) -> int {
 ```
 
 `sigwaitinfo(set)` takes the signal with a `signal_info`: its number, how it was sent (`code()`, `signal_codes::user` or `queue`), the sender's pid and uid, and the value `sigqueue(pid, signal, value)` carried. `sigtimedwait(set, nanoseconds)` waits at most that long and fails with `errc::timed_out`; 0 polls. Both, and `sigqueue`, are Linux-only (`errc::not_supported` elsewhere).
+
+`signalfd(set, flags)` makes a descriptor blocked signals are read from, `signalfd_change(fd, set)` replaces its set, and `signalfd_read(fd)` takes one as a `signal_info` (Linux). `ca::io::signal_watcher` (layer 6) is the same on a reactor.
 
 `sigaction(signal, handler, flags)` takes `sigaction_flags` (`restart`, `on_alternate_stack`, `no_defer`, `reset_handler`) instead of the default restart. A handler meant to survive a stack overflow runs `on_alternate_stack`, on the memory `sigaltstack(stack)` gives the thread; an empty span removes it, which a thread must do before that memory goes away.
 
@@ -4003,6 +4172,26 @@ enum class mask_change;
 ```
 
 How sigprocmask changes the blocked signals: adds the set, removes it, or becomes it.
+
+## `process/pidfd_open.hpp`
+
+### function `pidfd_open`
+
+```c++
+[[nodiscard]] auto pidfd_open(ca::i32 pid) noexcept -> ca::result<int>;
+```
+
+A new descriptor for process pid, close-on-exec, the caller's to close: it is readable (poll, epoll) once the process has ended, reaped or not, and names that process only, even once its id is used again. Open it on a child not yet reaped, whose id cannot be anyone else's. errc::no_process when there is none; errc::not_supported off Linux, errc::not_implemented before Linux 5.3.
+
+## `process/pidfd_send_signal.hpp`
+
+### function `pidfd_send_signal`
+
+```c++
+[[nodiscard]] auto pidfd_send_signal(int pidfd, int signal) noexcept -> ca::result<void>;
+```
+
+Sends signal (see sys::signals) to the process of pidfd, never to another one that got its id since: errc::no_process once it is reaped. Signal 0 only checks that it exists. errc::not_supported off Linux.
 
 ## `process/posix_spawn.hpp`
 
@@ -4266,6 +4455,36 @@ class signal_set final;
 
 A set of signal numbers, 1..64, for sigprocmask and sigwait. add and remove trap outside that range; contains answers false.
 
+## `process/signalfd.hpp`
+
+### function `signalfd`
+
+```c++
+[[nodiscard]] auto signalfd(const ca::sys::signal_set& set, int flags) noexcept -> ca::result<int>;
+```
+
+A new descriptor that polls readable while a signal of set is pending for the reading thread or its process; signalfd_read takes them. Block set first (sigprocmask), in every thread, or the signals keep going to their handlers. kill and stop in set are ignored. flags: 0, or the OPEN_VALUE of fs::cloexec and fs::nonblock; any other bit fails with errc::invalid_argument. Linux only: errc::not_supported elsewhere. The caller closes it with sys::close.
+
+## `process/signalfd_change.hpp`
+
+### function `signalfd_change`
+
+```c++
+[[nodiscard]] auto signalfd_change(int fd, const ca::sys::signal_set& set) noexcept -> ca::result<void>;
+```
+
+signalfd descriptor fd takes the signals of set from now on, instead of those it took. The blocked signals are not changed. errc::invalid_argument when fd is no signalfd.
+
+## `process/signalfd_read.hpp`
+
+### function `signalfd_read`
+
+```c++
+[[nodiscard]] auto signalfd_read(int fd) noexcept -> ca::result<ca::sys::signal_info>;
+```
+
+Takes one pending signal from signalfd descriptor fd, lowest number first. With none pending it waits, or, nonblocking, fails with errc::try_again; interrupted calls are restarted.
+
 ## `process/signals.hpp`
 
 ### namespace `signals`
@@ -4393,6 +4612,14 @@ In the child, fd is closed.
 
 In the child, path is opened as fd (raw open flags and mode). path must outlive the spawn.
 
+### function `spawn_actions::add_chdir`
+
+```c++
+[[nodiscard]] auto add_chdir(const char* path) noexcept -> ca::result<void>;
+```
+
+The child's working directory becomes path, before the actions added after and the program: a relative one of either is looked up from there. path must outlive the spawn.
+
 ### function `spawn_actions::cleanup`
 
 ```c++
@@ -4419,6 +4646,14 @@ What posix_spawn sets up in the child besides its descriptors (posix_spawnattr_t
 
 The group the child joins, when set: 0 for a new one it leads.
 
+### function `spawn_options::signal_mask`
+
+```c++
+[[nodiscard]] constexpr auto signal_mask(void) const noexcept -> ca::optional<ca::sys::signal_set>;
+```
+
+The signals the child starts with blocked, when set.
+
 ### function `spawn_options::set_process_group`
 
 ```c++
@@ -4426,6 +4661,14 @@ constexpr auto set_process_group(const ca::i32 group) noexcept -> self&;
 ```
 
 The child joins process group group before it runs the program, as setpgid(0, group) would: 0 makes a new group it leads, the way a shell starts a job's first process.
+
+### function `spawn_options::set_signal_mask`
+
+```c++
+constexpr auto set_signal_mask(const ca::sys::signal_set& mask) noexcept -> self&;
+```
+
+The child starts with the signals of mask blocked instead of those the calling thread blocks: an empty set for a program that expects to be interruptible, when this one takes its signals through sigwait.
 
 ## `process/try_waitpid.hpp`
 
@@ -4507,6 +4750,16 @@ Whether the child exited with code 0.
 
 Waits for child pid to end and reaps it. Retries on EINTR.
 
+## `process/write_no_signal.hpp`
+
+### function `write_no_signal`
+
+```c++
+[[nodiscard]] auto write_no_signal(int fd, ca::span<const ca::byte> bytes) noexcept -> ca::result<ca::usz>;
+```
+
+sys::write, except that a pipe nobody reads any more is errc::broken_pipe and never a SIGPIPE, whatever the process does with that signal (sys::send does it for sockets). The signal is blocked in the calling thread during the call, and taken back when the write raised it: three syscalls in all, four when the pipe is broken. One the caller had blocked and pending stays pending.
+
 ## `process/impl/`
 
 Conversions between ca's portable process types and the platform's, declared with opaque pointers so that no header names a system type, and defined in `.cpp` files:
@@ -4574,7 +4827,7 @@ namespace impl;
 
 Processes without libc, on raw syscalls: what libca_runtime's fork, execvp, posix_spawn, posix_spawnp and posix_spawn_file_actions_* are. In libc mode ca::sys::fork and the others stay libc's (its fork runs atfork handlers and keeps its own state right). Linux x86-64 only.
 
-spawn_process as glibc's posix_spawn: the parent blocks every signal and clones with CLONE_VM and CLONE_VFORK (no copy of the address space; the parent sleeps until the child execs or exits) onto a stack of its own. The child sets caught signals back to their default (a handler of the parent must not run in a child sharing its memory), restores the mask, joins its process group when asked, applies the file actions, execs; a failure leaves its error in shared memory and exits 127, and the parent then reaps the child and returns that error. The child makes raw syscalls only: it shares the parent's memory and thread pointer, so it must not touch thread_local state (sys::last_error).
+spawn_process as glibc's posix_spawn: the parent blocks every signal and clones with CLONE_VM and CLONE_VFORK (no copy of the address space; the parent sleeps until the child execs or exits) onto a stack of its own. The child sets caught signals back to their default (a handler of the parent must not run in a child sharing its memory), restores the mask or takes the one asked for, joins its process group when asked, applies the file actions, execs; a failure leaves its error in shared memory and exits 127, and the parent then reaps the child and returns that error. The child makes raw syscalls only: it shares the parent's memory and thread pointer, so it must not touch thread_local state (sys::last_error).
 
 ### struct `impl::spawn_action`
 
@@ -4582,7 +4835,7 @@ spawn_process as glibc's posix_spawn: the parent blocks every signal and clones 
 struct spawn_action final;
 ```
 
-One file action of a spawn: close fd, dup2(fd, target), or open path at fd.
+One file action of a spawn: close fd, dup2(fd, target), open path at fd, or change directory to path.
 
 ### struct `impl::spawn_list`
 
@@ -4600,13 +4853,21 @@ inline constexpr short spawn_sets_process_group = 0x2;
 
 POSIX_SPAWN_SETPGROUP: the child joins _process_group.
 
+### variable `impl::spawn_sets_signal_mask`
+
+```c++
+inline constexpr short spawn_sets_signal_mask = 0x8;
+```
+
+POSIX_SPAWN_SETSIGMASK: the child starts with _signal_mask blocked.
+
 ### struct `impl::spawn_attributes`
 
 ```c++
 struct spawn_attributes final;
 ```
 
-The attributes of a spawn, in the storage of a posix_spawnattr_t: the POSIX_SPAWN_* flags set, and the group for spawn_sets_process_group.
+The attributes of a spawn, in the storage of a posix_spawnattr_t: the POSIX_SPAWN_* flags set, the group for spawn_sets_process_group, and the kernel's signal set for spawn_sets_signal_mask.
 
 ### function `impl::spawn_list_init`
 
@@ -4647,6 +4908,14 @@ Adds dup2(fd, target), which clears close-on-exec when fd is target. Errors as s
 ```
 
 Adds opening path (copied) with flags and mode as fd. Errors as spawn_list_add_close.
+
+### function `impl::spawn_list_add_chdir`
+
+```c++
+[[nodiscard]] auto spawn_list_add_chdir(ca::sys::impl::spawn_list& list, const char* path) noexcept -> ca::result<void>;
+```
+
+Adds changing directory to path (copied). errc::out_of_memory.
 
 ### function `impl::spawn_process`
 
@@ -8250,7 +8519,9 @@ How many of fraction digits after the point remain once trailing zeros go (%g wi
 
 Threads, futexes, yield, and per-thread slots with an exit callback.
 
-`sys::thread::make(entry, argument)` starts a thread on raw clone: one mapping holds a guard page, its stack, a control block and its own TLS area. When entry returns the thread runs its `thread_local` destructors and key destructors, then leaves. `join()` waits for that and unmaps; `cleanup()` does the same and also accepts a thread already joined. Results travel through argument. It works only in programs started by libca_runtime: in a program started by libc, libc owns `%fs`, and make fails with `errc::not_supported`.
+`sys::thread::make(entry, argument)` starts a thread. When entry returns the thread runs its `thread_local` destructors and key destructors, then leaves. `join()` waits for that and frees its stack; `cleanup()` does the same and also accepts a thread already joined. Results travel through argument: `ca::thread<R>` (layer 6) carries them, errors and traps included, and is what programs use.
+
+In a program started by libca_runtime the thread is a raw clone: one mapping holds a guard page, its stack, a control block and its own TLS area. In a program started by libc, libc owns the thread pointer, so the thread is a pthread. Both keep the same contract. On Windows make fails with `errc::not_supported`.
 
 `sys::futex_wait(word, expected)` sleeps while a `ca::atomic<u32>` holds expected, until a `sys::futex_wake(word, count)`; `futex_wait_until(word, expected, deadline)` gives up with `errc::timed_out` at a monotonic deadline. Either may return early, so callers loop on the word. Words are process-private. Linux and Windows; elsewhere a wait yields once, which keeps every loop correct but spinning. The primitives built on them are in `sync/`. `sys::yield()` gives the CPU to another runnable thread.
 
@@ -8353,7 +8624,7 @@ The same on a word held elsewhere (an ABI's guard, a structure shared with C).
 class thread final;
 ```
 
-A thread on raw clone, without libc: one mapping holds a guard page, its stack, a control block and its TLS area. It runs entry(argument), then its thread_local destructors and key destructors, and leaves the kernel, which clears the control block's word and wakes join. join() waits for that, then unmaps. Only in programs started by libca_runtime: libc owns %fs in the others, where make fails with errc::not_supported, as it does outside linux x86-64. Move-only, the mapping stays put.
+A thread: it runs entry(argument), then its thread_local destructors and key destructors; join() waits for all of it. In a program started by libca_runtime it is a raw clone, without libc: one mapping holds a guard page, its stack, a control block and its TLS area, and the kernel clears the control block's word when the thread leaves. In a program started by libc, which owns the thread pointer, it is a pthread, with a small control block from sys::mallocarray. Not on Windows, where make fails with errc::not_supported. Move-only; the thread stays put.
 
 ### variable `thread::DEFAULT_STACK_SIZE`
 
@@ -8386,7 +8657,7 @@ Not live: what moving, join() and cleanup() leave. make() starts one.
 [[nodiscard]] static auto make(void (*entry)(void*), void* argument, ca::usz stack_size = DEFAULT_STACK_SIZE) noexcept -> ca::result<self>;
 ```
 
-Starts entry(argument) in a new thread, which inherits the signal mask, with stack_size bytes of stack (rounded up to pages) above a guard page. errc::invalid_argument for a size below MINIMUM_STACK_SIZE or beyond the address space, errc::not_supported as above, the mmap, mprotect or clone error.
+Starts entry(argument) in a new thread, which inherits the signal mask, with stack_size bytes of stack (rounded up to pages) above a guard page. errc::invalid_argument for a size below MINIMUM_STACK_SIZE or beyond the address space, errc::not_supported as above, the mmap, mprotect, clone, allocation or pthread_create error.
 
 ### function `thread::operator=`
 
@@ -8410,7 +8681,7 @@ Whether make() started it and it has not been joined. It may have ended.
 [[nodiscard]] auto id(void) const noexcept -> ca::i32;
 ```
 
-The kernel's id of the thread, 0 once it has ended. A live one only.
+The kernel's id of the thread, 0 once it has ended (on a pthread, once entry has returned; there the first call may wait for the thread to start). A live one only.
 
 ### function `thread::join`
 
@@ -8418,7 +8689,7 @@ The kernel's id of the thread, 0 once it has ended. A live one only.
 [[nodiscard]] auto join(void) noexcept -> ca::result<void>;
 ```
 
-Waits for the thread's end, then unmaps its stack: not live after, even on failure. errc::invalid_argument when not live. A thread joining itself never returns.
+Waits for the thread's end, then frees its stack: not live after, even on failure. errc::invalid_argument when not live. A thread joining itself never returns, or fails with pthread_join's deadlock error.
 
 ### function `thread::cleanup`
 
@@ -8958,6 +9229,23 @@ No such file or directory
 
 Each thread holds one trace, of at most 32 frames; later frames are counted in `dropped()`. `fail` replaces it, so a trace follows the error currently being returned. `context` on an error that does not carry the thread's current trace (one made by hand, returned by a system call, or from another thread) starts a new trace instead of extending a wrong one, and `of` returns no frames for it. A `record` borrows from the thread's trace and stays valid until the thread starts another.
 
+An error crosses to another thread with a copy of its trace: `trace::snapshot::of(error)` where it happened, then `trace::import(snapshot.record())` where it is handled, which makes the trace that thread's own and returns the error to go on with. `ca::thread` (layer 6) does both on join.
+
+```c++
+#include "ca/error.hpp"
+#include "ca/trace.hpp"
+
+auto main(void) -> int {
+	const ca::error first = ca::trace::fail(ca::errc::no_entry, "opening").error();
+	const ca::trace::snapshot kept = ca::trace::snapshot::of(first);
+	if (ca::trace::fail(ca::errc::busy, "something else").error() != ca::errc::busy)
+		return 1;
+	const ca::error back = ca::trace::import(kept.record());
+	const ca::trace::record trace = ca::trace::of(ca::trace::context(back, "after").error());
+	return back == ca::errc::no_entry && trace.frames().size() == 2U ? 0 : 2;
+}
+```
+
 Traps join the same trace: when a trap fails a context (`ca::with`), the context's error carries a frame with the trap's reason, and `result::raise` adds an "error raised" frame.
 
 ### Backtraces
@@ -9032,6 +9320,15 @@ class backtrace final;
 
 The calls leading to a point, innermost first: one address per frame, inside its call instruction (the return address minus one), ready for addr2line. Taken by walking frame pointers, each read checked by the kernel (process_vm_readv), so a broken chain ends the walk instead of crashing it; at most CAPACITY frames. Code built without frame pointers (-fno-omit-frame-pointer) cuts the chain short or adds wrong frames past the first. Linux only; empty elsewhere. Prints with `{}`, addresses inside the executable relative to its load address (`exe+0x1a2b`, as addr2line -e takes them).
 
+### function `backtrace::backtrace`
+
+```c++
+constexpr explicit backtrace(const ca::borrowed_slice<const ca::usz> addresses) noexcept
+: _addresses{}, _size{ca::min(addresses.size(), CAPACITY)};
+```
+
+A copy of addresses, as another backtrace's addresses() gives them; those past CAPACITY are left out.
+
 ### function `backtrace::capture`
 
 ```c++
@@ -9094,6 +9391,16 @@ class frame final;
 ```
 
 One step of a trace: what was being done (may be empty), and where.
+
+## `trace/import.hpp`
+
+### function `import`
+
+```c++
+[[nodiscard, gnu::cold]] auto import(const ca::trace::record& record) noexcept -> ca::error;
+```
+
+Makes record's trace the calling thread's, frames, dropped count and backtrace, and returns its error numbered with it, to extend with trace::context or read with trace::of here. Replaces the thread's trace; a record without frames leaves it alone and gives an error without a trace. record must stay readable during the call: another thread's own record is not (it lives in that thread), its trace::snapshot is.
 
 ## `trace/location.hpp`
 
@@ -9205,6 +9512,41 @@ Frames past the thread's capacity, lost.
 
 The calls leading to the first trap the trace met (see ca::trace::backtrace), empty when none.
 
+## `trace/snapshot.hpp`
+
+### class `snapshot`
+
+```c++
+class snapshot final;
+```
+
+An error with a copy of its trace, in place (about 1.6 KiB, nothing allocated), good in any thread and after the one it came from ended: take it with of() where the error is, hand it over, and trace::import(snapshot.record()) in the thread that goes on with the error. ca::report (layer 5) is the owned, formatted alternative.
+
+### function `snapshot::snapshot`
+
+```c++
+constexpr snapshot(void) noexcept
+: _error{}, _size{0U}, _dropped{0U}, _frames{}, _backtrace{};
+```
+
+No error, no frame.
+
+### function `snapshot::of`
+
+```c++
+[[nodiscard]] static auto of(ca::error error) noexcept -> self;
+```
+
+error and its trace, when it is the calling thread's current one (trace::of).
+
+### function `snapshot::record`
+
+```c++
+[[nodiscard]] constexpr auto record(void) const noexcept -> ca::trace::record;
+```
+
+The trace, borrowed from this snapshot.
+
 ## `trace/impl/`
 
 The per-thread trace behind `ca::trace`.
@@ -9266,6 +9608,14 @@ struct trace_state final;
 ```
 
 The thread's one trace: the error it follows (id, code), its first CAPACITY frames, later ones counted in dropped, and the backtrace of the first trap it met (empty when none).
+
+### function `impl::next_id`
+
+```c++
+[[nodiscard]] auto next_id(void) noexcept -> ca::u32;
+```
+
+A number no trace has had, never 0.
 
 ### function `impl::start`
 

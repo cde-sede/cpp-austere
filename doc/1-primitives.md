@@ -793,6 +793,7 @@ What the compiler needs to build C++20 coroutines, and the two trivial awaitable
 | `ca::coroutine_traits<R, Args...>` | where the compiler finds the promise: `R::promise_type` unless specialized |
 | `ca::coroutine_handle<P>` | a suspended coroutine: `resume()`, `done()`, `destroy()`, `promise()`, `address()`; `coroutine_handle<>` for any |
 | `ca::suspend_always`, `ca::suspend_never` | awaitables that always or never suspend |
+| `ca::noop_coroutine()` | a coroutine that does nothing when resumed |
 
 The compiler looks the first two up as `std::coroutine_traits` and `std::coroutine_handle`, so they are defined in std, like `std::initializer_list` (`impl/std_coroutine.hpp`), and used as `ca::` aliases. A standard library's `<coroutine>` included first wins; included after, it adds nothing.
 
@@ -868,7 +869,9 @@ auto main(void) -> int {
 }
 ```
 
-An `await_suspend` that returns a `coroutine_handle<>` resumes that coroutine in place of the current one, without growing the stack: chains of tasks hand control along this way.
+An `await_suspend` that returns a `coroutine_handle<>` resumes that coroutine in place of the current one: chains of tasks hand control along this way, and return `ca::noop_coroutine()` when nobody waits, which gives control back to the resumer. The stack does not grow when the compiler makes the transfer a tail call: clang always, gcc from `-O2` only.
+
+`ca::io::async` (layer 6) is a ready-made coroutine type over a reactor.
 
 ## `coroutine/coroutine_handle.hpp`
 
@@ -891,6 +894,24 @@ using coroutine_traits = std::coroutine_traits<R, Args...>;
 ```
 
 std::coroutine_traits<R, Args...>: promise_type, the promise of a coroutine returning R, R::promise_type unless specialized.
+
+## `coroutine/noop_coroutine.hpp`
+
+### struct `impl::noop_frame`
+
+```c++
+struct noop_frame final;
+```
+
+The start of every coroutine frame, on clang and gcc: what resume and destroy call, with the frame. A null _resume is what done() looks for.
+
+### function `noop_coroutine`
+
+```c++
+[[nodiscard]] inline auto noop_coroutine(void) noexcept -> ca::coroutine_handle<>;
+```
+
+The coroutine that does nothing when resumed or destroyed and is never done: what an await_suspend returns to give control back to the resumer when it has no coroutine to hand it to.
 
 ## `coroutine/suspend_always.hpp`
 

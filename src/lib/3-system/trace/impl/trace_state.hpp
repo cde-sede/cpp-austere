@@ -42,6 +42,9 @@ namespace ca {
 
 			extern constinit thread_local ca::trace::impl::trace_state current;
 
+			/* @DOC A number no trace has had, never 0. */
+			[[nodiscard]] auto next_id(void) noexcept -> ca::u32;
+
 			/* @DOC Replaces the thread's trace with a new one for error's code, first frame at where;
 			   returns the error numbered with it. */
 			[[nodiscard]] auto start(ca::error error, ca::sv::str message, ca::source_location where) noexcept -> ca::error;

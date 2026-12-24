@@ -4,6 +4,7 @@
 #define ca_include_coroutine_hpp
 
 #include "1-primitives/coroutine/coroutine_traits.hpp"
+#include "1-primitives/coroutine/noop_coroutine.hpp"
 #include "1-primitives/coroutine/suspend_always.hpp"
 #include "1-primitives/coroutine/suspend_never.hpp"
 

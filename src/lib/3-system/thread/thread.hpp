@@ -29,12 +29,13 @@ namespace ca {
 		} // namespace impl
 
 
-		/* @DOC A thread on raw clone, without libc: one mapping holds a guard page, its stack, a
-		   control block and its TLS area. It runs entry(argument), then its thread_local
-		   destructors and key destructors, and leaves the kernel, which clears the control block's
-		   word and wakes join. join() waits for that, then unmaps. Only in programs started by
-		   libca_runtime: libc owns %fs in the others, where make fails with errc::not_supported,
-		   as it does outside linux x86-64. Move-only, the mapping stays put. */
+		/* @DOC A thread: it runs entry(argument), then its thread_local destructors and key
+		   destructors; join() waits for all of it. In a program started by libca_runtime it is a
+		   raw clone, without libc: one mapping holds a guard page, its stack, a control block and
+		   its TLS area, and the kernel clears the control block's word when the thread leaves. In
+		   a program started by libc, which owns the thread pointer, it is a pthread, with a small
+		   control block from sys::mallocarray. Not on Windows, where make fails with
+		   errc::not_supported. Move-only; the thread stays put. */
 		class thread final {
 
 
@@ -85,7 +86,8 @@ namespace ca {
 				/* @DOC Starts entry(argument) in a new thread, which inherits the signal mask, with
 				   stack_size bytes of stack (rounded up to pages) above a guard page.
 				   errc::invalid_argument for a size below MINIMUM_STACK_SIZE or beyond the address
-				   space, errc::not_supported as above, the mmap, mprotect or clone error. */
+				   space, errc::not_supported as above, the mmap, mprotect, clone, allocation or
+				   pthread_create error. */
 				[[nodiscard]] static auto make(void (*entry)(void*), void* argument, ca::usz stack_size = DEFAULT_STACK_SIZE) noexcept -> ca::result<self>;
 
 
@@ -114,15 +116,16 @@ namespace ca {
 					return _control != nullptr;
 				}
 
-				/* @DOC The kernel's id of the thread, 0 once it has ended. A live one only. */
+				/* @DOC The kernel's id of the thread, 0 once it has ended (on a pthread, once entry has
+				   returned; there the first call may wait for the thread to start). A live one only. */
 				[[nodiscard]] auto id(void) const noexcept -> ca::i32;
 
 
 				// -- methods ------------------------------------------------
 
-				/* @DOC Waits for the thread's end, then unmaps its stack: not live after, even on
+				/* @DOC Waits for the thread's end, then frees its stack: not live after, even on
 				   failure. errc::invalid_argument when not live. A thread joining itself never
-				   returns. */
+				   returns, or fails with pthread_join's deadlock error. */
 				[[nodiscard]] auto join(void) noexcept -> ca::result<void>;
 
 				/* @DOC join(), which one not live succeeds. */

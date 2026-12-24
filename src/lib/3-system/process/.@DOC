@@ -11,6 +11,8 @@ usage, and signal handling.
 | `sys::execve`, `sys::execvp` | replace the process image |
 | `sys::waitpid(pid)` | waits for a child and reaps it: a `wait_status` |
 | `sys::try_waitpid(pid)` | the same without blocking: nothing while the child runs |
+| `sys::pidfd_open(pid)`, `sys::pidfd_send_signal(pidfd, signal)` | a descriptor for a process, readable once it ended; a signal through it, never to a later owner of the id (Linux) |
+| `sys::write_no_signal(fd, bytes)` | `write` with `errc::broken_pipe` for a pipe nobody reads, never SIGPIPE |
 | `sys::exit(status)`, `sys::exit_immediately(status)` | end the process, with or without atexit handlers |
 
 `argv` and `envp` are null-terminated arrays of mutable C strings, as POSIX takes them; a null
@@ -19,10 +21,12 @@ a wait for -1 or `-group` needs) and how: `exit_code()` and `signal()` are optio
 `succeeded()` means exit code 0.
 
 `spawn_actions` lists descriptor changes the child applies before running the program (dup2,
-close, open), so a child's standard streams can be redirected without fork. It follows ca's
-explicit lifecycle: `make()` builds it, `cleanup()` frees it; it moves but does not copy.
-`spawn_options` is a plain value (the default changes nothing): `set_process_group(group)` has
-the child join group first, or with 0 lead a new one, as a shell starts a job.
+close, open) and of directory (`add_chdir`), so a child's standard streams can be redirected
+without fork. It follows ca's explicit lifecycle: `make()` builds it, `cleanup()` frees it; it
+moves but does not copy. `spawn_options` is a plain value (the default changes nothing):
+`set_process_group(group)` has the child join group first, or with 0 lead a new one, as a shell
+starts a job; `set_signal_mask(set)` replaces the blocked signals it would inherit.
+`ca::process::command` (layer 6) puts all of this together.
 
 ```c++
 #include "ca/file.hpp"
@@ -102,6 +106,10 @@ auto main(void) -> int {
 `sigqueue(pid, signal, value)` carried. `sigtimedwait(set, nanoseconds)` waits at most that long
 and fails with `errc::timed_out`; 0 polls. Both, and `sigqueue`, are Linux-only
 (`errc::not_supported` elsewhere).
+
+`signalfd(set, flags)` makes a descriptor blocked signals are read from, `signalfd_change(fd, set)`
+replaces its set, and `signalfd_read(fd)` takes one as a `signal_info` (Linux).
+`ca::io::signal_watcher` (layer 6) is the same on a reactor.
 
 `sigaction(signal, handler, flags)` takes `sigaction_flags` (`restart`, `on_alternate_stack`,
 `no_defer`, `reset_handler`) instead of the default restart. A handler meant to survive a stack

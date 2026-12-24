@@ -57,6 +57,7 @@ namespace ca {
 		inline constexpr ca::error already_in_progress{114};
 		inline constexpr ca::error in_progress{115};
 		inline constexpr ca::error not_implemented{38};
+		inline constexpr ca::error canceled{125};
 		inline constexpr ca::error timed_out{110};
 		inline constexpr ca::error not_recoverable{131};
 		inline constexpr ca::error protocol_error{71};
@@ -77,6 +78,7 @@ namespace ca {
 		inline constexpr ca::error already_in_progress{103};
 		inline constexpr ca::error in_progress{112};
 		inline constexpr ca::error not_implemented{40};
+		inline constexpr ca::error canceled{105};
 		inline constexpr ca::error timed_out{138};
 		inline constexpr ca::error not_recoverable{127};
 		inline constexpr ca::error protocol_error{134};
@@ -97,6 +99,7 @@ namespace ca {
 		inline constexpr ca::error already_in_progress{37};
 		inline constexpr ca::error in_progress{36};
 		inline constexpr ca::error not_implemented{78};
+		inline constexpr ca::error canceled{89};
 		inline constexpr ca::error timed_out{60};
 		inline constexpr ca::error not_recoverable{104};
 		inline constexpr ca::error protocol_error{100};

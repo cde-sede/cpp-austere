@@ -1,0 +1,88 @@
+Threads that return values and errors, and groups of them.
+
+| Piece | Does |
+|---|---|
+| `ca::threads::start(f)` | runs f() in a new thread: `result<ca::thread<R>>`, f returning R or `result<R>` |
+| `ca::thread<R>` | its owner: `join() -> result<R>`, `join_for`, `join_until`, `is_finished`, `cleanup` |
+| `ca::threads::scope(body)` | threads that all end before the call returns |
+| `ca::thread_scope<A>` | the group itself: `start(f)`, `join()` |
+| `start_in`, `scope_in` | the same, memory from an allocator or an arena |
+
+```c++
+#include "ca/start.hpp"
+#include "ca/thread.hpp"
+
+auto main(void) -> int {
+	int half = 21;
+	auto worker = ca::threads::start([half](void) noexcept { return 2 * half; });
+	half = 0;
+	if (!worker)
+		return 1;
+	auto answer = worker->join();
+	return answer && *answer == 42 ? 0 : 2;
+}
+```
+
+### Failures
+
+`join()` returns what the function returned. When it returned a failed `result<R>`, or trapped,
+`join()` fails with that error, and the error's trace, frames and backtrace, becomes the joining
+thread's: `ca::print_trace` and `ca::trace::context` go on from it. A trap ends its thread, not the
+program: the thread is a context, like `ca::with`. Reading a failed result fails with that result's
+error, any other trap with `errc::not_recoverable`.
+
+```c++
+#include "ca/debug.hpp"
+#include "ca/error.hpp"
+#include "ca/start.hpp"
+#include "ca/thread.hpp"
+#include "ca/trace.hpp"
+
+auto main(void) -> int {
+	auto worker = ca::threads::start([](void) noexcept { ca::trap("negative size"); });
+	if (!worker)
+		return 1;
+	auto ended = worker->join();
+	if (ended || ended.error() != ca::errc::not_recoverable)
+		return 2;
+	const ca::trace::record trace = ca::trace::of(ended.error());
+	return trace.frames().size() == 1U && trace.frames()[0].message() == ca::sv::str{"negative size"} ? 0 : 3;
+}
+```
+
+A trap skips destructors, in a thread as in any context: what the function held is not released. A
+trap in a `thread_local` destructor, after the function, stops the program.
+
+### Scopes
+
+`ca::threads::scope(body)` joins every thread body started, also when body fails or traps, so the
+threads may borrow the caller's variables. They may not borrow variables of body itself, which are
+gone while the join waits.
+
+```c++
+#include "ca/atomic.hpp"
+#include "ca/scope.hpp"
+#include "ca/thread_scope.hpp"
+
+auto main(void) -> int {
+	int parts[4]{};
+	auto done = ca::threads::scope([&parts](ca::thread_scope<>& threads) noexcept -> ca::result<void> {
+		for (int i = 0; i < 4; ++i) {
+			auto started = threads.start([&parts, i](void) noexcept { parts[i] = i * i; });
+			if (!started)
+				return started;
+		}
+		return {};
+	});
+	return done && parts[0] + parts[1] + parts[2] + parts[3] == 14 ? 0 : 1;
+}
+```
+
+### Ownership
+
+An owner is joined or cleaned up: nothing else waits for the thread or frees its stack.
+`detach()` is not available, and using it does not compile. When a thread cannot be started, the
+function has already been moved from and destroyed: capture what needs `cleanup()` by reference.
+
+Threads work with libc (as pthreads) and without it (on raw clone); not on Windows yet, where
+starting one fails with `errc::not_supported`.

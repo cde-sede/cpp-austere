@@ -1,11 +1,12 @@
 /* fork, execvp, posix_spawn, posix_spawnp, the posix_spawn_file_actions_* functions and the
-   posix_spawnattr_* ones ca uses (flags: POSIX_SPAWN_SETPGROUP only) for programs linked
-   without libc (see start_x86_64.cpp): ca::sys::impl's (process/impl/spawn), their errors as
+   posix_spawnattr_* ones ca uses (flags: POSIX_SPAWN_SETPGROUP and POSIX_SPAWN_SETSIGMASK)
+   for programs linked without libc (see start_x86_64.cpp): ca::sys::impl's (process/impl/spawn), their errors as
    libc reports them. */
 
 #include "1-primitives/config/architecture.hpp"
 #include "1-primitives/config/platform.hpp"
 #include "1-primitives/integers/u32.hpp"
+#include "1-primitives/integers/u64.hpp"
 #include "2-vocabulary/error.hpp"
 #include "2-vocabulary/result.hpp"
 #include "3-system/environment/environ.hpp"
@@ -62,7 +63,7 @@ extern "C" {
 
 	auto posix_spawnattr_init(void* const storage) noexcept -> int { // ns-leak: ignore
 
-		attributes_of(storage) = ca::sys::impl::spawn_attributes{0, 0};
+		attributes_of(storage) = ca::sys::impl::spawn_attributes{0, 0, 0U};
 		return 0;
 	}
 
@@ -72,7 +73,7 @@ extern "C" {
 
 	auto posix_spawnattr_setflags(void* const storage, const short flags) noexcept -> int { // ns-leak: ignore
 
-		if ((flags & ~ca::sys::impl::spawn_sets_process_group) != 0) [[unlikely]]
+		if ((flags & ~(ca::sys::impl::spawn_sets_process_group | ca::sys::impl::spawn_sets_signal_mask)) != 0) [[unlikely]]
 			return ca::errc::invalid_argument.code();
 		attributes_of(storage)._flags = flags;
 		return 0;
@@ -81,6 +82,12 @@ extern "C" {
 	auto posix_spawnattr_setpgroup(void* const storage, const int group) noexcept -> int { // ns-leak: ignore
 
 		attributes_of(storage)._process_group = group;
+		return 0;
+	}
+
+	auto posix_spawnattr_setsigmask(void* const storage, const void* const mask) noexcept -> int { // ns-leak: ignore
+
+		attributes_of(storage)._signal_mask = *static_cast<const ca::u64*>(mask);
 		return 0;
 	}
 
@@ -106,6 +113,10 @@ extern "C" {
 
 	auto posix_spawn_file_actions_addopen(void* const storage, const int fd, const char* const path, const int flags, const ca::u32 mode) noexcept -> int { // ns-leak: ignore
 		return code_of(ca::sys::impl::spawn_list_add_open(list_of(storage), fd, path, flags, mode));
+	}
+
+	auto posix_spawn_file_actions_addchdir_np(void* const storage, const char* const path) noexcept -> int { // ns-leak: ignore
+		return code_of(ca::sys::impl::spawn_list_add_chdir(list_of(storage), path));
 	}
 
 } // extern "C"

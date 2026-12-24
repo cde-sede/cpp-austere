@@ -10,6 +10,9 @@ Buffered I/O over file descriptors, the process's standard streams, and an event
 | `io::buffered_reader<A>` | owned, from A, resizable | borrowed or owned |
 | `io::out()`, `io::err()`, `io::in()` | per-thread stdout, stderr, process stdin | fds 1, 2 and 0 |
 
+On a reactor: `io::watcher`, `io::timer` and `io::task` handlers, `io::signal_watcher`,
+`io::file_watcher`, and `io::async` coroutines.
+
 ### Writers
 
 An `io::writer` is a windowed writer (`io::is_windowed_writer`): `ca::print` and `format_to` format
@@ -283,3 +286,179 @@ auto main(void) -> int {
 	return ca::sys::close(*client) && ca::sys::close(*server) && r.cleanup() ? 0 : 7;
 }
 ```
+
+### Signals
+
+`io::signal_watcher<Self>` turns signals into calls from the loop: `start(r, set)` blocks the
+signals of set and reads them from a signalfd, so `on_signal(reactor&, const sys::signal_info&)` is
+an ordinary function that may allocate, print or stop the reactor. `cleanup()` unblocks those it
+blocked, leaving the ones that were blocked before.
+
+- Blocking is per thread and inherited: call `start` before starting threads. A signal sent to
+  the process goes to any thread that does not block it.
+- Child processes inherit the blocked signals through `posix_spawn`, fork and exec: one started
+  while `terminate` is watched does not end on it, unless it unblocks it. `ca::process::command`
+  starts its children with no signal blocked.
+- Several instances of one signal may come as one call. After `signals::child`, call
+  `sys::try_waitpid` until it has nothing more.
+
+```c++
+#include "ca/process.hpp"
+#include "ca/reactor.hpp"
+#include "ca/signal_watcher.hpp"
+
+struct shutdown final : ca::io::signal_watcher<shutdown> {
+
+	int signal = 0;
+
+	auto on_signal(ca::io::reactor& r, const ca::sys::signal_info& info) noexcept -> void {
+		signal = info.signal();
+		r.stop();
+	}
+
+};
+
+auto main(void) -> int {
+	auto r = ca::io::reactor::make();
+	if (!r)
+		return 1;
+	ca::sys::signal_set set{};
+	set.add(ca::sys::signals::terminate).add(ca::sys::signals::interrupt);
+	shutdown s{};
+	if (!s.start(*r, set) || !ca::sys::raise(ca::sys::signals::terminate) || !r->run())
+		return 2;
+	return s.signal == ca::sys::signals::terminate && s.cleanup() && r->cleanup() ? 0 : 3;
+}
+```
+
+### File changes
+
+`io::file_watcher<Self>` is inotify on a reactor: `start(r)`, then `add(path, events)` for each file
+or directory, with the bits of `sys::file_events`. `on_change` gets each event; `on_overflow` is
+required, since the kernel drops events when they come faster than they are read, and only
+looking at the files again makes up for it; `on_ignored` tells that a watch is gone.
+
+```c++
+#include "ca/file.hpp"
+#include "ca/file_watcher.hpp"
+#include "ca/reactor.hpp"
+
+struct changes final : ca::io::file_watcher<changes> {
+
+	int created = 0;
+	bool stale = false;
+
+	auto on_change(ca::io::reactor& r, const ca::sys::inotify_event& event) noexcept -> void {
+		created += event.name() == ca::sv::str{"new"} ? 1 : 0;
+		r.stop();
+	}
+
+	auto on_overflow(ca::io::reactor&) noexcept -> void {
+		stale = true;
+	}
+
+};
+
+auto main(void) -> int {
+	char dir[] = "/tmp/example_XXXXXX";
+	auto r = ca::io::reactor::make();
+	if (!r || !ca::sys::mkdtemp(dir) || !ca::sys::chdir(dir))
+		return 1;
+	changes c{};
+	if (!c.start(*r) || !c.add(".", ca::sys::file_events::created) || !ca::sys::mkdir("new", 0700U) || !r->run())
+		return 2;
+	if (c.created != 1 || c.stale || !c.cleanup() || !r->cleanup())
+		return 3;
+	return ca::sys::rmdir("new") && ca::sys::rmdir(dir) ? 0 : 4;
+}
+```
+
+### Coroutines
+
+`io::async<T>` writes what waits as straight code. A coroutine returns `async<T>`, ends with
+`co_return` of a value or a `ca::failure`, and awaiting one gives a `ca::result<T>`.
+
+| In a coroutine | Waits for | Gives |
+|---|---|---|
+| `co_await f(...)`, `co_await ca::move(job)` | another async, run to its end | `result<T>` |
+| `co_await io::ready(fd, interest)` | the descriptor | `result<u32>`: the interest bits ready |
+| `co_await io::ready(fd, interest, timeout_ns)` | the descriptor or the timeout | the same, or `errc::timed_out` |
+| `co_await io::sleep_for(ns)`, `io::sleep_until(ns)` | the clock | `result<void>` |
+| `co_await io::this_reactor()` | nothing | `reactor&` |
+
+| From ordinary code | Does |
+|---|---|
+| `f(...).run(r)` | runs the reactor until the coroutine ends; its result |
+| `job.start(r)` | runs it until its first wait; `r.run()` does the rest, beside the reactor's other work |
+| `job.is_done()`, `job.take()` | whether it ended, its result |
+| `job.cancel()` | its waits fail with `errc::canceled`, so it ends by its own error paths |
+| `job.cleanup()` | cancels it if needed, and frees it |
+
+Calling a coroutine runs nothing yet. Its frame comes from `ca::heap`, or from the allocator or
+allocator resource (an arena) it takes as its first parameter; when that fails, awaiting or
+running it fails with `errc::out_of_memory`. An allocator elsewhere in the parameters, a member
+function's or a lambda's included, is not used for the frame.
+
+```c++
+#include "ca/async.hpp"
+#include "ca/error.hpp"
+#include "ca/file.hpp"
+#include "ca/fs.hpp"
+#include "ca/interest.hpp"
+#include "ca/io.hpp"
+#include "ca/reactor.hpp"
+#include "ca/ready.hpp"
+#include "ca/sleep_for.hpp"
+
+static auto receive(const int fd, const ca::span<char> buffer) -> ca::io::async<ca::usz> {
+	for (;;) {
+		auto got = ca::sys::read(fd, buffer);
+		if (got || got.error() != ca::errc::try_again)
+			co_return got;
+		auto ready = co_await ca::io::ready(fd, ca::io::interest::readable, 1000000000);
+		if (!ready)
+			co_return ready.propagate();
+	}
+}
+
+static auto greet(const int fd) -> ca::io::async<void> {
+	auto slept = co_await ca::io::sleep_for(1000000);
+	if (!slept)
+		co_return slept;
+	auto sent = ca::sys::write(fd, ca::sv::str{"hello"});
+	if (!sent)
+		co_return sent.propagate();
+	co_return ca::result<void>{};
+}
+
+auto main(void) -> int {
+	auto r = ca::io::reactor::make();
+	auto ends = ca::sys::pipe(ca::fs::cloexec_t::OPEN_VALUE | ca::fs::nonblock_t::OPEN_VALUE);
+	if (!r || !ends)
+		return 1;
+	auto sender = greet(ends->write_end());
+	if (!sender.start(*r))
+		return 2;
+	char text[16];
+	auto size = receive(ends->read_end(), text).run(*r);
+	if (!size || ca::sv::str{text, *size} != ca::sv::str{"hello"})
+		return 3;
+	if (!sender.is_done() || !sender.take() || !sender.cleanup())
+		return 4;
+	return ca::sys::close(ends->read_end()) && ca::sys::close(ends->write_end()) && r->cleanup() ? 0 : 5;
+}
+```
+
+What to know:
+
+- One waiter per descriptor and reactor, as for watchers: a second gets `errc::exists`. Wait for
+  both directions at once, or give the second coroutine a `sys::dup`.
+- Cancellation is an error, not a teardown: the body sees `errc::canceled` where it waited and must
+  release what it holds and return. Waits made after it fail at once too, so a loop that
+  retries on any error never ends.
+- A coroutine never started never runs; parameters it owns by value are not released.
+- References and views passed to a coroutine must outlive it, not just the call: with
+  `co_await f(x)` they do, with `start` that is up to the caller.
+- A trap goes to the innermost context, as anywhere. A `ca::with` in the body contains it. One
+  around `run` takes it too, but the chain it left can neither go on nor be freed: `cleanup()`
+  says `errc::busy`. The reactor and its other coroutines go on.

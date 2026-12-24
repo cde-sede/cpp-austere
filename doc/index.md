@@ -74,14 +74,14 @@ c++ -std=c++2c -nostdinc++ -fno-exceptions -fno-rtti -I src/lib prog.cpp -nostdl
 
 | Layer | Headers | Documented entities |
 |---|---|---|
-| [1-primitives](1-primitives.md) | 370 | 218/218 |
+| [1-primitives](1-primitives.md) | 371 | 219/219 |
 | [2-vocabulary](2-vocabulary.md) | 67 | 20/20 |
-| [3-system](3-system.md) | 283 | 5/5 |
-| [4-lifecycle](4-lifecycle.md) | 46 | 69/69 |
+| [3-system](3-system.md) | 299 | 5/5 |
+| [4-lifecycle](4-lifecycle.md) | 50 | 72/72 |
 | [5-collections](5-collections.md) | 156 | 47/47 |
-| [6-resources](6-resources.md) | 38 | 4/4 |
+| [6-resources](6-resources.md) | 67 | 6/6 |
 | [7-services](7-services.md) | 30 | 0/0 |
-| [ca](ca.md) | 199 | 0/0 |
+| [ca](ca.md) | 215 | 0/0 |
 
 ## [1-primitives](1-primitives.md)
 
@@ -126,6 +126,7 @@ Layer 1: what the language and the compiler give, wrapped once.
 - [`config/sanitizer.hpp`](1-primitives.md#configsanitizerhpp) - 1 if the code is built with the sanitizer `name` (`address`: -fsanitize=address), else 0.
 - [`coroutine/coroutine_handle.hpp`](1-primitives.md#coroutinecoroutinehandlehpp) - std::coroutine_handle\<P>: a suspended coroutine, to resume, test or destroy; coroutine_handle<> f...
 - [`coroutine/coroutine_traits.hpp`](1-primitives.md#coroutinecoroutinetraitshpp) - std::coroutine_traits<R, Args...>: promise_type, the promise of a coroutine returning R, R::promi...
+- [`coroutine/noop_coroutine.hpp`](1-primitives.md#coroutinenoopcoroutinehpp) - The coroutine that does nothing when resumed or destroyed and is never done: what an await_suspen...
 - [`coroutine/suspend_always.hpp`](1-primitives.md#coroutinesuspendalwayshpp) - An awaitable that always suspends: `co_await ca::suspend_always{}` returns to the resumer.
 - [`coroutine/suspend_never.hpp`](1-primitives.md#coroutinesuspendneverhpp) - An awaitable that never suspends: an eager coroutine's initial_suspend, or the final_suspend of o...
 - [`coroutine/impl/std_coroutine.hpp`](1-primitives.md#coroutineimplstdcoroutinehpp) - The two std names coroutines need.
@@ -565,6 +566,7 @@ Layer 3: the boundary with the operating system.
 - [`file/directory_stream.hpp`](3-system.md#filedirectorystreamhpp) - Handle of an open directory listing (DIR); only ever behind a pointer.
 - [`file/dirfd.hpp`](3-system.md#filedirfdhpp) - Descriptor of the directory stream lists, for the *at calls.
 - [`file/dup.hpp`](3-system.md#fileduphpp) - A new descriptor for fd's open file description, close-on-exec when asked (atomically).
+- [`file/dup_from.hpp`](3-system.md#filedupfromhpp) - sys::dup, the new descriptor being the lowest free one from minimum up: 3 keeps it off the standa...
 - [`file/faccessat.hpp`](3-system.md#filefaccessathpp) - access relative to directory dir; flags: 0, or any of sys::at::effective_ids and sys::at::symlink...
 - [`file/fallocate.hpp`](3-system.md#filefallocatehpp) - Reserves disk space for bytes offset..offset + size of fd, growing the file to cover them; later...
 - [`file/fchmod.hpp`](3-system.md#filefchmodhpp) - Sets the permission bits of open file fd.
@@ -572,6 +574,7 @@ Layer 3: the boundary with the operating system.
 - [`file/fcntl.hpp`](3-system.md#filefcntlhpp) - fcntl(2) with no argument (F_GETFD, F_GETFL) or an int one (F_SETFD, F_SETFL).
 - [`file/fdatasync.hpp`](3-system.md#filefdatasynchpp) - Flushes the data of fd to the device, and only the metadata needed to read it back.
 - [`file/fdopendir.hpp`](3-system.md#filefdopendirhpp) - Lists open directory fd, which the stream then owns: closedir closes it.
+- [`file/file_events.hpp`](3-system.md#filefileeventshpp) - What inotify_add watches a file or a directory's entries for, and what an inotify_event reports,...
 - [`file/file_kind.hpp`](3-system.md#filefilekindhpp) - Type of a file, from its mode.
 - [`file/file_status.hpp`](3-system.md#filefilestatushpp) - What stat reports about a file.
 - [`file/fstat.hpp`](3-system.md#filefstathpp) - Status of the file open on fd.
@@ -579,6 +582,12 @@ Layer 3: the boundary with the operating system.
 - [`file/fsync.hpp`](3-system.md#filefsynchpp) - Flushes fd's data and metadata to the device.
 - [`file/ftruncate.hpp`](3-system.md#fileftruncatehpp) - Sets the size of open file fd: cut, or extended with zeros.
 - [`file/getcwd.hpp`](3-system.md#filegetcwdhpp) - Writes the working directory into buffer, NUL-terminated; returns its length.
+- [`file/inotify_add.hpp`](3-system.md#fileinotifyaddhpp) - inotify descriptor fd watches path for events (file_events bits); returns the watch's number, whi...
+- [`file/inotify_event.hpp`](3-system.md#fileinotifyeventhpp) - One event of an inotify descriptor: the watch it came through (-1 for overflowed), its file_event...
+- [`file/inotify_events.hpp`](3-system.md#fileinotifyeventshpp) - The events one inotify_read left in its buffer, taken in order with next().
+- [`file/inotify_init.hpp`](3-system.md#fileinotifyinithpp) - A new descriptor that queues the events of the files inotify_add gives it, polls readable while o...
+- [`file/inotify_read.hpp`](3-system.md#fileinotifyreadhpp) - A buffer that holds any one event: its header and a name of 255 bytes.
+- [`file/inotify_remove.hpp`](3-system.md#fileinotifyremovehpp) - Ends watch of inotify descriptor fd: its events already queued still come, then one file_events::...
 - [`file/lchown.hpp`](3-system.md#filelchownhpp) - Sets the owner of path itself, not of a symlink target; sys::unchanged_id keeps user or group.
 - [`file/link.hpp`](3-system.md#filelinkhpp) - Hard link to pointing at the same file as from.
 - [`file/linkat.hpp`](3-system.md#filelinkathpp) - Hard link to (relative to to_dir) to from (relative to from_dir); flags: 0, or sys::at::symlink_f...
@@ -728,6 +737,8 @@ Layer 3: the boundary with the operating system.
 - [`process/getuid.hpp`](3-system.md#processgetuidhpp) - Real user id of the calling process.
 - [`process/kill.hpp`](3-system.md#processkillhpp) - Sends signal (see sys::signals) to process pid; signal 0 only checks that it exists.
 - [`process/mask_change.hpp`](3-system.md#processmaskchangehpp) - How sigprocmask changes the blocked signals: adds the set, removes it, or becomes it.
+- [`process/pidfd_open.hpp`](3-system.md#processpidfdopenhpp) - A new descriptor for process pid, close-on-exec, the caller's to close: it is readable (poll, epo...
+- [`process/pidfd_send_signal.hpp`](3-system.md#processpidfdsendsignalhpp) - Sends signal (see sys::signals) to the process of pidfd, never to another one that got its id sin...
 - [`process/posix_spawn.hpp`](3-system.md#processposixspawnhpp) - Starts program path as a child with arguments argv (null-terminated), environment envp (null-term...
 - [`process/posix_spawnp.hpp`](3-system.md#processposixspawnphpp) - Starts program file, searched in PATH when it has no slash, as a child with arguments argv (null-...
 - [`process/raise.hpp`](3-system.md#processraisehpp) - Sends signal to the calling thread; a handler runs before raise returns.
@@ -743,6 +754,9 @@ Layer 3: the boundary with the operating system.
 - [`process/signal_disposition.hpp`](3-system.md#processsignaldispositionhpp) - What sigaction makes a signal do without a handler: its default action, or nothing.
 - [`process/signal_info.hpp`](3-system.md#processsignalinfohpp) - How a signal was sent, as signal_info::code reports it: user by kill or raise, queue by sigqueue.
 - [`process/signal_set.hpp`](3-system.md#processsignalsethpp) - A set of signal numbers, 1..64, for sigprocmask and sigwait.
+- [`process/signalfd.hpp`](3-system.md#processsignalfdhpp) - A new descriptor that polls readable while a signal of set is pending for the reading thread or i...
+- [`process/signalfd_change.hpp`](3-system.md#processsignalfdchangehpp) - signalfd descriptor fd takes the signals of set from now on, instead of those it took.
+- [`process/signalfd_read.hpp`](3-system.md#processsignalfdreadhpp) - Takes one pending signal from signalfd descriptor fd, lowest number first.
 - [`process/signals.hpp`](3-system.md#processsignalshpp) - Signal numbers, without <signal.h>.
 - [`process/sigprocmask.hpp`](3-system.md#processsigprocmaskhpp) - Changes the signals the calling thread blocks; returns those it blocked before.
 - [`process/sigqueue.hpp`](3-system.md#processsigqueuehpp) - Sends signal to process pid with value, which the receiver's signal_info carries.
@@ -755,6 +769,7 @@ Layer 3: the boundary with the operating system.
 - [`process/usage_target.hpp`](3-system.md#processusagetargethpp) - Whose usage getrusage reports: the process, or its waited-for children.
 - [`process/wait_status.hpp`](3-system.md#processwaitstatushpp) - How a child process ended: which child, and an exit code or the signal that killed it.
 - [`process/waitpid.hpp`](3-system.md#processwaitpidhpp) - Waits for child pid to end and reaps it.
+- [`process/write_no_signal.hpp`](3-system.md#processwritenosignalhpp) - sys::write, except that a pipe nobody reads any more is errc::broken_pipe and never a SIGPIPE, wh...
 - [`process/impl/clone_onto.hpp`](3-system.md#processimplcloneontohpp)
 - [`process/impl/native_resource.hpp`](3-system.md#processimplnativeresourcehpp)
 - [`process/impl/native_signal_info.hpp`](3-system.md#processimplnativesignalinfohpp)
@@ -785,7 +800,7 @@ Layer 3: the boundary with the operating system.
 - [`thread/futex_wait.hpp`](3-system.md#threadfutexwaithpp) - Sleeps while word holds expected, until a futex_wake on it.
 - [`thread/futex_wait_until.hpp`](3-system.md#threadfutexwaituntilhpp) - futex_wait with a deadline on the monotonic clock (sys::now(clock::monotonic) nanoseconds): errc:...
 - [`thread/futex_wake.hpp`](3-system.md#threadfutexwakehpp) - Wakes up to count threads sleeping in futex_wait on word; ca::limits\<u32>::max() wakes all.
-- [`thread/thread.hpp`](3-system.md#threadthreadhpp) - A thread on raw clone, without libc: one mapping holds a guard page, its stack, a control block a...
+- [`thread/thread.hpp`](3-system.md#threadthreadhpp) - A thread: it runs entry(argument), then its thread_local destructors and key destructors; join()...
 - [`thread/thread_key.hpp`](3-system.md#threadthreadkeyhpp) - A per-thread slot from thread_key_create, holding one pointer per thread.
 - [`thread/thread_key_create.hpp`](3-system.md#threadthreadkeycreatehpp) - A new per-thread slot, null in every thread.
 - [`thread/thread_key_set.hpp`](3-system.md#threadthreadkeysethpp) - Stores value in the calling thread's slot of key.
@@ -811,9 +826,11 @@ Layer 3: the boundary with the operating system.
 - [`trace/context.hpp`](3-system.md#tracecontexthpp) - Adds a frame here (the caller) to error's trace and returns error to return: `if (!r) return ca::...
 - [`trace/fail.hpp`](3-system.md#tracefailhpp) - Starts the thread's trace with error, first frame here (the caller), and returns it to return: `r...
 - [`trace/frame.hpp`](3-system.md#traceframehpp) - Error traces: where an error came from and what each caller was doing.
+- [`trace/import.hpp`](3-system.md#traceimporthpp) - Makes record's trace the calling thread's, frames, dropped count and backtrace, and returns its e...
 - [`trace/location.hpp`](3-system.md#tracelocationhpp) - One function an address is in, as the debug information of the executable tells it: the function'...
 - [`trace/of.hpp`](3-system.md#traceofhpp) - error with its trace, when it is the thread's current one; with no frames otherwise.
 - [`trace/record.hpp`](3-system.md#tracerecordhpp) - An error and the frames of its trace, origin first, and the backtrace of the first trap it met, b...
+- [`trace/snapshot.hpp`](3-system.md#tracesnapshothpp) - An error with a copy of its trace, in place (about 1.6 KiB, nothing allocated), good in any threa...
 - [`trace/impl/debug_info.hpp`](3-system.md#traceimpldebuginfohpp)
 - [`trace/impl/display_trace.hpp`](3-system.md#traceimpldisplaytracehpp)
 - [`trace/impl/trace_state.hpp`](3-system.md#traceimpltracestatehpp)
@@ -834,6 +851,7 @@ Layer 4: how objects are created, owned, copied and destroyed without exceptions
 - [`unique.hpp`](4-lifecycle.md#uniquehpp) - Sole owner of one T in memory from A, or of nothing; from make, or make_in (ca::make_in<unique\<T>...
 - [`with.hpp`](4-lifecycle.md#withhpp) - ca::context_manager from callables, the state in what they capture: enter(args...) inside a new c...
 - [`impl/run_context.hpp`](4-lifecycle.md#implruncontexthpp)
+- [`impl/run_releasing.hpp`](4-lifecycle.md#implrunreleasinghpp)
 - [`memory/allocate_n.hpp`](4-lifecycle.md#memoryallocatenhpp) - Uninitialized room for count T, aligned for T; size() / sizeof(T) of them are usable.
 - [`memory/allocate_zeroed.hpp`](4-lifecycle.md#memoryallocatezeroedhpp) - allocate, with every usable byte zero: allocator.allocate_zeroed when it has one (fresh pages ski...
 - [`memory/allocation.hpp`](4-lifecycle.md#memoryallocationhpp) - A block from an allocator: its address and its usable size, at least the size asked for.
@@ -868,6 +886,9 @@ Layer 4: how objects are created, owned, copied and destroyed without exceptions
 - [`memory/impl/heap_span.hpp`](4-lifecycle.md#memoryimplheapspanhpp)
 - [`memory/impl/heap_state.hpp`](4-lifecycle.md#memoryimplheapstatehpp)
 - [`memory/impl/heap_traps.hpp`](4-lifecycle.md#memoryimplheaptrapshpp)
+- [`sync/guarded.hpp`](4-lifecycle.md#syncguardedhpp) - A T that is only reached with its mutex held: with(f) locks, calls f(T&) and unlocks, also when f...
+- [`sync/is_lockable.hpp`](4-lifecycle.md#syncislockablehpp) - What ca::locked takes: lock() and unlock(), neither failing (ca::mutex).
+- [`sync/locked.hpp`](4-lifecycle.md#synclockedhpp) - Performance: ca::locked costs what lock and unlock cost plus six stores and two accesses to the t...
 
 ## [5-collections](5-collections.md)
 
@@ -1046,20 +1067,35 @@ Layer 6: objects backed by the operating system, and the services a program uses
 - [`dl/impl/object.hpp`](6-resources.md#dlimplobjecthpp)
 - [`dl/impl/tls.hpp`](6-resources.md#dlimpltlshpp)
 - [`fs/descriptor.hpp`](6-resources.md#fsdescriptorhpp) - An owned POSIX file descriptor whose flags are typed options, combined at compile time: `descript...
+- [`io/async.hpp`](6-resources.md#ioasynchpp) - A coroutine that waits on a reactor, written as straight code: `co_await` in place of handlers an...
 - [`io/buffered_reader.hpp`](6-resources.md#iobufferedreaderhpp) - Input writer owning its buffer (and optionally its descriptor).
 - [`io/buffered_writer.hpp`](6-resources.md#iobufferedwriterhpp) - Writer owning its buffer (and optionally its descriptor).
 - [`io/buffering.hpp`](6-resources.md#iobufferinghpp) - When a writer writes its buffer out: full when it fills (or on flush), line also after every mess...
 - [`io/err.hpp`](6-resources.md#ioerrhpp) - This thread's standard error (fd 2), unbuffered: each message is one write as it happens.
+- [`io/file_watcher.hpp`](6-resources.md#iofilewatcherhpp) - Base of a handler of file changes, Self deriving from file_watcher\<Self>: start(r), then add(path...
 - [`io/in.hpp`](6-resources.md#ioinhpp) - The process's standard input (fd 0), 4 KiB buffer, tied to the calling thread's ca::io::out() so...
 - [`io/interest.hpp`](6-resources.md#iointeresthpp) - What a reactor watches a descriptor for, combined with |.
 - [`io/out.hpp`](6-resources.md#ioouthpp) - This thread's standard output (fd 1), 4 KiB buffer, line policy on a terminal, full otherwise.
 - [`io/reactor.hpp`](6-resources.md#ioreactorhpp) - Event loop over epoll: descriptors, timers and tasks posted from other threads, calling intrusive...
 - [`io/reader.hpp`](6-resources.md#ioreaderhpp) - Buffered input from a file descriptor.
+- [`io/ready.hpp`](6-resources.md#ioreadyhpp) - In a ca::io::async: `co_await ca::io::ready(fd, interest)` waits until fd is ready for some of in...
+- [`io/signal_watcher.hpp`](6-resources.md#iosignalwatcherhpp) - Base of a signal handler run by a reactor, Self deriving from signal_watcher\<Self>: start(r, set)...
+- [`io/sleep_for.hpp`](6-resources.md#iosleepforhpp) - In a ca::io::async: `co_await ca::io::sleep_for(delay)` waits delay nanoseconds, the reactor runn...
+- [`io/sleep_until.hpp`](6-resources.md#iosleepuntilhpp) - In a ca::io::async: `co_await ca::io::sleep_until(deadline)` waits until sys::now(clock::monotoni...
 - [`io/stream.hpp`](6-resources.md#iostreamhpp) - Buffered input and output over file descriptors: sockets, terminals, pipe pairs.
 - [`io/task.hpp`](6-resources.md#iotaskhpp) - Base of work handed to a reactor from any thread, Self deriving from task\<Self>: reactor::post qu...
+- [`io/this_reactor.hpp`](6-resources.md#iothisreactorhpp) - In a ca::io::async: `co_await ca::io::this_reactor()` is the reactor it runs on, to start others...
 - [`io/timer.hpp`](6-resources.md#iotimerhpp) - Base of a timer, Self deriving from timer\<Self>: reactor::schedule_at and schedule_after arm it,...
 - [`io/watcher.hpp`](6-resources.md#iowatcherhpp) - Base of a descriptor handler, Self deriving from watcher\<Self>; reactor::watch registers it.
 - [`io/writer.hpp`](6-resources.md#iowriterhpp) - Buffered output to a file descriptor.
+- [`io/impl/async_frame.hpp`](6-resources.md#ioimplasyncframehpp)
+- [`io/impl/async_promise.hpp`](6-resources.md#ioimplasyncpromisehpp)
+- [`io/impl/async_state.hpp`](6-resources.md#ioimplasyncstatehpp)
+- [`io/impl/async_wait.hpp`](6-resources.md#ioimplasyncwaithpp)
+- [`io/impl/file_source.hpp`](6-resources.md#ioimplfilesourcehpp)
+- [`io/impl/has_on_error.hpp`](6-resources.md#ioimplhasonerrorhpp)
+- [`io/impl/signal_source.hpp`](6-resources.md#ioimplsignalsourcehpp)
+- [`io/impl/sleep_awaiter.hpp`](6-resources.md#ioimplsleepawaiterhpp)
 - [`io/impl/task_node.hpp`](6-resources.md#ioimpltasknodehpp)
 - [`io/impl/timer_node.hpp`](6-resources.md#ioimpltimernodehpp)
 - [`io/impl/watch_node.hpp`](6-resources.md#ioimplwatchnodehpp)
@@ -1067,6 +1103,20 @@ Layer 6: objects backed by the operating system, and the services a program uses
 - [`print/print.hpp`](6-resources.md#printprinthpp) - Prints args, `{}` syntax (see format_string), checked at compile time: `ca::print("{} items in {}...
 - [`print/print_trace.hpp`](6-resources.md#printprinttracehpp) - Prints error and its thread trace (see ca::trace::record), then a newline: `ca::print_trace(r.err...
 - [`print/printf.hpp`](6-resources.md#printprintfhpp) - print with C % syntax (see printf_string), typed and checked at compile time, no varargs: `ca::pr...
+- [`process/basic_command.hpp`](6-resources.md#processbasiccommandhpp) - A program to run as a child process: program, arguments, environment, directory, process group an...
+- [`process/basic_output.hpp`](6-resources.md#processbasicoutputhpp) - What command::output gathered: how the child ended, and every byte of its standard output and err...
+- [`process/child.hpp`](6-resources.md#processchildhpp) - A child process command::spawn started: its id, our ends of its piped streams, and a descriptor t...
+- [`process/command.hpp`](6-resources.md#processcommandhpp) - A program to run as a child process, its texts on the heap (see basic_command).
+- [`process/output.hpp`](6-resources.md#processoutputhpp) - What command::output gathered, on the heap (see basic_output).
+- [`process/stdio.hpp`](6-resources.md#processstdiohpp) - Programs run as child processes: ca::process::command describes one, ca::process::child is one st...
+- [`process/impl/gather.hpp`](6-resources.md#processimplgatherhpp)
+- [`process/impl/launch.hpp`](6-resources.md#processimpllaunchhpp)
+- [`thread/scope.hpp`](6-resources.md#threadscopehpp) - body(ca::thread_scope<>&) in a context (ca::with), then a join of every thread it started, whatev...
+- [`thread/start.hpp`](6-resources.md#threadstarthpp) - Starting threads: start and start_in for one ca::thread\<R>, scope and scope_in for threads that a...
+- [`thread/thread.hpp`](6-resources.md#threadthreadhpp) - Performance: starting a ca::thread costs one allocation (the callable, room for the result and a...
+- [`thread/thread_scope.hpp`](6-resources.md#threadthreadscopehpp) - A group of threads joined together.
+- [`thread/impl/thread_packet.hpp`](6-resources.md#threadimplthreadpackethpp)
+- [`thread/impl/thread_task.hpp`](6-resources.md#threadimplthreadtaskhpp)
 - [`tls/openssl.hpp`](6-resources.md#tlsopensslhpp) - The cryptography of ca::tls done by the host's libcrypto (OpenSSL 3), loaded when made: programs...
 - [`tls/impl/openssl_functions.hpp`](6-resources.md#tlsimplopensslfunctionshpp) - The functions of libcrypto used, OpenSSL 3's, by the names they have there in lower case.
 - [`trace/symbolizer.hpp`](6-resources.md#tracesymbolizerhpp) - The running executable's symbols and debug information, mapped from /proc/self/exe: lookup turns...
@@ -1117,7 +1167,10 @@ The include facade: what programs include.
 - [`all.hpp`](ca.md#allhpp) - `#include "ca/all.hpp"`: the whole library.
 - [`array.hpp`](ca.md#arrayhpp) - `#include "ca/array.hpp"`: 5-collections/array/.
 - [`ask.hpp`](ca.md#askhpp) - `#include "ca/ask.hpp"`: 2-vocabulary/ask.hpp.
+- [`async.hpp`](ca.md#asynchpp) - `#include "ca/async.hpp"`: 6-resources/io/async.hpp.
 - [`atomic.hpp`](ca.md#atomichpp) - `#include "ca/atomic.hpp"`: 1-primitives/atomic/.
+- [`basic_command.hpp`](ca.md#basiccommandhpp) - `#include "ca/basic_command.hpp"`: 6-resources/process/basic_command.hpp.
+- [`basic_output.hpp`](ca.md#basicoutputhpp) - `#include "ca/basic_output.hpp"`: 6-resources/process/basic_output.hpp.
 - [`basic_regex.hpp`](ca.md#basicregexhpp) - `#include "ca/basic_regex.hpp"`: 5-collections/regex/basic_regex.hpp.
 - [`basic_str.hpp`](ca.md#basicstrhpp) - `#include "ca/basic_str.hpp"`: 5-collections/string/basic_str.hpp.
 - [`bit.hpp`](ca.md#bithpp) - `#include "ca/bit.hpp"`: 1-primitives/bit/.
@@ -1131,10 +1184,12 @@ The include facade: what programs include.
 - [`call.hpp`](ca.md#callhpp) - `#include "ca/call.hpp"`: 7-services/http/call.hpp.
 - [`call_id.hpp`](ca.md#callidhpp) - `#include "ca/call_id.hpp"`: 7-services/http/call_id.hpp.
 - [`channel.hpp`](ca.md#channelhpp) - `#include "ca/channel.hpp"`: 5-collections/concurrent/channel.hpp.
+- [`child.hpp`](ca.md#childhpp) - `#include "ca/child.hpp"`: 6-resources/process/child.hpp.
 - [`cipher.hpp`](ca.md#cipherhpp) - `#include "ca/cipher.hpp"`: 5-collections/tls/cipher.hpp.
 - [`client.hpp`](ca.md#clienthpp) - `#include "ca/client.hpp"`: 7-services/http/client.hpp.
 - [`client_options.hpp`](ca.md#clientoptionshpp) - `#include "ca/client_options.hpp"`: 7-services/http/client_options.hpp.
 - [`collect.hpp`](ca.md#collecthpp) - `#include "ca/collect.hpp"`: 5-collections/array/collect.hpp.
+- [`command.hpp`](ca.md#commandhpp) - `#include "ca/command.hpp"`: 6-resources/process/command.hpp.
 - [`concurrent.hpp`](ca.md#concurrenthpp) - `#include "ca/concurrent.hpp"`: 5-collections/concurrent/.
 - [`config.hpp`](ca.md#confighpp) - `#include "ca/config.hpp"`: 1-primitives/config/.
 - [`context.hpp`](ca.md#contexthpp) - `#include "ca/context.hpp"`: 5-collections/trace/context.hpp.
@@ -1168,6 +1223,7 @@ The include facade: what programs include.
 - [`field.hpp`](ca.md#fieldhpp) - `#include "ca/field.hpp"`: 5-collections/http/field.hpp.
 - [`fields.hpp`](ca.md#fieldshpp) - `#include "ca/fields.hpp"`: 5-collections/http/fields.hpp.
 - [`file.hpp`](ca.md#filehpp) - `#include "ca/file.hpp"`: 3-system/file/.
+- [`file_watcher.hpp`](ca.md#filewatcherhpp) - `#include "ca/file_watcher.hpp"`: 6-resources/io/file_watcher.hpp.
 - [`floats.hpp`](ca.md#floatshpp) - `#include "ca/floats.hpp"`: 1-primitives/floats/.
 - [`flush.hpp`](ca.md#flushhpp) - `#include "ca/flush.hpp"`: 6-resources/print/flush.hpp.
 - [`foreign_binding.hpp`](ca.md#foreignbindinghpp) - `#include "ca/foreign_binding.hpp"`: 6-resources/dl/foreign_binding.hpp.
@@ -1238,6 +1294,7 @@ The include facade: what programs include.
 - [`out.hpp`](ca.md#outhpp) - `#include "ca/out.hpp"`: 6-resources/io/out.hpp.
 - [`outcome.hpp`](ca.md#outcomehpp) - `#include "ca/outcome.hpp"`: 4-lifecycle/outcome.hpp.
 - [`outgoing_request.hpp`](ca.md#outgoingrequesthpp) - `#include "ca/outgoing_request.hpp"`: 7-services/http/outgoing_request.hpp.
+- [`output.hpp`](ca.md#outputhpp) - `#include "ca/output.hpp"`: 6-resources/process/output.hpp.
 - [`path.hpp`](ca.md#pathhpp) - `#include "ca/path.hpp"`: 5-collections/fs/path.hpp.
 - [`print.hpp`](ca.md#printhpp) - `#include "ca/print.hpp"`: 6-resources/print/.
 - [`print_trace.hpp`](ca.md#printtracehpp) - `#include "ca/print_trace.hpp"`: 6-resources/print/print_trace.hpp.
@@ -1245,12 +1302,13 @@ The include facade: what programs include.
 - [`printf_string.hpp`](ca.md#printfstringhpp) - `#include "ca/printf_string.hpp"`: 5-collections/format/printf_string.hpp.
 - [`printf_to.hpp`](ca.md#printftohpp) - `#include "ca/printf_to.hpp"`: 5-collections/format/printf_to.hpp.
 - [`private_key.hpp`](ca.md#privatekeyhpp) - `#include "ca/private_key.hpp"`: 5-collections/tls/private_key.hpp.
-- [`process.hpp`](ca.md#processhpp) - `#include "ca/process.hpp"`: 3-system/process/.
+- [`process.hpp`](ca.md#processhpp) - `#include "ca/process.hpp"`: 3-system/process/, 6-resources/process/.
 - [`random.hpp`](ca.md#randomhpp) - `#include "ca/random.hpp"`: 3-system/random/.
 - [`reactor.hpp`](ca.md#reactorhpp) - `#include "ca/reactor.hpp"`: 6-resources/io/reactor.hpp.
 - [`read_line.hpp`](ca.md#readlinehpp) - `#include "ca/read_line.hpp"`: 5-collections/io/read_line.hpp.
 - [`read_to_end.hpp`](ca.md#readtoendhpp) - `#include "ca/read_to_end.hpp"`: 5-collections/io/read_to_end.hpp.
 - [`reader.hpp`](ca.md#readerhpp) - `#include "ca/reader.hpp"`: 6-resources/io/reader.hpp.
+- [`ready.hpp`](ca.md#readyhpp) - `#include "ca/ready.hpp"`: 6-resources/io/ready.hpp.
 - [`realized.hpp`](ca.md#realizedhpp) - `#include "ca/realized.hpp"`: 2-vocabulary/realized.hpp.
 - [`refuse.hpp`](ca.md#refusehpp) - `#include "ca/refuse.hpp"`: 5-collections/http/refuse.hpp.
 - [`regex.hpp`](ca.md#regexhpp) - `#include "ca/regex.hpp"`: 5-collections/regex/.
@@ -1267,31 +1325,39 @@ The include facade: what programs include.
 - [`response_event_kind.hpp`](ca.md#responseeventkindhpp) - `#include "ca/response_event_kind.hpp"`: 5-collections/http/response_event_kind.hpp.
 - [`result.hpp`](ca.md#resulthpp) - `#include "ca/result.hpp"`: 2-vocabulary/result.hpp.
 - [`ring_buffer.hpp`](ca.md#ringbufferhpp) - `#include "ca/ring_buffer.hpp"`: 5-collections/io/ring_buffer.hpp.
+- [`scope.hpp`](ca.md#scopehpp) - `#include "ca/scope.hpp"`: 6-resources/thread/scope.hpp.
 - [`serve.hpp`](ca.md#servehpp) - `#include "ca/serve.hpp"`: 7-services/http/serve.hpp.
 - [`server.hpp`](ca.md#serverhpp) - `#include "ca/server.hpp"`: 7-services/http/server.hpp.
 - [`server_engine.hpp`](ca.md#serverenginehpp) - `#include "ca/server_engine.hpp"`: 5-collections/tls/server_engine.hpp.
 - [`server_options.hpp`](ca.md#serveroptionshpp) - `#include "ca/server_options.hpp"`: 7-services/http/server_options.hpp.
 - [`set.hpp`](ca.md#sethpp) - `#include "ca/set.hpp"`: 5-collections/map/set.hpp.
+- [`signal_watcher.hpp`](ca.md#signalwatcherhpp) - `#include "ca/signal_watcher.hpp"`: 6-resources/io/signal_watcher.hpp.
 - [`signature_scheme.hpp`](ca.md#signatureschemehpp) - `#include "ca/signature_scheme.hpp"`: 5-collections/tls/signature_scheme.hpp.
 - [`simd.hpp`](ca.md#simdhpp) - `#include "ca/simd.hpp"`: 1-primitives/simd/.
+- [`sleep_for.hpp`](ca.md#sleepforhpp) - `#include "ca/sleep_for.hpp"`: 6-resources/io/sleep_for.hpp.
+- [`sleep_until.hpp`](ca.md#sleepuntilhpp) - `#include "ca/sleep_until.hpp"`: 6-resources/io/sleep_until.hpp.
 - [`slice.hpp`](ca.md#slicehpp) - `#include "ca/slice.hpp"`: 5-collections/array/slice.hpp.
 - [`small_array.hpp`](ca.md#smallarrayhpp) - `#include "ca/small_array.hpp"`: 5-collections/array/small_array.hpp.
 - [`span.hpp`](ca.md#spanhpp) - `#include "ca/span.hpp"`: 2-vocabulary/span.hpp.
 - [`spsc_queue.hpp`](ca.md#spscqueuehpp) - `#include "ca/spsc_queue.hpp"`: 5-collections/concurrent/spsc_queue.hpp.
 - [`spsc_ring_buffer.hpp`](ca.md#spscringbufferhpp) - `#include "ca/spsc_ring_buffer.hpp"`: 5-collections/io/spsc_ring_buffer.hpp.
+- [`start.hpp`](ca.md#starthpp) - `#include "ca/start.hpp"`: 6-resources/thread/start.hpp.
 - [`status_of.hpp`](ca.md#statusofhpp) - `#include "ca/status_of.hpp"`: 5-collections/http/status_of.hpp.
+- [`stdio.hpp`](ca.md#stdiohpp) - `#include "ca/stdio.hpp"`: 6-resources/process/stdio.hpp.
 - [`str.hpp`](ca.md#strhpp) - `#include "ca/str.hpp"`: 5-collections/string/str.hpp.
 - [`stream.hpp`](ca.md#streamhpp) - `#include "ca/stream.hpp"`: 6-resources/io/stream.hpp.
 - [`string.hpp`](ca.md#stringhpp) - `#include "ca/string.hpp"`: 5-collections/string/.
 - [`string_writer.hpp`](ca.md#stringwriterhpp) - `#include "ca/string_writer.hpp"`: 5-collections/io/string_writer.hpp.
 - [`sv.hpp`](ca.md#svhpp) - `#include "ca/sv.hpp"`: 2-vocabulary/sv/.
 - [`symbolizer.hpp`](ca.md#symbolizerhpp) - `#include "ca/symbolizer.hpp"`: 6-resources/trace/symbolizer.hpp.
-- [`sync.hpp`](ca.md#synchpp) - `#include "ca/sync.hpp"`: 3-system/sync/.
+- [`sync.hpp`](ca.md#synchpp) - `#include "ca/sync.hpp"`: 3-system/sync/, 4-lifecycle/sync/.
 - [`syscall.hpp`](ca.md#syscallhpp) - `#include "ca/syscall.hpp"`: 3-system/syscall/.
 - [`task.hpp`](ca.md#taskhpp) - `#include "ca/task.hpp"`: 6-resources/io/task.hpp.
 - [`text.hpp`](ca.md#texthpp) - `#include "ca/text.hpp"`: 1-primitives/text/, 3-system/text/.
 - [`text_writer.hpp`](ca.md#textwriterhpp) - `#include "ca/text_writer.hpp"`: 5-collections/format/text_writer.hpp.
-- [`thread.hpp`](ca.md#threadhpp) - `#include "ca/thread.hpp"`: 3-system/thread/.
+- [`this_reactor.hpp`](ca.md#thisreactorhpp) - `#include "ca/this_reactor.hpp"`: 6-resources/io/this_reactor.hpp.
+- [`thread.hpp`](ca.md#threadhpp) - `#include "ca/thread.hpp"`: 3-system/thread/, 6-resources/thread/.
+- [`thread_scope.hpp`](ca.md#threadscopehpp) - `#include "ca/thread_scope.hpp"`: 6-resources/thread/thread_scope.hpp.
 - [`time.hpp`](ca.md#timehpp) - `#include "ca/time.hpp"`: 3-system/time/.
 - [`timer.hpp`](ca.md#timerhpp) - `#include "ca/timer.hpp"`: 6-resources/io/timer.hpp.
 - [`tls.hpp`](ca.md#tlshpp) - `#include "ca/tls.hpp"`: 5-collections/tls/, 6-resources/tls/.

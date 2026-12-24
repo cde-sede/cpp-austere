@@ -6,8 +6,22 @@ templates so `io::reactor` is one non-template class.
 | `watch_node` | dispatch function, owning reactor, descriptor, interest | `io::watcher<Self>`; its address is the epoll word |
 | `timer_node` | dispatch function, owning reactor, deadline, scheduling sequence, pairing-heap links (first child, next sibling, previous sibling or parent) | `io::timer<Self>` |
 | `task_node` | dispatch function, link in the posted stack, an atomic posted flag | `io::task<Self>` |
+| `signal_source` | a `watch_node`, its signalfd, the signals it blocked | `io::signal_watcher<Self>` |
+| `file_source` | a `watch_node`, its inotify descriptor | `io::file_watcher<Self>` |
+| `async_wait` | a `watch_node` and a `timer_node`, the coroutine to resume, the outcome | `io::ready`, `io::sleep_for`, `io::sleep_until`; lives in the awaiting frame |
 
 Each `Self` base passes a static function that casts the node back to `Self` and calls its
 handlers, so a dispatch is one indirect call and no virtual table exists. Only the reactor
 writes the links (it is their friend). A copy of a node is never registered and assigning one
 leaves both registrations as they were: registrations belong to the place, as `list_link`'s do.
+
+A `ca::io::async` is a frame holding an `async_promise<T>`: an `async_state`, the part that does not
+depend on T, and the result. Coroutines awaiting each other form a chain, whose root is the one
+`start` was called on; only the root's state counts for the chain: its reactor, the `async_wait`
+it is suspended on, and whether it runs or is canceled. `async_frame` gives the promise its
+`operator new`: the frame's block ends with an `async_tail_of<A>`, a copy of the allocator and the
+function that gives the block back through it.
+
+An `async_wait` unregisters its watch and timer before it resumes the coroutine, and touches
+nothing after: the coroutine may end, and the frame holding the wait be freed, before `resume`
+returns. A state that runs is never freed: `cleanup()` refuses while the root is running.

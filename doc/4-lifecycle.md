@@ -636,6 +636,17 @@ template <typename E, typename Handles, typename Enter, typename Leave>
 
 Runs enter() inside a new context, then leave(error, outcome), error nullptr on success. The context fails with what enter returns when it returns a failed result<void, E>, or with the error of a trap reached inside it that handles takes (every trap, for takes_every_trap): an E as it was, else a ca::error made an E. A trap it passes runs leave with outcome passed, during the trap, and run_context never returns.
 
+## `impl/run_releasing.hpp`
+
+### function `impl::run_releasing`
+
+```c++
+template <typename Body, typename Release>
+[[gnu::always_inline]] inline auto run_releasing(Body& body, Release& let_go) noexcept -> ca::invoke_result<Body&>;
+```
+
+body(), then let_go(), returning what body returned. A trap inside body that an outer context takes runs let_go on its way; one nobody takes stops the program where it is, let_go not run. A context that only passes: a trap never lands here, so there is no __builtin_setjmp, only a recovery point linked and unlinked. let_go must not trap.
+
 ## `memory/`
 
 Allocators: where every allocating type of ca gets its memory. Each container, string and owner is templated on its allocator (`A = ca::heap`), so the same code runs on the general heap, in an arena, or on fresh pages.
@@ -1978,3 +1989,122 @@ template <typename G>
 Queues with every class on empty, the span with nothing to give.
 
 ## `memory/impl/heap_traps.hpp`
+
+## `sync/`
+
+Locks tied to the code they protect. The primitives are in layer 3 (`ca::mutex`, `ca::condition`); here a lock is released whatever ends the code under it, a trap included, which layer 3 cannot do.
+
+| Piece | Does |
+|---|---|
+| `ca::locked(m, f)` | f() with m locked; returns what f returns |
+| `ca::guarded<T>` | a T with its mutex: `with(f)` calls f(T&) under the lock |
+| `guarded::with_when(changed, predicate, f)` | the same, once predicate(const T&) holds |
+| `guarded::unguarded()` | the T without locking, when no other thread can reach it |
+
+A trap inside f unlocks on its way to the context that takes it (`ca::with`, or the root of a `ca::thread`). It does not undo what f had done: the value may be half changed, and there is no poisoning. When no context takes the trap the program stops there, the mutex still held.
+
+```c++
+#include "ca/debug.hpp"
+#include "ca/sync.hpp"
+#include "ca/with.hpp"
+
+struct account final {
+	int balance;
+};
+
+static constinit ca::guarded<account> savings{account{100}};
+static constinit ca::mutex lock;
+
+auto main(void) -> int {
+	const int left = savings.with([](account& a) noexcept {
+		a.balance -= 30;
+		return a.balance;
+	});
+	if (left != 70)
+		return 1;
+
+	auto failed = ca::with(
+		[](void) noexcept {
+			ca::locked(lock, [](void) noexcept { ca::trap("half way"); });
+		},
+		[](const ca::error*) noexcept {});
+	return !failed && !lock.is_locked() ? 0 : 2;
+}
+```
+
+`ca::condition` works with a guarded value through `with_when`: the predicate reads the value under the lock, and the thread sleeps, the lock released, until it holds. The thread that changes the value notifies the condition after `with`.
+
+## `sync/guarded.hpp`
+
+### class `guarded`
+
+```c++
+template <typename T>
+class guarded final;
+```
+
+A T that is only reached with its mutex held: with(f) locks, calls f(T&) and unlocks, also when f traps (ca::locked). f returns by value, so no reference outlives the lock by accident. After a trap the T stays usable, as f left it: there is no poisoning. Not recursive: with inside with never returns. Constant-initialized when T is; neither copyable nor movable.
+
+### function `guarded::unguarded`
+
+```c++
+[[nodiscard]] constexpr auto unguarded(void) noexcept -> T&;
+```
+
+The value without locking, for when no other thread can reach it: before they start, after they are joined.
+
+### function `guarded::with`
+
+```c++
+template <typename F>
+requires ca::is_invocable<F&, T&>
+auto with(F&& f) noexcept -> ca::invoke_result<F&, T&>;
+```
+
+f(T&) under the lock; returns what f returns.
+
+### function `guarded::with_when`
+
+```c++
+template <typename P, typename F>
+requires ca::is_invocable<P&, const T&> && ca::is_invocable<F&, T&>
+auto with_when(ca::condition& changed, P&& predicate, F&& f) noexcept -> ca::invoke_result<F&, T&>;
+```
+
+f(T&) under the lock once predicate(const T&) holds, sleeping on changed until then, the lock released meanwhile. Whoever makes it hold notifies changed.
+
+### function `guarded::cleanup`
+
+```c++
+[[nodiscard]] auto cleanup(void) noexcept -> ca::result<void> requires ca::is_cleanable<T>;
+```
+
+The value's cleanup(), under the lock.
+
+## `sync/is_lockable.hpp`
+
+### concept `is_lockable`
+
+```c++
+template <typename M>
+concept is_lockable = requires (M& m) {
+    { m.lock() } -> ca::is_same<void>;
+    { m.unlock() } -> ca::is_same<void>;
+};
+```
+
+What ca::locked takes: lock() and unlock(), neither failing (ca::mutex).
+
+## `sync/locked.hpp`
+
+Performance: ca::locked costs what lock and unlock cost plus six stores and two accesses to the thread's innermost recovery point: no call, no setjmp, f inlined.
+
+### function `locked`
+
+```c++
+template <ca::is_lockable M, typename F>
+requires ca::is_invocable<F&>
+auto locked(M& m, F&& f) noexcept -> ca::invoke_result<F&>;
+```
+
+f() with m locked, m unlocked after; returns what f returns. A trap inside f that an outer context takes (ca::with, the root of a ca::thread) unlocks m on its way there, so the other threads go on; what m protects is as f left it, half changed perhaps.

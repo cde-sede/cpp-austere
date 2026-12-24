@@ -10,6 +10,7 @@ closes; buffers are spans, so a `char` array or any contiguous container passes 
 | names | `rename`, `rename_noreplace`, `renameat`, `link`, `linkat`, `symlink`, `symlinkat`, `readlink`, `readlinkat`, `realpath`, `unlink`, `unlinkat` |
 | directories | `mkdir`, `mkdirat`, `mkdtemp`, `rmdir`, `opendir`, `fdopendir`, `readdir`, `dirfd`, `closedir`, `chdir`, `getcwd` |
 | ownership | `chmod`, `fchmod`, `chown`, `fchown`, `lchown`, `umask`, `utimens` |
+| changes | `inotify_init`, `inotify_add`, `inotify_remove`, `inotify_read` (bits in `file_events`) |
 | file systems | `mount`, `umount` (flags in `mount_flags`, `umount_flags`), `sync` |
 
 The flags of `open` are the raw values of the `ca::fs` options (`fs::access::READ_ONLY`,
@@ -64,6 +65,52 @@ auto main(void) -> int {
 	if (!ca::sys::unlinkat(*here, "notes.txt", 0) || !ca::sys::close(*here))
 		return 10;
 	return ca::sys::rmdir(dir) ? 0 : 11;
+}
+```
+
+### Watching for changes
+
+An inotify descriptor queues what happens to the files and directories `inotify_add` gives it,
+and polls readable meanwhile. `inotify_read` fills a buffer and returns an `inotify_events`, which
+hands them out one by one: the watch's number, `file_events` bits, a cookie pairing the two halves of a
+rename, and the name of the entry in a watched directory. Three things to expect: `overflowed`
+(the queue filled, events were lost: look at the files again), `ignored` (the watch is gone:
+removed, or its file was), and that a watch follows the file, not the path, so a file replaced by
+a rename is no longer watched under its name; watch its directory instead. Linux only.
+`ca::io::file_watcher` (layer 6) is the same on a reactor.
+
+```c++
+#include "ca/file.hpp"
+#include "ca/fs.hpp"
+#include "ca/integers.hpp"
+
+namespace events = ca::sys::file_events;
+
+auto main(void) -> int {
+	char dir[] = "/tmp/example_XXXXXX";
+	const int flags = ca::fs::cloexec_t::OPEN_VALUE | ca::fs::nonblock_t::OPEN_VALUE;
+	auto fd = ca::sys::inotify_init(flags);
+	if (!fd || !ca::sys::mkdtemp(dir) || !ca::sys::chdir(dir))
+		return 1;
+	auto watch = ca::sys::inotify_add(*fd, ".", events::created | events::deleted);
+	if (!watch || !ca::sys::mkdir("inside", 0700U) || !ca::sys::rmdir("inside"))
+		return 2;
+
+	ca::byte buffer[4096];
+	auto got = ca::sys::inotify_read(*fd, buffer);
+	if (!got)
+		return 3;
+	int created = 0;
+	int deleted = 0;
+	for (auto event = got->next(); event; event = got->next()) {
+		if (event->watch() != *watch || event->name() != ca::sv::str{"inside"} || !event->has(events::directory))
+			return 4;
+		created += event->has(events::created) ? 1 : 0;
+		deleted += event->has(events::deleted) ? 1 : 0;
+	}
+	if (created != 1 || deleted != 1)
+		return 5;
+	return ca::sys::close(*fd) && ca::sys::rmdir(dir) ? 0 : 6;
 }
 ```
 

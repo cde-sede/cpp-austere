@@ -3,6 +3,7 @@
 
 #include "1-primitives/integers/i32.hpp"
 #include "1-primitives/integers/u32.hpp"
+#include "1-primitives/integers/u64.hpp"
 #include "2-vocabulary/error.hpp"
 #include "2-vocabulary/result.hpp"
 
@@ -28,13 +29,14 @@ namespace ca {
 		   CLONE_VM and CLONE_VFORK (no copy of the address space; the parent sleeps until the
 		   child execs or exits) onto a stack of its own. The child sets caught signals back to
 		   their default (a handler of the parent must not run in a child sharing its memory),
-		   restores the mask, joins its process group when asked, applies the file actions, execs; a failure leaves its error in
-		   shared memory and exits 127, and the parent then reaps the child and returns that
-		   error. The child makes raw syscalls only: it shares the parent's memory and thread
+		   restores the mask or takes the one asked for, joins its process group when asked,
+		   applies the file actions, execs; a failure leaves its error in shared memory and exits
+		   127, and the parent then reaps the child and returns that error. The child makes raw syscalls only: it shares the parent's memory and thread
 		   pointer, so it must not touch thread_local state (sys::last_error). */
 		namespace impl {
 
-			/* @DOC One file action of a spawn: close fd, dup2(fd, target), or open path at fd. */
+			/* @DOC One file action of a spawn: close fd, dup2(fd, target), open path at fd, or
+			   change directory to path. */
 			struct spawn_action final {
 					using self = ca::sys::impl::spawn_action;
 					int _kind;
@@ -57,12 +59,17 @@ namespace ca {
 			/* @DOC POSIX_SPAWN_SETPGROUP: the child joins _process_group. */
 			inline constexpr short spawn_sets_process_group = 0x2;
 
+			/* @DOC POSIX_SPAWN_SETSIGMASK: the child starts with _signal_mask blocked. */
+			inline constexpr short spawn_sets_signal_mask = 0x8;
+
 			/* @DOC The attributes of a spawn, in the storage of a posix_spawnattr_t: the
-			   POSIX_SPAWN_* flags set, and the group for spawn_sets_process_group. */
+			   POSIX_SPAWN_* flags set, the group for spawn_sets_process_group, and the kernel's
+			   signal set for spawn_sets_signal_mask. */
 			struct spawn_attributes final {
 					using self = ca::sys::impl::spawn_attributes;
 					short _flags;
 					ca::i32 _process_group;
+					ca::u64 _signal_mask;
 			}; // struct spawn_attributes
 
 			/* @DOC An empty list. */
@@ -81,6 +88,9 @@ namespace ca {
 			/* @DOC Adds opening path (copied) with flags and mode as fd. Errors as
 			   spawn_list_add_close. */
 			[[nodiscard]] auto spawn_list_add_open(ca::sys::impl::spawn_list& list, int fd, const char* path, int flags, ca::u32 mode) noexcept -> ca::result<void>;
+
+			/* @DOC Adds changing directory to path (copied). errc::out_of_memory. */
+			[[nodiscard]] auto spawn_list_add_chdir(ca::sys::impl::spawn_list& list, const char* path) noexcept -> ca::result<void>;
 
 			/* @DOC Starts path as a child with argv and envp (null: the environment), looked up in
 			   $PATH when search and it has no '/', the attributes applied first, then the actions

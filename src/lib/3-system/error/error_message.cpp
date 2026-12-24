@@ -166,6 +166,7 @@ static auto message_of(const int code) noexcept -> const char* {
 		case ca::errc::not_connected.code():                return "Transport endpoint is not connected";
 		case ca::errc::already_in_progress.code():          return "Operation already in progress";
 		case ca::errc::in_progress.code():                  return "Operation now in progress";
+		case ca::errc::canceled.code():                     return "Operation canceled";
 		case ca::errc::timed_out.code():                    return "Connection timed out";
 		case ca::errc::not_recoverable.code():              return "State not recoverable";
 		case ca::errc::protocol_error.code():               return "Protocol error";

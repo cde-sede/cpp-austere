@@ -43,6 +43,7 @@
 		case ca::errc::already_in_progress.code(): return "already_in_progress";
 		case ca::errc::in_progress.code():      return "in_progress";
 		case ca::errc::not_implemented.code():  return "not_implemented";
+		case ca::errc::canceled.code():         return "canceled";
 		case ca::errc::timed_out.code():        return "timed_out";
 		case ca::errc::not_recoverable.code():  return "not_recoverable";
 		case ca::errc::protocol_error.code():   return "protocol_error";

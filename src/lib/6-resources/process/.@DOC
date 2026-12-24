@@ -1,0 +1,145 @@
+Programs run as child processes: `process::command` says what to run and how, `process::child` is
+one that was started.
+
+No shell is involved. `command::make(program)` then `arg` and `args` give the program its
+arguments exactly as they are, spaces, quotes and `$` included. A program named without a `/` is
+looked up in this process's `PATH`. Like every owner of ca, a command and what it returns are
+released by `cleanup()`.
+
+### Run and gather
+
+`output()` runs the program to its end and returns its status, standard output and standard error.
+`output(input)` also writes input to its standard input. All of them move at once, so none can
+fill up and block the others, whatever their size. A program that fails, or ignores its input, is
+not an error of `output()`: ask `succeeded()` or `status()`. A program that cannot be started is
+one (`errc::no_entry`, `errc::access_denied`), and leaves nothing behind.
+
+```c++
+#include "ca/command.hpp"
+#include "ca/error.hpp"
+#include "ca/output.hpp"
+#include "ca/sv.hpp"
+
+auto main(void) -> int {
+	auto sort = ca::process::command::make("sort");
+	if (!sort || !sort->arg("-r") || !sort->set_env("LC_ALL", "C"))
+		return 1;
+	auto sorted = sort->output(ca::sv::str{"alpha\nbeta\ngamma\n"});
+	if (!sorted || !sorted->succeeded() || sorted->out() != "gamma\nbeta\nalpha\n")
+		return 2;
+
+	auto missing = ca::process::command::make("no-such-program");
+	if (!missing)
+		return 3;
+	auto failed = missing->output();
+	if (failed || failed.error() != ca::errc::no_entry)
+		return 4;
+	return sorted->cleanup() && sort->cleanup() && missing->cleanup() ? 0 : 5;
+}
+```
+
+### Settings
+
+| Call | The child |
+|---|---|
+| `set_env(name, value)`, `unset_env(name)`, `clear_env()` | sees that change to this process's environment, or only what is set after `clear_env` |
+| `set_directory(path)` | starts there |
+| `set_process_group(group)` | joins that process group, or leads a new one with 0 |
+| `set_signal_mask(set)` | starts with those signals blocked; none by default, even when this thread blocks some to take them with `sigwait` |
+| `set_in`, `set_out`, `set_err` | has that stream: `stdio::inherit()`, `null()`, `piped()` or `from(descriptor)` |
+
+A stream not chosen is inherited by `spawn()`; for `output()`, the input is `/dev/null` and the
+outputs are gathered. Descriptors ca opens are close-on-exec, so no child holds another's pipe; a
+descriptor of yours reaches the child when it is not, as with any program.
+
+### Start and follow
+
+`spawn()` returns a `child` while the program runs. Its piped streams are descriptors: `in()` to
+write to, `out()` and `err()` to read from. `wait()` closes `in()`, waits, and returns the status;
+`try_wait()` does not block; `kill(signal)` sends a signal, never to another process that took the
+id. With both outputs piped, read them as they come (`sys::poll`): one read to its end while the
+other is full blocks both processes.
+
+`write` to a child that closed its input raises SIGPIPE, which ends a process that did not say
+otherwise; `sys::write_no_signal(child.in().native(), bytes)` fails with `errc::broken_pipe`
+instead and leaves the signal's setting alone.
+
+```c++
+#include "ca/child.hpp"
+#include "ca/command.hpp"
+#include "ca/error.hpp"
+#include "ca/process.hpp"
+#include "ca/stdio.hpp"
+#include "ca/sv.hpp"
+
+auto main(void) -> int {
+	auto cat = ca::process::command::make("cat");
+	if (!cat)
+		return 1;
+	cat->set_in(ca::process::stdio::piped()).set_out(ca::process::stdio::piped());
+	auto child = cat->spawn();
+	if (!child || !ca::sys::write_no_signal(child->in().native(), ca::sv::str{"hello"}))
+		return 2;
+	char text[5];
+	auto got = child->out().read(text);
+	if (!got || ca::sv::str{text, *got} != "hello")
+		return 3;
+
+	auto early = child->cleanup();
+	if (early || early.error() != ca::errc::busy)
+		return 4;
+	auto status = child->wait();
+	return status && status->succeeded() && child->cleanup() && cat->cleanup() ? 0 : 5;
+}
+```
+
+### Ending
+
+Every child must be reaped, or it stays as a zombie until this process ends. `cleanup()` on a child
+that still runs does not choose for you: it fails with `errc::busy` and releases nothing. The
+choices are `wait()`, `kill()` then `wait()`, or `detach()`, which hands back the id to reap with
+`sys::waitpid`. A program that closed its output may still be about to exit, so call `wait()`
+before `cleanup()` rather than count on it being gone.
+
+### With a reactor
+
+`exit_descriptor()` is readable from the moment the child ends, so any `io::watcher` learns of it
+without SIGCHLD and without blocking.
+
+```c++
+#include "ca/child.hpp"
+#include "ca/command.hpp"
+#include "ca/interest.hpp"
+#include "ca/reactor.hpp"
+#include "ca/utility.hpp"
+#include "ca/watcher.hpp"
+
+struct job final : ca::io::watcher<job> {
+	ca::process::child child{};
+	bool succeeded{false};
+
+	auto on_readable(ca::io::reactor& reactor) noexcept -> void {
+		auto status = child.wait();
+		succeeded = status && status->succeeded() && reactor.unwatch(*this) && child.cleanup();
+	}
+};
+
+auto main(void) -> int {
+	auto reactor = ca::io::reactor::make();
+	auto program = ca::process::command::make("true");
+	if (!reactor || !program)
+		return 1;
+	auto child = program->spawn();
+	if (!child)
+		return 2;
+	job job;
+	job.child = ca::move(*child);
+	auto ended = job.child.exit_descriptor();
+	if (!ended || !reactor->watch(job, *ended, ca::io::interest::readable) || !reactor->run())
+		return 3;
+	return job.succeeded && program->cleanup() && reactor->cleanup() ? 0 : 4;
+}
+```
+
+Off Linux there is no such descriptor (`errc::not_supported`); the rest works on any POSIX system.
+On Windows none of this is available.

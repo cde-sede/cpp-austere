@@ -1,0 +1,11 @@
+What `ca::process::command` is made of below its template.
+
+`launch` is a command as the system takes it: C strings, null-terminated arrays, the three streams.
+`start(launch)` opens the pipes, `/dev/null` and the exit descriptor, spawns, and returns the
+`child`. Everything it opens is close-on-exec and numbered 3 or more, duplicated upwards when the
+kernel gave a lower number (a process may have closed its own standard streams): the child then
+applies plain `dup2(source, 0..2)` calls, none of which can overwrite a source still to be used.
+
+`gather(child, input, out, err)` is the loop of `command::output`: a poll over the three pipes, one
+nonblocking write or one read per ready one. A single thread can then neither block on a full pipe
+the child does not read while the child blocks on another, nor wait on the wrong stream.
