@@ -10,6 +10,7 @@ Layer 5: the owning data structures, and formatting, which only needs them and t
 | `string/` | `str` and `basic_str<C, A>`, `inline_str`, `join` |
 | `map/` | `hashmap`, `map` (B-tree), `set`, `item`, `ca::hash` |
 | `list/` | `list`, `intrusive_list` |
+| `matrix/` | `matrix<T, R, C>`, `vector<T, N>` (the vector), `transform::`: rotation, look_at, perspective, ... |
 | `format/` | `format`, `format_to`, `printf_to`, `format_string`: `{}` and `%` checked at compile time |
 | `io/` | in-memory readers and writers, `ring_buffer`, `spsc_ring_buffer`, `read_line`, `read_to_end` |
 | `concurrent/` | `spsc_queue`, `mpmc_queue`, `channel`: queues shared between threads |
@@ -8817,6 +8818,549 @@ Index in the group of the first slot of a non-empty set.
 ```
 
 The slots of set from index lane of the group on.
+
+## `matrix/`
+
+Small matrices and vectors, their size in the type, their numbers in the object: no allocation, nothing to clean up, copied like an int.
+
+`ca::matrix<T, R, C>` has R rows and C columns of any number type but bool. The vector is `ca::vector<T, N>`, a matrix of one column, so there is one set of operators and `m * v` is the matrix product like any other. (It is not `std::vector`: the growable array is `dynamic_array`.) Shapes that do not fit do not compile.
+
+Values are written row by row, as on paper, and stored column after column, as GLSL, Metal and BLAS read them: upload `data()` as it is. A fourth argument stores them row after row instead, as C arrays, numpy and HLSL's `row_major` have them: `ca::matrix<T, R, C, ca::matrix_order::row_major>`. Only the layout changes: indices, the way values are written and results are the same. `*` and `solve` take operands of either order, and a matrix of either order times a `vector` is a `vector`; for the rest, convert explicitly, `row_major_type{m}`.
+
+| Group | Members |
+|---|---|
+| building | zeros by default, values row by row, `identity()`, `filled(x)` |
+| elements | `m[r, c]`, `v[i]` (trap out of range), `get(r, c)` (optional), `row(r)`, `column(c)`, `data()` |
+| arithmetic | `+ - *` between matrices, `*` and `/` by a number, `hadamard`, `==`, `isclose` |
+| square | `transposed` (any shape), `trace`, `determinant`, `inverse`, `solve` |
+| columns and rows | `dot`, `cross` (3 only), `length`, `normalized` |
+
+What may have no answer is an optional: `inverse()` and `solve(b)` of a singular matrix, `normalized()` of zero. determinant, inverse, solve and the lengths need a floating T. Rounded results are compared with `isclose`, not `==`.
+
+```c++
+#include "ca/format.hpp"
+#include "ca/matrix.hpp"
+#include "ca/str.hpp"
+
+auto main(void) -> int {
+	const ca::matrix<double, 2, 2> a{
+		2, 1,
+		1, 3
+	};
+	const ca::vector<double, 2> b{3, 5};
+	const auto x = a.solve(b);
+	if (!x || !(a * *x).isclose(b))
+		return 1;
+	const auto inverse = a.inverse();
+	if (!inverse || !(a * *inverse).isclose(a.identity()))
+		return 2;
+	if (ca::matrix<double, 2, 2>{1, 2, 2, 4}.inverse())
+		return 3;
+	auto text = ca::format("{} {}", a, b);
+	if (!text || *text != ca::sv::str{"[[2, 1], [1, 3]] [3, 5]"})
+		return 4;
+	return text->cleanup() ? 0 : 5;
+}
+```
+
+```c++
+#include "ca/matrix.hpp"
+
+using by_columns = ca::matrix<int, 2, 2>;
+using by_rows    = ca::matrix<int, 2, 2, ca::matrix_order::row_major>;
+
+constexpr by_columns a{1, 2, 3, 4};
+constexpr by_rows b{1, 2, 3, 4};
+
+static_assert(a[0, 1] == 2 && b[0, 1] == 2 && a.data()[1] == 3 && b.data()[1] == 2);
+static_assert(by_rows{a} == b && b * a == b * b && b * ca::vector<int, 2>{1, 1} == ca::vector<int, 2>{3, 7});
+```
+
+### Transforms
+
+`ca::transform` builds the 4 by 4 matrices of 3D graphics, right-handed, for column vectors: `projection * view * model * p`, the rightmost applied first.
+
+- `translation(offset)`, `scaling(factors)`, `rotation(axis, radians)`.
+- `look_at(eye, target, up)`: the view matrix; the camera looks down -z.
+- `perspective(field, aspect, near, far)`, `orthographic(left, right, bottom, top, near, far)`: for Direct3D, Metal and WebGPU (y up, depth from 0 to 1) unless told otherwise: `perspective<ca::transform::clip_space::opengl>(...)` has depth from -1 to 1, `clip_space::vulkan` y down.
+- `point(m, p)` and `direction(m, d)` apply one to a column of 3: a point moves and is divided by its fourth coordinate, a direction only turns and scales.
+
+They are column-major; `ca::matrix<T, 4, 4, ca::matrix_order::row_major>{m}` stores one the other way.
+
+Those that can be given nonsense (an axis of zero, a target at the eye, near above far) return an optional.
+
+```c++
+#include "ca/math.hpp"
+#include "ca/matrix.hpp"
+
+using vec3 = ca::vector<double, 3>;
+
+auto main(void) -> int {
+	const auto turn = ca::transform::rotation(vec3{0, 0, 1}, ca::math::radians(90.0));
+	const auto view = ca::transform::look_at(vec3{0, 0, 5}, vec3{}, vec3{0, 1, 0});
+	const auto lens = ca::transform::perspective(ca::math::radians(60.0), 16.0 / 9.0, 0.1, 100.0);
+	if (!turn || !view || !lens)
+		return 1;
+	const auto model = ca::transform::translation(vec3{0, 0, 1}) * *turn;
+	if (!ca::transform::point(model, vec3{1, 0, 0}).isclose(vec3{0, 1, 1}))
+		return 2;
+	const vec3 seen = ca::transform::point(*lens * *view * model, vec3{});
+	return seen[0] == 0.0 && seen[2] > 0.0 && seen[2] < 1.0 ? 0 : 3;
+}
+```
+
+## `matrix/clip_space.hpp`
+
+### enum `clip_space`
+
+```c++
+enum class clip_space : ca::u8;
+```
+
+What a graphics API expects of a projection, x to the right in all: direct3d (Metal and WebGPU too) has y up and depth from 0 to 1, opengl y up and depth from -1 to 1, vulkan y down and depth from 0 to 1.
+
+## `matrix/direction.hpp`
+
+### function `direction`
+
+```c++
+template <typename T, ca::matrix_order Order>
+requires ca::is_floating_point<T>
+[[nodiscard]] constexpr auto direction(const ca::matrix<T, 4U, 4U, Order>& m, const ca::vector<T, 3U>& d) noexcept -> ca::vector<T, 3U>;
+```
+
+The direction d (its fourth coordinate 0) through m: turned and scaled, never moved.
+
+## `matrix/look_at.hpp`
+
+### function `look_at`
+
+```c++
+template <typename T>
+requires ca::is_floating_point<T>
+[[nodiscard]] auto look_at(const ca::vector<T, 3U>& eye, const ca::vector<T, 3U>& target, const ca::vector<T, 3U>& up) noexcept -> ca::optional<ca::matrix<T, 4U, 4U>>;
+```
+
+The view matrix of a camera at eye facing target: it looks down -z, x to its right, y up (right-handed). Nothing when eye is target or up is along the view.
+
+## `matrix/matrix.hpp`
+
+Performance of ca::matrix<T, R, C, Order>.
+
+Layout: R * C elements in the object, nothing else, column after column (element (r, c) at c * R + r) or, row-major, row after row (r * C + c): sizeof(matrix<T, R, C>) is R * C * sizeof(T), alignment alignof(T). No pointer, no allocation.
+
+| Operation | Time | Notes |
+|---|---|---|
+| operator[], get, data | O(1) | bounds compared against constants; folds away for constant indices |
+| +, -, * and / by a number, hadamard, ==, transposed | O(R C) | |
+| product with a C by K matrix | O(R C K) | whole columns (rows when both are row-major) weighted and summed; element by element for a row-major by a column-major |
+| determinant, solve for K columns | O(N^3 + K N^2) | elimination, partial pivoting; solve copies a row-major matrix to column-major first |
+| inverse | O(N^3) | Gauss-Jordan on whole columns (rows when row-major), partial pivoting |
+
+Space: exactly the elements; solve, inverse and determinant work on one copy on the stack. Everything is by value, so large matrices (hundreds of rows) belong elsewhere.
+
+Locality and alignment: contiguous; vector loads are unaligned ones, which cost the same inside a cache line. A column (or row) of 2, 4 or 8 elements fills vector registers without a shuffle; three do not and are computed element by element.
+
+Copy and move: as bytes; trivially copyable, TRIVIALLY_RELOCATABLE.
+
+Inlining: every member is an inline loop over constant bounds, unrolled for small shapes.
+
+std has no matrix: bench/matrix.cpp compares with nested loops over a row-major array, and the inverse with the closed form by cofactors, which neither pivots nor detects a singular matrix.
+
+### class `matrix`
+
+```c++
+template <typename T, ca::usz R, ca::usz C, ca::matrix_order Order = ca::matrix_order::column_major>
+class matrix final;
+```
+
+R rows and C columns of numbers held in the object itself; ca::vector<T, N>, a matrix of one column, is the vector. Written row by row (`ca::matrix<float, 2, 2> m{1, 2, 3, 4}` has 1, 2 on its first row), stored column after column, as GPUs read it, or row after row with Order ca::matrix_order::row_major; every operation gives the same values either way. `a * b` is the matrix product, so m * v transforms the column v. Zero when default-constructed; trivially copyable; constexpr but for the lengths. operator[] traps out of range, get allows the doubt; what may have no answer (inverse, solve, normalized) is an optional.
+
+### alias `matrix::product`
+
+```c++
+template <ca::usz K, ca::matrix_order Other>
+using product = ca::matrix<T, R, K, K == 1U ? Other : Order>;
+```
+
+What *this times a C by K matrix stored in Other is.
+
+### variable `matrix::ROWS`
+
+```c++
+static constexpr ca::usz ROWS = R;
+```
+
+Number of rows.
+
+### variable `matrix::COLUMNS`
+
+```c++
+static constexpr ca::usz COLUMNS = C;
+```
+
+Number of columns.
+
+### variable `matrix::SIZE`
+
+```c++
+static constexpr ca::usz SIZE = R * C;
+```
+
+Number of elements.
+
+### variable `matrix::ORDER`
+
+```c++
+static constexpr ca::matrix_order ORDER = Order;
+```
+
+How data() is laid out.
+
+### variable `matrix::TRIVIALLY_RELOCATABLE`
+
+```c++
+static constexpr bool TRIVIALLY_RELOCATABLE = true;
+```
+
+No pointer into itself: containers move it with memcpy.
+
+### function `matrix::matrix`
+
+```c++
+constexpr matrix(void) noexcept
+: _values{};
+```
+
+Every element zero.
+
+### function `matrix::matrix`
+
+```c++
+template <typename... U>
+requires (sizeof...(U) == R * C && (... && ca::is_convertible<U, T>))
+explicit(R * C == 1U) constexpr matrix(const U... values) noexcept
+: _values{};
+```
+
+The elements from values, row by row; exactly R * C of them.
+
+### function `matrix::matrix`
+
+```c++
+template <ca::matrix_order Other>
+requires (Other != Order)
+explicit constexpr matrix(const ca::matrix<T, R, C, Other>& other) noexcept
+: _values{};
+```
+
+The same matrix stored in the other order.
+
+### function `matrix::identity`
+
+```c++
+[[nodiscard]] static constexpr auto identity(void) noexcept -> self requires (R == C);
+```
+
+Ones on the diagonal, zeros elsewhere.
+
+### function `matrix::filled`
+
+```c++
+[[nodiscard]] static constexpr auto filled(const T value) noexcept -> self;
+```
+
+Every element value.
+
+### function `matrix::data`
+
+```c++
+[[nodiscard]] constexpr auto data(void) noexcept -> T*;
+```
+
+The R * C elements, in Order.
+
+### function `matrix::operator[]`
+
+```c++
+[[nodiscard]] constexpr auto operator[](const ca::usz r, const ca::usz c) noexcept -> T&;
+```
+
+The element at a row and a column. Traps out of range, in every build.
+
+### function `matrix::operator[]`
+
+```c++
+[[nodiscard]] constexpr auto operator[](const ca::usz index) noexcept -> T& requires (R == 1U || C == 1U);
+```
+
+The element at index of a single column or row. Traps out of range, in every build.
+
+### function `matrix::get`
+
+```c++
+[[nodiscard]] constexpr auto get(const ca::usz r, const ca::usz c) noexcept -> ca::optional<T&>;
+```
+
+The element at a row and a column, or nothing out of range.
+
+### function `matrix::row`
+
+```c++
+[[nodiscard]] constexpr auto row(const ca::usz index) const noexcept -> ca::matrix<T, 1U, C>;
+```
+
+A copy of one row. Traps out of range.
+
+### function `matrix::column`
+
+```c++
+[[nodiscard]] constexpr auto column(const ca::usz index) const noexcept -> ca::matrix<T, R, 1U>;
+```
+
+A copy of one column. Traps out of range.
+
+### function `matrix::operator*`
+
+```c++
+template <ca::usz K, ca::matrix_order Other>
+[[nodiscard]] constexpr auto operator*(const ca::matrix<T, C, K, Other>& other) const noexcept -> product<K, Other>;
+```
+
+The matrix product, of matrices in any order: stored as *this, except that a column stays in the order of other, so a matrix by a ca::vector is a ca::vector.
+
+### function `matrix::operator==`
+
+```c++
+[[nodiscard]] constexpr auto operator==(const self& other) const noexcept -> bool;
+```
+
+Whether every element is equal; rounded results rather compare with isclose.
+
+### function `matrix::isclose`
+
+```c++
+[[nodiscard]] constexpr auto isclose(const self& other, const T relative = self::TOLERANCE, const T absolute = self::TOLERANCE) const noexcept -> bool requires ca::is_floating_point<T>;
+```
+
+Whether every element is ca::math::isclose to the other's. absolute is 1e-9 by default, 1e-5 for float, so a rounded zero is close to zero.
+
+### function `matrix::transposed`
+
+```c++
+[[nodiscard]] constexpr auto transposed(void) const noexcept -> ca::matrix<T, C, R, Order>;
+```
+
+Rows and columns exchanged.
+
+### function `matrix::hadamard`
+
+```c++
+[[nodiscard]] constexpr auto hadamard(const self& other) const noexcept -> self;
+```
+
+The product element by element.
+
+### function `matrix::trace`
+
+```c++
+[[nodiscard]] constexpr auto trace(void) const noexcept -> T requires (R == C);
+```
+
+The sum of the diagonal.
+
+### function `matrix::determinant`
+
+```c++
+[[nodiscard]] constexpr auto determinant(void) const noexcept -> T requires (R == C && ca::is_floating_point<T>);
+```
+
+The determinant, by elimination with partial pivoting; 0 for a matrix found singular. Rounding can leave a singular matrix a tiny determinant, and tiny elements underflow a regular one's to 0: inverse() is what tells whether there is one.
+
+### function `matrix::solve`
+
+```c++
+template <ca::usz K, ca::matrix_order Other>
+[[nodiscard]] constexpr auto solve(const ca::matrix<T, R, K, Other>& right) const noexcept -> ca::optional<ca::matrix<T, R, K, Other>> requires (R == C && ca::is_floating_point<T>);
+```
+
+The x for which *this * x is right, for each column of right. Nothing when *this is singular or the solution is not finite. A matrix singular but for rounding still gives a (meaningless, large) solution.
+
+### function `matrix::inverse`
+
+```c++
+[[nodiscard]] constexpr auto inverse(void) const noexcept -> ca::optional<self> requires (R == C && ca::is_floating_point<T>);
+```
+
+The matrix whose product with *this is the identity; nothing as solve. To solve one system, solve is faster and closer.
+
+### function `matrix::dot`
+
+```c++
+[[nodiscard]] constexpr auto dot(const self& other) const noexcept -> T requires (R == 1U || C == 1U);
+```
+
+The sum of the products of the elements of two columns (or rows).
+
+### function `matrix::cross`
+
+```c++
+[[nodiscard]] constexpr auto cross(const self& other) const noexcept -> self requires (R == 3U && C == 1U);
+```
+
+The cross product of two columns of 3, by the right-hand rule.
+
+### function `matrix::length`
+
+```c++
+[[nodiscard]] auto length(void) const noexcept -> T requires ((R == 1U || C == 1U) && ca::is_floating_point<T>);
+```
+
+The Euclidean length of a column (or row). The squares are summed as they are: infinite past the square root of the type's maximum (1.8e19 for float).
+
+### function `matrix::normalized`
+
+```c++
+[[nodiscard]] auto normalized(void) const noexcept -> ca::optional<self> requires ((R == 1U || C == 1U) && ca::is_floating_point<T>);
+```
+
+The same direction with length 1; nothing when length() is zero or not finite.
+
+### function `matrix::display`
+
+```c++
+auto display(ca::text_writer& out) const noexcept -> void requires ca::is_displayable<T>;
+```
+
+Writes [1, 2, 3] for a single column or row, [[1, 2], [3, 4]] row by row for the others.
+
+## `matrix/matrix_order.hpp`
+
+### enum `matrix_order`
+
+```c++
+enum class matrix_order : ca::u8;
+```
+
+How ca::matrix lays its elements in memory: columns one after the other (GLSL, Metal, BLAS, Fortran) or rows (C arrays, numpy, HLSL's row_major). Only data() and speed show it.
+
+## `matrix/orthographic.hpp`
+
+### function `orthographic`
+
+```c++
+template <ca::transform::clip_space Clip = ca::transform::clip_space::direct3d, typename T>
+requires ca::is_floating_point<T>
+[[nodiscard]] constexpr auto orthographic(const T left, const T right, const T bottom, const T top, const T near, const T far) noexcept -> ca::optional<ca::matrix<T, 4U, 4U>>;
+```
+
+The parallel projection of the box from (left, bottom, -near) to (right, top, -far) onto x and y in [-1, 1] and the depths of Clip, the API drawn with, as perspective. Nothing when two opposite planes coincide or one is not finite.
+
+## `matrix/perspective.hpp`
+
+### function `perspective`
+
+```c++
+template <ca::transform::clip_space Clip = ca::transform::clip_space::direct3d, typename T>
+requires ca::is_floating_point<T>
+[[nodiscard]] auto perspective(const T field, const T aspect, const T near, const T far) noexcept -> ca::optional<ca::matrix<T, 4U, 4U>>;
+```
+
+The projection of a camera looking down -z: field is the vertical angle of view in radians, aspect the width over the height, near and far the distances of the clip planes. Clip is the API drawn with: `perspective<ca::transform::clip_space::vulkan>(...)`; near lands on its least depth, far on its greatest. Nothing unless 0 < field < pi, 0 < aspect and 0 < near < far, all finite.
+
+## `matrix/point.hpp`
+
+### function `point`
+
+```c++
+template <typename T, ca::matrix_order Order>
+requires ca::is_floating_point<T>
+[[nodiscard]] constexpr auto point(const ca::matrix<T, 4U, 4U, Order>& m, const ca::vector<T, 3U>& p) noexcept -> ca::vector<T, 3U>;
+```
+
+The point p (its fourth coordinate 1) through m, divided by the fourth coordinate that comes out: where a projection puts it. Not finite for a point in the plane of the eye.
+
+## `matrix/rotation.hpp`
+
+### function `rotation`
+
+```c++
+template <typename T>
+requires ca::is_floating_point<T>
+[[nodiscard]] auto rotation(const ca::vector<T, 3U>& axis, const T angle) noexcept -> ca::optional<ca::matrix<T, 4U, 4U>>;
+```
+
+The 4 by 4 matrix turning by angle radians around axis, of any length, counterclockwise when it points at the viewer. Nothing when the axis has no direction (zero, not finite).
+
+## `matrix/scaling.hpp`
+
+### function `scaling`
+
+```c++
+template <typename T>
+requires ca::is_floating_point<T>
+[[nodiscard]] constexpr auto scaling(const ca::vector<T, 3U>& factors) noexcept -> ca::matrix<T, 4U, 4U>;
+```
+
+The 4 by 4 matrix multiplying each axis by its factor.
+
+## `matrix/translation.hpp`
+
+### function `translation`
+
+```c++
+template <typename T>
+requires ca::is_floating_point<T>
+[[nodiscard]] constexpr auto translation(const ca::vector<T, 3U>& offset) noexcept -> ca::matrix<T, 4U, 4U>;
+```
+
+The 4 by 4 matrix moving points by offset; directions stay as they are.
+
+## `matrix/vector.hpp`
+
+### alias `vector`
+
+```c++
+template <typename T, ca::usz N>
+using vector = ca::matrix<T, N, 1U>;
+```
+
+The vector of linear algebra: N numbers in a matrix of one column, so a matrix applies to it by `m * v`, whatever the order of m. Adds [index], dot, length, normalized, and cross for N = 3. Not std::vector: the growable array is ca::dynamic_array.
+
+## `matrix/impl/`
+
+The elimination loops of `ca::matrix`, over plain column-major arrays: `eliminate` and `substitute` (determinant and solve, by rows) and `invert` (inverse, by columns, which vectorizes). Both pick the largest pivot left, so a zero on the diagonal is no obstacle and rounding errors stay small.
+
+## `matrix/impl/eliminate.hpp`
+
+### function `impl::eliminate`
+
+```c++
+template <ca::usz N, ca::usz K, typename T>
+[[nodiscard]] constexpr auto eliminate(T* const a, T* const b, T& determinant) noexcept -> bool;
+```
+
+Gaussian elimination with partial pivoting: a, N by N, becomes upper triangular, the same row operations going to b, N by K; both column after column. determinant is a's. False at a column without a usable pivot: a is singular (determinant 0) or holds a NaN (NaN).
+
+### function `impl::substitute`
+
+```c++
+template <ca::usz N, ca::usz K, typename T>
+constexpr auto substitute(const T* const a, T* const b) noexcept -> void;
+```
+
+Solves the triangular system eliminate left, b becoming the solution.
+
+## `matrix/impl/invert.hpp`
+
+### function `impl::invert`
+
+```c++
+template <ca::usz N, typename T>
+[[nodiscard]] constexpr auto invert(T* const a, T* const b) noexcept -> bool;
+```
+
+Gauss-Jordan elimination by columns, the pivot the largest left in its row: the operations turning a, N by N, into the identity turn b, the identity, into its inverse. Whole columns at a time, contiguous here, so they vectorize where rows would not. False when a is singular or holds a NaN at a pivot.
 
 ## `regex/`
 

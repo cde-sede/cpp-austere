@@ -5,6 +5,7 @@
 
 #include "1-primitives/numeric/add_overflow.hpp"
 #include "1-primitives/numeric/align_up.hpp"
+#include "1-primitives/numeric/clamp.hpp"
 #include "1-primitives/numeric/max.hpp"
 #include "1-primitives/numeric/min.hpp"
 #include "1-primitives/numeric/mul_overflow.hpp"

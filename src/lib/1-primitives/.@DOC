@@ -18,9 +18,9 @@ The folders are independent groups, each with its umbrella in the facade (`ca/bi
 | `floats/` | `f32`, `f64`, checked to be IEEE 754 |
 | `hash/` | wyhash over bytes, one-multiply hash of a word |
 | `integers/` | exact-width aliases (`u8` .. `i64`, `usz`, `isz`, `byte`) |
-| `math/` | the C23 math functions, correctly rounded; classification and quiet comparisons |
+| `math/` | the C23 math functions, correctly rounded; classification and quiet comparisons; constants, lerp, isclose, radians, ... |
 | `memory/` | object lifetime (construct, destroy, relocate, launder), byte primitives, assume_aligned |
-| `numeric/` | overflow-checked arithmetic, min, max, align_up |
+| `numeric/` | overflow-checked arithmetic, min, max, clamp, align_up |
 | `simd/` | vector types, lane masks, splat, convert, loads and stores (the vector extensions, wrapped) |
 | `text/` | the code unit types |
 | `traits/` | every std type trait, as concepts where they answer yes or no |

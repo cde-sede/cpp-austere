@@ -19,7 +19,7 @@ without it, errno set as glibc sets it (3-system/math).
 The functions IEEE 754 fixes to the bit are here too, as glibc computes them (NaNs included):
 fmod, remainder, remquo, sqrt, floor, ceil, trunc, round, roundeven, rint, nearbyint, lrint,
 lround, fmin, fmax, fdim, fma (float and double), ldexp, scalbn, scalbln, frexp, modf, logb,
-ilogb and nextafter (impl/exact; Linux and Windows x86-64).
+ilogb, nextafter, nextup and nextdown (impl/exact; Linux and Windows x86-64).
 
 The classification macros of C are constexpr templates over float, double and long double,
 one builtin each, needing nothing at run time (no `ca_math_exact_available` gate): `isnan`,
@@ -41,6 +41,47 @@ static_assert(ca::math::signbit(-0.0) && !ca::math::signbit(0.0));
 static_assert(ca::math::fpclassify(ca::limits<double>::min() / 2.0) == ca::math::fp_category::subnormal);
 static_assert(ca::math::isunordered(nan, 1.0) && !ca::math::islessgreater(nan, 1.0));
 static_assert(ca::math::isless(-1.0L, 0.0L) && ca::math::isinf(-ca::limits<long double>::infinity()));
+```
+
+Also constexpr templates over the three formats, needing nothing at run time: `fabs`,
+`copysign`, and C23's `fmaximum` and `fminimum` (a NaN operand gives NaN, -0 is below +0;
+`fmax` and `fmin` skip the NaN) with `fmaximum_num` and `fminimum_num`, which skip it.
+
+### Constants and everyday helpers
+
+`pi<T>`, `tau<T>`, `e<T>`, `sqrt2<T>`, `ln2<T>` and `ln10<T>` are the constants rounded to T. The
+helpers are plain arithmetic, a few roundings each, not correctly rounded like the functions
+above; all but `fract` and `wrap` are constexpr.
+
+| Function | Gives |
+|---|---|
+| `sign(x)` | -1, 0 or 1 |
+| `lerp(a, b, t)` | from a (t = 0) to b (t = 1), exact at both, monotonic |
+| `inverse_lerp(a, b, x)` | the t of x between a and b |
+| `remap(x, a, b, c, d)` | x carried from [a, b] to [c, d] |
+| `smoothstep(a, b, x)` | 0 to 1 between a and b, flat at both ends |
+| `radians(x)`, `degrees(x)` | the angle in the other unit |
+| `fract(x)` | x - floor(x), in [0, 1) |
+| `wrap(x, low, high)` | x moved by whole widths into [low, high) |
+| `isclose(a, b, relative, absolute)` | Python's: equal up to a tolerance |
+
+`ca::clamp` is with `ca::min` and `ca::max` in `ca/numeric.hpp`.
+
+```c++
+#include "ca/limits.hpp"
+#include "ca/math.hpp"
+
+static_assert(ca::math::copysign(3.0, -0.0) == -3.0 && ca::math::fabs(-2.5F) == 2.5F);
+static_assert(ca::math::isnan(ca::math::fmaximum(ca::limits<double>::quiet_nan(), 1.0)));
+static_assert(ca::math::fmaximum_num(ca::limits<double>::quiet_nan(), 1.0) == 1.0);
+static_assert(ca::math::lerp(10.0, 20.0, 0.25) == 12.5 && ca::math::remap(5.0, 0.0, 10.0, 100.0, 200.0) == 150.0);
+static_assert(ca::math::isclose(0.1 + 0.2, 0.3) && ca::math::degrees(ca::math::pi<double>) == 180.0);
+
+auto main(void) -> int {
+	if (ca::math::wrap(-90.0, 0.0, 360.0) != 270.0 || ca::math::fract(-0.25) != 0.75)
+		return 1;
+	return ca::math::nextup(1.0) == 1.0 + ca::limits<double>::epsilon() ? 0 : 2;
+}
 ```
 
 Special operands follow C23 Annex F: `pow(x, 0)` is 1 even for a NaN x, `atan2(+0, -0)` is pi,

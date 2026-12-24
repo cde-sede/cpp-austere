@@ -16,9 +16,9 @@ The folders are independent groups, each with its umbrella in the facade (`ca/bi
 | `floats/` | `f32`, `f64`, checked to be IEEE 754 |
 | `hash/` | wyhash over bytes, one-multiply hash of a word |
 | `integers/` | exact-width aliases (`u8` .. `i64`, `usz`, `isz`, `byte`) |
-| `math/` | the C23 math functions, correctly rounded; classification and quiet comparisons |
+| `math/` | the C23 math functions, correctly rounded; classification and quiet comparisons; constants, lerp, isclose, radians, ... |
 | `memory/` | object lifetime (construct, destroy, relocate, launder), byte primitives, assume_aligned |
-| `numeric/` | overflow-checked arithmetic, min, max, align_up |
+| `numeric/` | overflow-checked arithmetic, min, max, clamp, align_up |
 | `simd/` | vector types, lane masks, splat, convert, loads and stores (the vector extensions, wrapped) |
 | `text/` | the code unit types |
 | `traits/` | every std type trait, as concepts where they answer yes or no |
@@ -1787,7 +1787,7 @@ The C23 transcendental functions, correctly rounded: `ca::math::exp(x)` is e^x r
 | powers | pow, powr, pown (integer n), rootn, compoundn |
 | error and gamma | erf, erfc, tgamma, lgamma (and its sign) |
 
-The functions IEEE 754 fixes to the bit are here too, as glibc computes them (NaNs included): fmod, remainder, remquo, sqrt, floor, ceil, trunc, round, roundeven, rint, nearbyint, lrint, lround, fmin, fmax, fdim, fma (float and double), ldexp, scalbn, scalbln, frexp, modf, logb, ilogb and nextafter (impl/exact; Linux and Windows x86-64).
+The functions IEEE 754 fixes to the bit are here too, as glibc computes them (NaNs included): fmod, remainder, remquo, sqrt, floor, ceil, trunc, round, roundeven, rint, nearbyint, lrint, lround, fmin, fmax, fdim, fma (float and double), ldexp, scalbn, scalbln, frexp, modf, logb, ilogb, nextafter, nextup and nextdown (impl/exact; Linux and Windows x86-64).
 
 The classification macros of C are constexpr templates over float, double and long double, one builtin each, needing nothing at run time (no `ca_math_exact_available` gate): `isnan`, `isinf`, `isfinite`, `isnormal`, `issubnormal`, `iszero`, `issignaling`, `signbit`, `fpclassify` (a `ca::math::fp_category`), and the comparisons that raise no invalid for a quiet NaN, `isgreater`, `isgreaterequal`, `isless`, `islessequal`, `islessgreater`, `isunordered`. clang evaluates neither signbit nor the comparisons at compile time, so there they are copysign and the plain operators, which give the same answers.
 
@@ -1803,6 +1803,43 @@ static_assert(ca::math::signbit(-0.0) && !ca::math::signbit(0.0));
 static_assert(ca::math::fpclassify(ca::limits<double>::min() / 2.0) == ca::math::fp_category::subnormal);
 static_assert(ca::math::isunordered(nan, 1.0) && !ca::math::islessgreater(nan, 1.0));
 static_assert(ca::math::isless(-1.0L, 0.0L) && ca::math::isinf(-ca::limits<long double>::infinity()));
+```
+
+Also constexpr templates over the three formats, needing nothing at run time: `fabs`, `copysign`, and C23's `fmaximum` and `fminimum` (a NaN operand gives NaN, -0 is below +0; `fmax` and `fmin` skip the NaN) with `fmaximum_num` and `fminimum_num`, which skip it.
+
+### Constants and everyday helpers
+
+`pi<T>`, `tau<T>`, `e<T>`, `sqrt2<T>`, `ln2<T>` and `ln10<T>` are the constants rounded to T. The helpers are plain arithmetic, a few roundings each, not correctly rounded like the functions above; all but `fract` and `wrap` are constexpr.
+
+| Function | Gives |
+|---|---|
+| `sign(x)` | -1, 0 or 1 |
+| `lerp(a, b, t)` | from a (t = 0) to b (t = 1), exact at both, monotonic |
+| `inverse_lerp(a, b, x)` | the t of x between a and b |
+| `remap(x, a, b, c, d)` | x carried from [a, b] to [c, d] |
+| `smoothstep(a, b, x)` | 0 to 1 between a and b, flat at both ends |
+| `radians(x)`, `degrees(x)` | the angle in the other unit |
+| `fract(x)` | x - floor(x), in [0, 1) |
+| `wrap(x, low, high)` | x moved by whole widths into [low, high) |
+| `isclose(a, b, relative, absolute)` | Python's: equal up to a tolerance |
+
+`ca::clamp` is with `ca::min` and `ca::max` in `ca/numeric.hpp`.
+
+```c++
+#include "ca/limits.hpp"
+#include "ca/math.hpp"
+
+static_assert(ca::math::copysign(3.0, -0.0) == -3.0 && ca::math::fabs(-2.5F) == 2.5F);
+static_assert(ca::math::isnan(ca::math::fmaximum(ca::limits<double>::quiet_nan(), 1.0)));
+static_assert(ca::math::fmaximum_num(ca::limits<double>::quiet_nan(), 1.0) == 1.0);
+static_assert(ca::math::lerp(10.0, 20.0, 0.25) == 12.5 && ca::math::remap(5.0, 0.0, 10.0, 100.0, 200.0) == 150.0);
+static_assert(ca::math::isclose(0.1 + 0.2, 0.3) && ca::math::degrees(ca::math::pi<double>) == 180.0);
+
+auto main(void) -> int {
+	if (ca::math::wrap(-90.0, 0.0, 360.0) != 270.0 || ca::math::fract(-0.25) != 0.75)
+		return 1;
+	return ca::math::nextup(1.0) == 1.0 + ca::limits<double>::epsilon() ? 0 : 2;
+}
 ```
 
 Special operands follow C23 Annex F: `pow(x, 0)` is 1 even for a NaN x, `atan2(+0, -0)` is pi, `sinpi(-3)` is -0, `tanpi(0.5)` is +inf. Exact results come out exact, in every rounding mode: `exp10(23)` is the double nearest 10^23, `pow(9, 0.5)` is 3, `cbrt(-27)` is -3, `hypot(3, 4)` is 5, `log10(1000)` is 3.
@@ -1982,6 +2019,18 @@ The least integer not below x.
 
 (1 + x)^n, n an integer, x >= -1. Correctly rounded in the current rounding mode.
 
+## `math/copysign.hpp`
+
+### function `copysign`
+
+```c++
+template <typename T>
+requires ca::is_floating_point<T>
+[[nodiscard]] constexpr auto copysign(const T x, const T y) noexcept -> T;
+```
+
+The magnitude of x with the sign bit of y, zeros and NaNs included.
+
 ## `math/cos.hpp`
 
 ### function `cos`
@@ -2011,6 +2060,30 @@ The hyperbolic cosine. Correctly rounded in the current rounding mode.
 ```
 
 cos(pi x). Correctly rounded in the current rounding mode.
+
+## `math/degrees.hpp`
+
+### function `degrees`
+
+```c++
+template <typename T>
+requires ca::is_floating_point<T>
+[[nodiscard]] constexpr auto degrees(const T radians) noexcept -> T;
+```
+
+An angle in radians, in degrees.
+
+## `math/e.hpp`
+
+### variable `e`
+
+```c++
+template <typename T>
+requires ca::is_floating_point<T>
+inline constexpr T e = static_cast<T>(2.718281828459045235360287471352662498L);
+```
+
+The base of the natural logarithm. Rounded to T.
 
 ## `math/erf.hpp`
 
@@ -2092,6 +2165,18 @@ e^x. Correctly rounded in the current rounding mode.
 
 e^x - 1, exact to the last bit near 0 too. Correctly rounded in the current rounding mode.
 
+## `math/fabs.hpp`
+
+### function `fabs`
+
+```c++
+template <typename T>
+requires ca::is_floating_point<T>
+[[nodiscard]] constexpr auto fabs(const T x) noexcept -> T;
+```
+
+The magnitude of x: its sign bit cleared, that of a NaN too.
+
 ## `math/fdim.hpp`
 
 ### function `fdim`
@@ -2132,6 +2217,30 @@ x y + z rounded once: the FMA instruction when the processor has one, exact inte
 
 The larger of x and y; NaN only when both are.
 
+## `math/fmaximum.hpp`
+
+### function `fmaximum`
+
+```c++
+template <typename T>
+requires ca::is_floating_point<T>
+[[nodiscard]] constexpr auto fmaximum(const T x, const T y) noexcept -> T;
+```
+
+The greater of x and y as IEEE 754-2019 orders them: NaN when either is, +0 above -0. fmax skips a NaN instead.
+
+## `math/fmaximum_num.hpp`
+
+### function `fmaximum_num`
+
+```c++
+template <typename T>
+requires ca::is_floating_point<T>
+[[nodiscard]] constexpr auto fmaximum_num(const T x, const T y) noexcept -> T;
+```
+
+The greater of x and y, a NaN giving way to a number: NaN only when both are; +0 above -0.
+
 ## `math/fmin.hpp`
 
 ### function `fmin`
@@ -2141,6 +2250,30 @@ The larger of x and y; NaN only when both are.
 ```
 
 The smaller of x and y; NaN only when both are.
+
+## `math/fminimum.hpp`
+
+### function `fminimum`
+
+```c++
+template <typename T>
+requires ca::is_floating_point<T>
+[[nodiscard]] constexpr auto fminimum(const T x, const T y) noexcept -> T;
+```
+
+The lesser of x and y as IEEE 754-2019 orders them: NaN when either is, -0 below +0. fmin skips a NaN instead.
+
+## `math/fminimum_num.hpp`
+
+### function `fminimum_num`
+
+```c++
+template <typename T>
+requires ca::is_floating_point<T>
+[[nodiscard]] constexpr auto fminimum_num(const T x, const T y) noexcept -> T;
+```
+
+The lesser of x and y, a NaN giving way to a number: NaN only when both are; -0 below +0.
 
 ## `math/fmod.hpp`
 
@@ -2174,6 +2307,18 @@ requires ca::is_floating_point<T>
 
 The category of x: NaN, infinite, zero, subnormal or normal.
 
+## `math/fract.hpp`
+
+### function `fract`
+
+```c++
+template <typename T>
+requires ca::is_floating_point<T>
+[[nodiscard]] inline auto fract(const T x) noexcept -> T;
+```
+
+x - floor(x), always in [0, 1): what rounds up to 1 (a tiny negative x) is the number below it. NaN for infinities.
+
 ## `math/frexp.hpp`
 
 ### function `frexp`
@@ -2203,6 +2348,30 @@ sqrt(x^2 + y^2), without overflow or underflow on the way. Correctly rounded in 
 ```
 
 The exponent of x as an int; INT_MIN at 0 and NaN, INT_MAX at the infinities.
+
+## `math/inverse_lerp.hpp`
+
+### function `inverse_lerp`
+
+```c++
+template <typename T>
+requires ca::is_floating_point<T>
+[[nodiscard]] constexpr auto inverse_lerp(const T a, const T b, const T x) noexcept -> T;
+```
+
+Where x lies between a and b: 0 at a, 1 at b, the t for which lerp(a, b, t) is x. Not finite when a == b.
+
+## `math/isclose.hpp`
+
+### function `isclose`
+
+```c++
+template <typename T>
+requires ca::is_floating_point<T>
+[[nodiscard]] constexpr auto isclose(const T a, const T b, const T relative = static_cast<T>(sizeof(T) == 4U ? 1e-5L : 1e-9L), const T absolute = T{0}) noexcept -> bool;
+```
+
+Whether a and b differ by at most relative times the larger magnitude, or by at most absolute: Python's math.isclose. Nothing but 0 is close to 0 while absolute is 0; infinities are close to themselves only, a NaN to nothing. relative is 1e-9 by default, 1e-5 for float.
 
 ## `math/isfinite.hpp`
 
@@ -2370,6 +2539,18 @@ True when x is +0 or -0.
 
 x 2^n, rounded once (only a subnormal result rounds).
 
+## `math/lerp.hpp`
+
+### function `lerp`
+
+```c++
+template <typename T>
+requires ca::is_floating_point<T>
+[[nodiscard]] constexpr auto lerp(const T a, const T b, const T t) noexcept -> T;
+```
+
+a + t (b - a): a at t = 0, b at t = 1, both exactly, and beyond them for t outside [0, 1]. Never decreasing in t when a < b, constant when a == b, as std::lerp.
+
 ## `math/lgamma.hpp`
 
 ### function `lgamma`
@@ -2379,6 +2560,30 @@ x 2^n, rounded once (only a subnormal result rounds).
 ```
 
 ln |gamma x|, +inf at the poles (0 and the negative integers); with sign, the sign of gamma x too (1 at the poles, as -1 at -0). Correctly rounded in the current rounding mode.
+
+## `math/ln10.hpp`
+
+### variable `ln10`
+
+```c++
+template <typename T>
+requires ca::is_floating_point<T>
+inline constexpr T ln10 = static_cast<T>(2.302585092994045684017991454684364208L);
+```
+
+The natural logarithm of 10. Rounded to T.
+
+## `math/ln2.hpp`
+
+### variable `ln2`
+
+```c++
+template <typename T>
+requires ca::is_floating_point<T>
+inline constexpr T ln2 = static_cast<T>(0.693147180559945309417232121458176568L);
+```
+
+The natural logarithm of 2. Rounded to T.
 
 ## `math/log.hpp`
 
@@ -2500,6 +2705,42 @@ The integer x rounds to in the current rounding mode, the floating-point flags u
 
 The neighbor of x toward y; y when they are equal.
 
+## `math/nextdown.hpp`
+
+### function `nextdown`
+
+```c++
+template <typename T>
+requires ca::is_floating_point<T>
+[[nodiscard]] inline auto nextdown(const T x) noexcept -> T;
+```
+
+The greatest value below x; +0 below the smallest positive number, -inf at -inf.
+
+## `math/nextup.hpp`
+
+### function `nextup`
+
+```c++
+template <typename T>
+requires ca::is_floating_point<T>
+[[nodiscard]] inline auto nextup(const T x) noexcept -> T;
+```
+
+The least value above x; -0 above the largest negative number, +inf at +inf.
+
+## `math/pi.hpp`
+
+### variable `pi`
+
+```c++
+template <typename T>
+requires ca::is_floating_point<T>
+inline constexpr T pi = static_cast<T>(3.141592653589793238462643383279502884L);
+```
+
+The circumference of a circle over its diameter. Rounded to T.
+
 ## `math/pow.hpp`
 
 ### function `pow`
@@ -2530,6 +2771,18 @@ x^n, n an integer. Correctly rounded in the current rounding mode.
 
 e^(y ln x): x^y for x >= 0 only, NaN otherwise. Correctly rounded in the current rounding mode.
 
+## `math/radians.hpp`
+
+### function `radians`
+
+```c++
+template <typename T>
+requires ca::is_floating_point<T>
+[[nodiscard]] constexpr auto radians(const T degrees) noexcept -> T;
+```
+
+An angle in degrees, in radians.
+
 ## `math/remainder.hpp`
 
 ### function `remainder`
@@ -2539,6 +2792,18 @@ e^(y ln x): x^y for x >= 0 only, NaN otherwise. Correctly rounded in the current
 ```
 
 x - n y, n the quotient x / y rounded to the nearest integer, ties to even: exact. NaN for y zero or x infinite.
+
+## `math/remap.hpp`
+
+### function `remap`
+
+```c++
+template <typename T>
+requires ca::is_floating_point<T>
+[[nodiscard]] constexpr auto remap(const T x, const T a, const T b, const T c, const T d) noexcept -> T;
+```
+
+x carried from the range [a, b] to [c, d]: c at a, d at b, not clamped.
 
 ## `math/remquo.hpp`
 
@@ -2620,6 +2885,18 @@ x 2^n, n a long, as ldexp.
 
 x 2^n, as ldexp.
 
+## `math/sign.hpp`
+
+### function `sign`
+
+```c++
+template <typename T>
+requires ca::is_floating_point<T>
+[[nodiscard]] constexpr auto sign(const T x) noexcept -> T;
+```
+
+-1, 0 or 1 as x is negative, zero or positive; a zero keeps its sign and a NaN stays one.
+
 ## `math/signbit.hpp`
 
 ### function `signbit`
@@ -2662,6 +2939,18 @@ The hyperbolic sine. Correctly rounded in the current rounding mode.
 
 sin(pi x): x in half-turns, exact at the multiples of 1/2. Correctly rounded in the current rounding mode.
 
+## `math/smoothstep.hpp`
+
+### function `smoothstep`
+
+```c++
+template <typename T>
+requires ca::is_floating_point<T>
+[[nodiscard]] constexpr auto smoothstep(const T a, const T b, const T x) noexcept -> T;
+```
+
+0 below a, 1 above b, 3 t^2 - 2 t^3 between, flat at both ends.
+
 ## `math/sqrt.hpp`
 
 ### function `sqrt`
@@ -2671,6 +2960,18 @@ sin(pi x): x in half-turns, exact at the multiples of 1/2. Correctly rounded in 
 ```
 
 The square root, correctly rounded; NaN below zero, -0 at -0.
+
+## `math/sqrt2.hpp`
+
+### variable `sqrt2`
+
+```c++
+template <typename T>
+requires ca::is_floating_point<T>
+inline constexpr T sqrt2 = static_cast<T>(1.414213562373095048801688724209698079L);
+```
+
+The square root of 2. Rounded to T.
 
 ## `math/tan.hpp`
 
@@ -2702,6 +3003,18 @@ The hyperbolic tangent. Correctly rounded in the current rounding mode.
 
 tan(pi x); +-inf at the odd multiples of 1/2. Correctly rounded in the current rounding mode.
 
+## `math/tau.hpp`
+
+### variable `tau`
+
+```c++
+template <typename T>
+requires ca::is_floating_point<T>
+inline constexpr T tau = static_cast<T>(6.283185307179586476925286766559005768L);
+```
+
+One turn in radians, 2 pi. Rounded to T.
+
 ## `math/tgamma.hpp`
 
 ### function `tgamma`
@@ -2721,6 +3034,18 @@ The gamma function, (x - 1)! at the positive integers (exact while representable
 ```
 
 x without its fraction: the integer toward zero.
+
+## `math/wrap.hpp`
+
+### function `wrap`
+
+```c++
+template <typename T>
+requires ca::is_floating_point<T>
+[[nodiscard]] inline auto wrap(const T x, const T low, const T high) noexcept -> T;
+```
+
+x moved by whole widths of [low, high) into it: wrap(angle, -pi, pi), wrap(-1, 0, 360) is 359. NaN when x is infinite or the range empty.
 
 ## `math/impl/`
 
@@ -4692,7 +5017,7 @@ static_assert([] {
 }());
 ```
 
-`align_up(value, alignment)` rounds value up to a multiple of a power of two, in place, and returns true on overflow, leaving value unchanged. `ca::min` and `ca::max` return a reference to the lesser or greater argument, the first when they are equal; both arguments have the same type, so `ca::min(n, 4U)` needs n to be unsigned.
+`align_up(value, alignment)` rounds value up to a multiple of a power of two, in place, and returns true on overflow, leaving value unchanged. `ca::min` and `ca::max` return a reference to the lesser or greater argument, the first when they are equal; both arguments have the same type, so `ca::min(n, 4U)` needs n to be unsigned. `ca::clamp(x, low, high)` brings x into a range, by reference too.
 
 ```c++
 #include "ca/integers.hpp"
@@ -4704,6 +5029,7 @@ static_assert([] {
 }());
 
 static_assert(ca::max(3, 7) == 7 && ca::min(ca::usz{3U}, ca::usz{7U}) == 3U);
+static_assert(ca::clamp(12, 0, 9) == 9 && ca::clamp(4, 0, 9) == 4);
 ```
 
 ## `numeric/add_overflow.hpp`
@@ -4727,6 +5053,17 @@ out = a + b + cs...; true on overflow (out then holds the wrapped value).
 ```
 
 Rounds value up to a multiple of alignment, a power of two. True on overflow, value then unchanged.
+
+## `numeric/clamp.hpp`
+
+### function `clamp`
+
+```c++
+template <typename T>
+[[nodiscard]] constexpr auto clamp(const T& x, const T& low, const T& high) noexcept -> const T&;
+```
+
+x brought into [low, high]: low when less, high when greater, else x (a NaN stays). A reference to one of the three, as min and max; low is not above high.
 
 ## `numeric/max.hpp`
 
