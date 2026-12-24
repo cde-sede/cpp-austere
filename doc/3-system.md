@@ -40,6 +40,17 @@ auto main(void) -> int {
 
 The wrappers are deliberately thin: they own nothing, so a descriptor from `sys::open` must be closed with `sys::close`. The owning types built on them are in layer 6: `fs::descriptor`, `io::writer`, `io::reader`.
 
+### Windows
+
+`make CXX=x86_64-w64-mingw32-g++` builds the library for Windows 8 and later; programs link `-lsynchronization`. Files, anonymous memory, futexes, thread keys, clocks and entropy go straight to the Windows API. What has no Windows version is not in the library, so a program using it does not link: sockets, processes, signals, terminals, pipes, directory listing, file mappings, the environment, local time, `ca::dl` and `io::reactor`.
+
+- Paths are UTF-8, at most 4095 UTF-16 units once converted; one that is not valid UTF-8 fails with `errc::invalid_argument`.
+- Bytes are never translated: no `\r\n`, no end-of-file character, on standard descriptors too.
+- `open` applies only the owner's write bit of mode (the read-only attribute) and `mkdir` ignores it; `file_status` makes up its permissions, and its user and group are 0.
+- Files are opened shared, deletion included. The options directory, nofollow, sync and nonblock are not `SUPPORTED`.
+- A mapping can be unmapped in parts, but its address range is reusable only once every part is. `mremap` shrinks in place and never grows.
+- `sys::thread`, `syscall::auxiliary` and backtraces are absent at run time: `errc::not_supported`, empty and empty.
+
 ## `elf/`
 
 The ELF64 format, in `ca::elf`: the structures and constants of `<elf.h>` without including it, and two views that read them safely. Everything in ca that reads ELF goes through here: the vDSO lookup (`syscall::vdso_symbol`), the runtime's self-relocation and TLS setup, the executable range of a backtrace, and the symbolizer's sections. It is also the base of the dynamic loader.
@@ -823,6 +834,16 @@ Reads libc's errno, records it as the last error and returns it. Only for the li
 ```
 
 The calling thread's last system error: ca's own errno, set by every failing ca::syscall call and libc fallback, never by libc itself. A plain thread-local access, no call.
+
+## `error/impl/windows_error.hpp`
+
+### function `impl::windows_error`
+
+```c++
+[[nodiscard]] auto windows_error(void) noexcept -> ca::error;
+```
+
+GetLastError() as an errc code, recorded as the last error: errc::io_error when no code fits. Windows only.
 
 ## `file/`
 
@@ -1663,7 +1684,35 @@ class directory_stream final;
 
 On linux x86-64, without libc: the directory's descriptor and a buffer of raw entries (struct linux_dirent64) that getdents64 fills, [_at, _end) not yet returned. The stream is one anonymous mapping of SIZE bytes.
 
+## `file/impl/handle_of.hpp`
+
+### function `impl::handle_of`
+
+```c++
+[[nodiscard]] auto handle_of(int fd) noexcept -> ca::result<void*>;
+```
+
+The Windows handle behind fd, still owned by it; errc::bad_descriptor when fd is not open. Windows only.
+
 ## `file/impl/status_of.hpp`
+
+## `file/impl/status_of_handle.hpp`
+
+### function `impl::status_of_handle`
+
+```c++
+[[nodiscard]] auto status_of_handle(void* handle) noexcept -> ca::result<ca::sys::file_status>;
+```
+
+What Windows reports about an open handle. Permissions are 0777 for a directory, 0444 for a read-only file, else 0666; user and group are 0. Windows only.
+
+### function `impl::status_of_path`
+
+```c++
+[[nodiscard]] auto status_of_path(const char* path, bool follow) noexcept -> ca::result<ca::sys::file_status>;
+```
+
+The same for the file at path; follow: the target of a symlink, not the link. Windows only.
 
 ## `file/impl/temporary_name.hpp`
 
@@ -1690,6 +1739,16 @@ The "XXXXXX" ending pattern, which must have one (errc::invalid_argument otherwi
 ```
 
 Writes 6 random characters of [A-Za-z0-9] at suffix (kernel entropy).
+
+## `file/impl/wide_path.hpp`
+
+### function `impl::wide_path`
+
+```c++
+[[nodiscard]] auto wide_path(const char* path, wchar_t (&into)[WIDE_PATH_CAPACITY]) noexcept -> ca::result<void>;
+```
+
+Writes path, UTF-8, into into as NUL-terminated UTF-16. errc::invalid_argument when it is not valid UTF-8, errc::name_too_long when it does not fit. Windows only.
 
 ## `fs/`
 
@@ -2044,15 +2103,19 @@ A new epoll descriptor (epoll_create1), watching nothing yet. flags: 0 or the OP
 
 ## `io/epoll_event.hpp`
 
-### class `epoll_event`
+### function `ca_architecture`
 
 ```c++
-class [[gnu::packed]] epoll_event final;
+        class
+#if ca_architecture(x86_64)
+        [[gnu::packed]]
+#endif
+        epoll_event final;
 ```
 
 What an epoll registration asks for (sys::epoll_events) and the word it hands back with each report (data: an index, a pointer as an integer). Same layout as struct epoll_event, packed on x86-64 as the kernel has it, so arrays pass to the kernel uncopied.
 
-### function `epoll_event::epoll_event::events`
+### function `events`
 
 ```c++
 [[nodiscard]] constexpr auto events(void) const noexcept -> ca::u32;
@@ -2060,7 +2123,7 @@ What an epoll registration asks for (sys::epoll_events) and the word it hands ba
 
 Events requested, or reported once epoll_wait filled it.
 
-### function `epoll_event::epoll_event::has`
+### function `has`
 
 ```c++
 [[nodiscard]] constexpr auto has(const ca::u32 events) const noexcept -> bool;
@@ -2583,7 +2646,7 @@ Names of the running system.
 
 ## `math/`
 
-The functions of libm whose result IEEE 754 fixes to the bit, for programs linked without libm: libca_runtime's `fmod`, `remainder`, `remquo`, `sqrt`, `floor`, `ceil`, `trunc`, `round`, `roundeven`, `rint`, `nearbyint`, `lrint`, `lround`, `fmin`, `fmax`, `fdim`, `fma`, `ldexp`, `scalbn`, `frexp`, `modf`, `logb`, `ilogb` and `nextafter` (each also with the f and l suffixes; fma not for long double), what compilers lower `__builtin_fmod` and the others to. They are `sys::impl` templates (Linux x86-64), not an interface of their own: a program calls the builtins. The computation is 1-primitives/math's (impl/exact.hpp, also `ca::math::floor` and the others); impl/exact_math.hpp adds errno.
+The functions of libm whose result IEEE 754 fixes to the bit, for programs linked without libm: libca_runtime's `fmod`, `remainder`, `remquo`, `sqrt`, `floor`, `ceil`, `trunc`, `round`, `roundeven`, `rint`, `nearbyint`, `lrint`, `lround`, `fmin`, `fmax`, `fdim`, `fma`, `ldexp`, `scalbn`, `frexp`, `modf`, `logb`, `ilogb` and `nextafter` (each also with the f and l suffixes; fma not for long double), what compilers lower `__builtin_fmod` and the others to. They are `sys::impl` templates (Linux and Windows x86-64), not an interface of their own: a program calls the builtins. The computation is 1-primitives/math's (impl/exact.hpp, also `ca::math::floor` and the others); impl/exact_math.hpp adds errno.
 
 | How | Functions |
 |---|---|
@@ -2604,7 +2667,7 @@ errno for 1-primitives/math. math_status.hpp maps a function's status to ca's la
 
 ## `math/impl/exact_math.hpp`
 
-The exact functions of libm with errno: 1-primitives/math's (impl/exact.hpp), the status of those that can fail set as errno (ca's last error) as glibc's wrappers set it. What libca_runtime's fmod, floor, sqrt, ... are (src/runtime/math.cpp). Linux x86-64 only, and absent from an integer-only build (no SSE2).
+The exact functions of libm with errno: 1-primitives/math's (impl/exact.hpp), the status of those that can fail set as errno (ca's last error) as glibc's wrappers set it. What libca_runtime's fmod, floor, sqrt, ... are (src/runtime/math.cpp). Linux and Windows x86-64 only, and absent from an integer-only build (no SSE2).
 
 ### function `fmod`
 
@@ -3051,7 +3114,7 @@ Sets the protection (sys::protection bits) of the pages of region, page-aligned.
 [[nodiscard]] auto mremap(ca::span<ca::byte> mapping, ca::usz size, ca::sys::remapping remapping) noexcept -> ca::result<ca::span<ca::byte>>;
 ```
 
-Resizes page-aligned mapping to size bytes, keeping its pages: a move relocates them without copying. Returns the resized mapping; on failure it is untouched. Linux only, errc::not_supported elsewhere.
+Resizes page-aligned mapping to size bytes, keeping its pages: a move relocates them without copying. Returns the resized mapping; on failure it is untouched. Linux only; Windows shrinks, and the rest is errc::not_supported.
 
 ## `memory/msync.hpp`
 
@@ -3157,6 +3220,16 @@ enum class sharing;
 
 Whether writes to a file mapping reach the file and other mappings (shared), or stay in private copies of the pages written (copy_on_write).
 
+## `memory/impl/page_protection.hpp`
+
+### function `impl::page_protection`
+
+```c++
+[[nodiscard]] auto page_protection(int protection) noexcept -> ca::u32;
+```
+
+The PAGE_* constant for sys::protection bits; write implies read. Windows only.
+
 ## `net/`
 
 IPv4 sockets, TCP streams and UDP datagrams, and Unix stream sockets, on raw syscalls on Linux x86-64 and libc elsewhere. Sockets are plain descriptors, closed with `sys::close`; `read`, `write_all`, `poll`, `epoll_*` and the layer 6 readers, writers and reactor work on them as on any descriptor.
@@ -3176,6 +3249,7 @@ IPv4 sockets, TCP streams and UDP datagrams, and Unix stream sockets, on raw sys
 | `sys::socket_error(fd)` | takes the socket's pending error (SO_ERROR): how a nonblocking connect ended |
 | `sys::set_socket_option(fd, option, on)` | `socket_option::reuse_address`, `reuse_port`, `keep_alive`, `no_delay` |
 | `sys::shutdown(fd, side)` | ends `shutdown_side::read`, `write` (the peer reads end of stream) or `both` |
+| `sys::send(fd, bytes)` | `write` to a connected socket, but a peer that is gone is `broken_pipe`, never a SIGPIPE |
 | `sys::send_to(fd, bytes, endpoint)` | sends one datagram |
 | `sys::receive_from(fd, buffer)` | receives one datagram, as a `datagram` (`size`, `truncated`, `from`) |
 
@@ -3385,6 +3459,16 @@ The endpoint connected socket fd talks to (getpeername). errc::not_connected whe
 ```
 
 Receives one datagram into buffer: its size (cut to the buffer), whether it was cut and its sender. A socket that is not IPv4 fails with errc::address_family_not_supported; a nonblocking socket with nothing queued fails with errc::try_again; interrupted calls are restarted.
+
+## `net/send.hpp`
+
+### function `send`
+
+```c++
+[[nodiscard]] auto send(int fd, ca::span<const ca::byte> bytes) noexcept -> ca::result<ca::usz>;
+```
+
+Writes up to all of bytes to connected socket fd; returns how many. What write does, except that a peer that is gone is errc::broken_pipe and never a SIGPIPE. A nonblocking socket whose buffer is full fails with errc::try_again; interrupted calls are restarted.
 
 ## `net/send_to.hpp`
 
@@ -8168,7 +8252,7 @@ Threads, futexes, yield, and per-thread slots with an exit callback.
 
 `sys::thread::make(entry, argument)` starts a thread on raw clone: one mapping holds a guard page, its stack, a control block and its own TLS area. When entry returns the thread runs its `thread_local` destructors and key destructors, then leaves. `join()` waits for that and unmaps; `cleanup()` does the same and also accepts a thread already joined. Results travel through argument. It works only in programs started by libca_runtime: in a program started by libc, libc owns `%fs`, and make fails with `errc::not_supported`.
 
-`sys::futex_wait(word, expected)` sleeps while a `ca::atomic<u32>` holds expected, until a `sys::futex_wake(word, count)`; `futex_wait_until(word, expected, deadline)` gives up with `errc::timed_out` at a monotonic deadline. Either may return early, so callers loop on the word. Words are process-private. Linux only; elsewhere a wait yields once, which keeps every loop correct but spinning. The primitives built on them are in `sync/`. `sys::yield()` gives the CPU to another runnable thread.
+`sys::futex_wait(word, expected)` sleeps while a `ca::atomic<u32>` holds expected, until a `sys::futex_wake(word, count)`; `futex_wait_until(word, expected, deadline)` gives up with `errc::timed_out` at a monotonic deadline. Either may return early, so callers loop on the word. Words are process-private. Linux and Windows; elsewhere a wait yields once, which keeps every loop correct but spinning. The primitives built on them are in `sync/`. `sys::yield()` gives the CPU to another runnable thread.
 
 The slots are the POSIX thread-specific keys, reduced to what C++ `thread_local` cannot do.
 
@@ -8223,7 +8307,7 @@ When a thread key's exit callback runs, among those of the exiting thread: every
 auto futex_wait(const ca::atomic<ca::u32>& word, ca::u32 expected) noexcept -> void;
 ```
 
-Sleeps while word holds expected, until a futex_wake on it. Returns at once when it holds something else, and may return early (a signal, a stale wake): callers read word again in a loop. Process-private words only. Outside linux it yields once instead.
+Sleeps while word holds expected, until a futex_wake on it. Returns at once when it holds something else, and may return early (a signal, a stale wake): callers read word again in a loop. Process-private words only. Outside linux and windows it yields once instead.
 
 ### function `futex_wait`
 

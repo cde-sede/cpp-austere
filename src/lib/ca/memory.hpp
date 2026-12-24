@@ -18,6 +18,7 @@
 #include "1-primitives/memory/relocate_overlapping_n.hpp"
 #include "1-primitives/memory/string_length.hpp"
 #include "1-primitives/memory/thread_pointer.hpp"
+#include "1-primitives/memory/wipe_bytes.hpp"
 #include "3-system/memory/madvise.hpp"
 #include "3-system/memory/mmap_anonymous.hpp"
 #include "3-system/memory/mmap_anonymous_fixed.hpp"

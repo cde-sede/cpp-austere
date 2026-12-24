@@ -6,7 +6,7 @@ ca is a C++ library written without the standard library, without exceptions and
 
 ### Layers
 
-The library is built in six ordered layers. A layer depends only on the layers below it, which the include paths make visible (`#include "3-system/file/open.hpp"`), and each layer page of this reference opens with what its layer is for.
+The library is built in seven ordered layers. A layer depends only on the layers below it, which the include paths make visible (`#include "3-system/file/open.hpp"`), and each layer page of this reference opens with what its layer is for.
 
 | Layer | Contents |
 |---|---|
@@ -16,6 +16,7 @@ The library is built in six ordered layers. A layer depends only on the layers b
 | 4-lifecycle | creation and destruction: allocators, arena, heap, `make`, `unique`, contexts |
 | 5-collections | containers, strings, maps, lists, paths, formatting, in-memory I/O, reports |
 | 6-resources | descriptors, buffered I/O, stdout and stderr, `print` |
+| 7-services | protocol servers on a reactor: `http::serve`, `http::server` |
 
 Programs include the facade instead of the layer paths: `#include "ca/print.hpp"`, or `"ca/all.hpp"` for everything.
 
@@ -73,26 +74,31 @@ c++ -std=c++2c -nostdinc++ -fno-exceptions -fno-rtti -I src/lib prog.cpp -nostdl
 
 | Layer | Headers | Documented entities |
 |---|---|---|
-| [1-primitives](1-primitives.md) | 360 | 216/216 |
+| [1-primitives](1-primitives.md) | 370 | 218/218 |
 | [2-vocabulary](2-vocabulary.md) | 67 | 20/20 |
-| [3-system](3-system.md) | 277 | 5/5 |
+| [3-system](3-system.md) | 283 | 5/5 |
 | [4-lifecycle](4-lifecycle.md) | 46 | 69/69 |
-| [5-collections](5-collections.md) | 95 | 47/47 |
-| [6-resources](6-resources.md) | 36 | 4/4 |
-| [ca](ca.md) | 148 | 0/0 |
+| [5-collections](5-collections.md) | 146 | 47/47 |
+| [6-resources](6-resources.md) | 38 | 4/4 |
+| [7-services](7-services.md) | 16 | 0/0 |
+| [ca](ca.md) | 185 | 0/0 |
 
 ## [1-primitives](1-primitives.md)
 
 Layer 1: what the language and the compiler give, wrapped once.
 
 - [`limits.hpp`](1-primitives.md#limitshpp) - Range of an arithmetic type: min, max, lowest.
-- [`atomic/atomic.hpp`](1-primitives.md#atomicatomichpp) - Lock-free atomic integer or pointer.
-- [`atomic/atomic_flag.hpp`](1-primitives.md#atomicatomicflaghpp) - One byte set and cleared atomically, clear at first: a spin lock's word, a latch taken once.
-- [`atomic/atomic_ref.hpp`](1-primitives.md#atomicatomicrefhpp) - Atomic operations on an integer or pointer held elsewhere: memory laid out by someone else (an AB...
+- [`atomic/atomic.hpp`](1-primitives.md#atomicatomichpp) - Lock-free atomic value: an integer, pointer, enum or float, or a trivially copyable type without...
+- [`atomic/atomic_ref.hpp`](1-primitives.md#atomicatomicrefhpp) - Atomic operations on a value held elsewhere, of the types ca::atomic holds: memory laid out by so...
 - [`atomic/atomic_signal_fence.hpp`](1-primitives.md#atomicatomicsignalfencehpp) - Compiler fence between a thread and its signal handlers, order M.
 - [`atomic/atomic_thread_fence.hpp`](1-primitives.md#atomicatomicthreadfencehpp) - Memory fence between threads, order M.
 - [`atomic/memory_order.hpp`](1-primitives.md#atomicmemoryorderhpp) - Orderings of the __atomic builtins.
 - [`atomic/spin_pause.hpp`](1-primitives.md#atomicspinpausehpp) - Tells the CPU the thread is spinning on a value another thread will change: pause on x86-64, yiel...
+- [`atomic/impl/atomic_compare_exchange.hpp`](1-primitives.md#atomicimplatomiccompareexchangehpp)
+- [`atomic/impl/atomic_exchange.hpp`](1-primitives.md#atomicimplatomicexchangehpp)
+- [`atomic/impl/atomic_load.hpp`](1-primitives.md#atomicimplatomicloadhpp)
+- [`atomic/impl/atomic_store.hpp`](1-primitives.md#atomicimplatomicstorehpp)
+- [`atomic/impl/is_atomic_value.hpp`](1-primitives.md#atomicimplisatomicvaluehpp)
 - [`bit/bit_cast.hpp`](1-primitives.md#bitbitcasthpp) - Object representation of from, as a To.
 - [`bit/bit_ceil.hpp`](1-primitives.md#bitbitceilhpp) - Smallest power of two not below value; undefined when not representable.
 - [`bit/bit_floor.hpp`](1-primitives.md#bitbitfloorhpp) - Largest power of two not above value; 0 for 0.
@@ -116,7 +122,7 @@ Layer 1: what the language and the compiler give, wrapped once.
 - [`config/compiler.hpp`](1-primitives.md#configcompilerhpp) - 1 if the compiler is `name` (`clang`, `gcc`), else 0.
 - [`config/debug.hpp`](1-primitives.md#configdebughpp) - `ca_debug`: 1 unless NDEBUG is defined; define it to 0 or 1 to override.
 - [`config/has_builtin.hpp`](1-primitives.md#confighasbuiltinhpp) - `ca_has_builtin(x)`: `__has_builtin(x)`, or 0 where unsupported.
-- [`config/platform.hpp`](1-primitives.md#configplatformhpp) - 1 if the target OS is `os` (`linux`, `macos`), else 0.
+- [`config/platform.hpp`](1-primitives.md#configplatformhpp) - 1 if the target OS is `os` (`linux`, `macos`, `windows`), else 0.
 - [`config/sanitizer.hpp`](1-primitives.md#configsanitizerhpp) - 1 if the code is built with the sanitizer `name` (`address`: -fsanitize=address), else 0.
 - [`coroutine/coroutine_handle.hpp`](1-primitives.md#coroutinecoroutinehandlehpp) - std::coroutine_handle\<P>: a suspended coroutine, to resume, test or destroy; coroutine_handle<> f...
 - [`coroutine/coroutine_traits.hpp`](1-primitives.md#coroutinecoroutinetraitshpp) - std::coroutine_traits<R, Args...>: promise_type, the promise of a coroutine returning R, R::promi...
@@ -135,11 +141,16 @@ Layer 1: what the language and the compiler give, wrapped once.
 - [`debug/trap.hpp`](1-primitives.md#debugtraphpp) - Leaves for the innermost context that takes it (ca::context_manager, ca::with), which fails with...
 - [`debug/unreachable.hpp`](1-primitives.md#debugunreachablehpp) - Marks a point as unreachable; reaching it is undefined.
 - [`debug/verdict.hpp`](1-primitives.md#debugverdicthpp) - What a context's handles answers for a trap, while every frame is still alive: pass it to an oute...
+- [`floats/f128.hpp`](1-primitives.md#floatsf128hpp) - IEEE 754 binary128, where the compiler has __float128 (ca_target_feature(f128)).
+- [`floats/f16.hpp`](1-primitives.md#floatsf16hpp) - IEEE 754 binary16, where the compiler has _Float16 (ca_target_feature(f16)): for storage and exch...
 - [`floats/f32.hpp`](1-primitives.md#floatsf32hpp) - IEEE 754 binary32; fails to compile otherwise.
 - [`floats/f64.hpp`](1-primitives.md#floatsf64hpp) - IEEE 754 binary64; fails to compile otherwise.
 - [`floats/impl/exact_decimal.hpp`](1-primitives.md#floatsimplexactdecimalhpp)
+- [`floats/impl/extended_limits.hpp`](1-primitives.md#floatsimplextendedlimitshpp)
+- [`floats/impl/is_float_format.hpp`](1-primitives.md#floatsimplisfloatformathpp)
 - [`floats/impl/power5_tables.hpp`](1-primitives.md#floatsimplpower5tableshpp)
 - [`floats/impl/shortest_decimal.hpp`](1-primitives.md#floatsimplshortestdecimalhpp)
+- [`floats/impl/signaling_long_double.hpp`](1-primitives.md#floatsimplsignalinglongdoublehpp)
 - [`hash/hash_bytes.hpp`](1-primitives.md#hashhashbyteshpp) - Hash of size bytes at data, from seed: wyhash (final 4).
 - [`hash/hash_word.hpp`](1-primitives.md#hashhashwordhpp) - Hash of a 64-bit value: one 64x64->128 multiply, every output bit depending on every input bit.
 - [`hash/impl/hash_multiply.hpp`](1-primitives.md#hashimplhashmultiplyhpp)
@@ -274,6 +285,7 @@ Layer 1: what the language and the compiler give, wrapped once.
 - [`memory/relocate_overlapping_n.hpp`](1-primitives.md#memoryrelocateoverlappingnhpp) - relocate_n within one array: the ranges may overlap.
 - [`memory/string_length.hpp`](1-primitives.md#memorystringlengthhpp) - Length in code units of a NUL-terminated string, NUL excluded.
 - [`memory/thread_pointer.hpp`](1-primitives.md#memorythreadpointerhpp)
+- [`memory/wipe_bytes.hpp`](1-primitives.md#memorywipebyteshpp) - Zeroes count bytes at data for good: unlike fill_bytes, never dropped as a store nothing reads.
 - [`memory/impl/compare_bytes.hpp`](1-primitives.md#memoryimplcomparebyteshpp) - Signature of a compare_bytes variant (memcmp: negative, 0 or positive, bytes as unsigned) and of...
 - [`memory/impl/cpu_features.hpp`](1-primitives.md#memoryimplcpufeatureshpp)
 - [`memory/impl/fill_bytes.hpp`](1-primitives.md#memoryimplfillbyteshpp) - Signature of a fill_bytes variant: memset semantics, count 0 accepts any pointer; returns `to`, s...
@@ -541,6 +553,7 @@ Layer 3: the boundary with the operating system.
 - [`error/error_message.hpp`](3-system.md#errorerrormessagehpp) - The system's text for an errno error, untranslated ("No such file or directory"); "Unknown error"...
 - [`error/error_name.hpp`](3-system.md#errorerrornamehpp) - The name of error's ca::errc constant ("no_entry"); empty for a code with none.
 - [`error/last_error.hpp`](3-system.md#errorlasterrorhpp) - The system call layer: thin wrappers over libc and POSIX, the only code that touches them.
+- [`error/impl/windows_error.hpp`](3-system.md#errorimplwindowserrorhpp)
 - [`file/access.hpp`](3-system.md#fileaccesshpp) - Succeeds when the real user may access path as checks (sys::access_checks) say; errc::access_deni...
 - [`file/access_checks.hpp`](3-system.md#fileaccesscheckshpp) - What access and faccessat test, without <unistd.h>: exists, or any of read, write and execute.
 - [`file/at.hpp`](3-system.md#fileathpp) - Directory and flag arguments of the *at calls, without <fcntl.h>.
@@ -607,8 +620,11 @@ Layer 3: the boundary with the operating system.
 - [`file/write.hpp`](3-system.md#filewritehpp) - Writes up to all of bytes; returns how many.
 - [`file/write_all.hpp`](3-system.md#filewriteallhpp) - Writes all of bytes, looping over short writes.
 - [`file/impl/directory_stream.hpp`](3-system.md#fileimpldirectorystreamhpp) - On linux x86-64, without libc: the directory's descriptor and a buffer of raw entries (struct lin...
+- [`file/impl/handle_of.hpp`](3-system.md#fileimplhandleofhpp)
 - [`file/impl/status_of.hpp`](3-system.md#fileimplstatusofhpp)
+- [`file/impl/status_of_handle.hpp`](3-system.md#fileimplstatusofhandlehpp)
 - [`file/impl/temporary_name.hpp`](3-system.md#fileimpltemporarynamehpp)
+- [`file/impl/wide_path.hpp`](3-system.md#fileimplwidepathhpp)
 - [`fs/options.hpp`](3-system.md#fsoptionshpp) - Files, paths and descriptors.
 - [`io/dup2.hpp`](3-system.md#iodup2hpp) - Makes target a copy of fd, closing what target held; the copy is not close-on-exec.
 - [`io/enter_raw_mode.hpp`](3-system.md#ioenterrawmodehpp) - Puts the terminal fd is attached to in raw mode (terminal_settings::raw), discarding unread input...
@@ -669,6 +685,7 @@ Layer 3: the boundary with the operating system.
 - [`memory/remapping.hpp`](3-system.md#memoryremappinghpp) - Whether mremap must keep the mapping at its address (in_place) or may move it.
 - [`memory/shared_segment.hpp`](3-system.md#memorysharedsegmenthpp) - A new System V shared memory segment of size bytes, private (IPC_PRIVATE), readable and writable...
 - [`memory/sharing.hpp`](3-system.md#memorysharinghpp) - Whether writes to a file mapping reach the file and other mappings (shared), or stay in private c...
+- [`memory/impl/page_protection.hpp`](3-system.md#memoryimplpageprotectionhpp)
 - [`net/accept.hpp`](3-system.md#netaccepthpp) - The next connection queued on listening socket fd, as a new connected socket; its peer is peer_en...
 - [`net/bind.hpp`](3-system.md#netbindhpp) - Gives socket fd the local endpoint (port 0: one the system picks, see local_endpoint).
 - [`net/connect.hpp`](3-system.md#netconnecthpp) - Connects stream socket fd to endpoint (a datagram socket: sets its default peer).
@@ -678,6 +695,7 @@ Layer 3: the boundary with the operating system.
 - [`net/local_endpoint.hpp`](3-system.md#netlocalendpointhpp) - The local endpoint socket fd is bound to (getsockname).
 - [`net/peer_endpoint.hpp`](3-system.md#netpeerendpointhpp) - The endpoint connected socket fd talks to (getpeername).
 - [`net/receive_from.hpp`](3-system.md#netreceivefromhpp) - Receives one datagram into buffer: its size (cut to the buffer), whether it was cut and its sender.
+- [`net/send.hpp`](3-system.md#netsendhpp) - Writes up to all of bytes to connected socket fd; returns how many.
 - [`net/send_to.hpp`](3-system.md#netsendtohpp) - Sends bytes as one datagram to endpoint; returns the bytes sent (all of them for UDP).
 - [`net/set_socket_option.hpp`](3-system.md#netsetsocketoptionhpp) - Turns option on or off for socket fd (setsockopt).
 - [`net/shutdown.hpp`](3-system.md#netshutdownhpp) - Ends one direction of connected socket fd, or both, for every descriptor of it: write sends the p...
@@ -892,6 +910,35 @@ Layer 5: the owning data structures, and formatting, which only needs them and t
 - [`fs/path.hpp`](5-collections.md#fspathhpp) - Performance of ca::fs::basic_path\<A> (ca::fs::path: A = ca::heap).
 - [`fs/impl/path_text.hpp`](5-collections.md#fsimplpathtexthpp) - The parts of basic_path that allocate nothing, compiled once for every allocator.
 - [`fs/impl/read_to_end.hpp`](5-collections.md#fsimplreadtoendhpp)
+- [`http/date.hpp`](5-collections.md#httpdatehpp) - A time as HTTP writes it, in UTC: "Sun, 06 Nov 1994 08:49:37 GMT".
+- [`http/engine_limits.hpp`](5-collections.md#httpenginelimitshpp) - What an engine accepts from a peer and holds for it.
+- [`http/event.hpp`](5-collections.md#httpeventhpp) - One step of an exchange, from an engine.
+- [`http/event_kind.hpp`](5-collections.md#httpeventkindhpp) - What an engine reports: the head of a request, bytes of its body, the end of it (also when it had...
+- [`http/field.hpp`](5-collections.md#httpfieldhpp) - A header field, borrowed: `{"content-type", "text/plain"}`.
+- [`http/fields.hpp`](5-collections.md#httpfieldshpp) - The header fields of a message, in the order received, borrowed.
+- [`http/h1_engine.hpp`](5-collections.md#httph1enginehpp) - The server side of an HTTP/1.0 and 1.1 connection without I/O: bytes in, events out, responses in...
+- [`http/h2_engine.hpp`](5-collections.md#httph2enginehpp) - The server side of an HTTP/1.0 and 1.1 connection without I/O: bytes in, events out, responses in...
+- [`http/refuse.hpp`](5-collections.md#httprefusehpp) - The failure a handler returns to answer with an error status, 400 to 599 (500 for anything else):...
+- [`http/request.hpp`](5-collections.md#httprequesthpp) - The head of a request, borrowed from the engine that parsed it: every view lasts until the exchan...
+- [`http/status_of.hpp`](5-collections.md#httpstatusofhpp) - The status an error answers a request with: its own when it comes from ca::http::refuse or an eng...
+- [`http/version.hpp`](5-collections.md#httpversionhpp) - The protocol a request came by.
+- [`http/impl/h1_core.hpp`](5-collections.md#httpimplh1corehpp) - What an h1_core waits for: nothing (between requests), the rest of a head, of a body, or the resp...
+- [`http/impl/h1_memory.hpp`](5-collections.md#httpimplh1memoryhpp) - Whether an engine can work within limits, and their memory be counted.
+- [`http/impl/h2_codes.hpp`](5-collections.md#httpimplh2codeshpp) - Types of HTTP/2 frames (RFC 9113 6).
+- [`http/impl/h2_core.hpp`](5-collections.md#httpimplh2corehpp) - The server side of an HTTP/2 connection (RFC 9113), as h1_core is of an HTTP/1 one, but with many...
+- [`http/impl/h2_head.hpp`](5-collections.md#httpimplh2headhpp) - What the fields of an HTTP/2 request say, as views of them; _listed fields of _bytes bytes are th...
+- [`http/impl/h2_stream.hpp`](5-collections.md#httpimplh2streamhpp) - An exchange of an HTTP/2 connection, at the start of a block of _size bytes that also holds what...
+- [`http/impl/has_control.hpp`](5-collections.md#httpimplhascontrolhpp) - Whether text holds a byte a field value may not: a control character other than a tab (CR, LF and...
+- [`http/impl/head_rules.hpp`](5-collections.md#httpimplheadruleshpp) - Whether text is a token: a method, a field name.
+- [`http/impl/hpack_decoder.hpp`](5-collections.md#httpimplhpackdecoderhpp) - Where decoded fields go: up to _max_fields at _fields, their text in _max_text bytes at _text, an...
+- [`http/impl/hpack_writer.hpp`](5-collections.md#httpimplhpackwriterhpp) - Writes a header block into memory its user knows is large enough.
+- [`http/impl/huffman.hpp`](5-collections.md#httpimplhuffmanhpp) - Decodes HPACK's Huffman code (RFC 7541, appendix B) into out, as much as room holds; size is what...
+- [`http/impl/reason_of.hpp`](5-collections.md#httpimplreasonofhpp) - The reason phrase HTTP/1 puts after status, empty for one without a registered name.
+- [`http/impl/same_name.hpp`](5-collections.md#httpimplsamenamehpp) - Whether text is lower, a lowercase token, in any case.
+- [`http/impl/static_table.hpp`](5-collections.md#httpimplstatictablehpp) - The size of HPACK's static table (RFC 7541, appendix A).
+- [`http/impl/status_codes.hpp`](5-collections.md#httpimplstatuscodeshpp) - HTTP statuses as ca::error codes, past every errno: STATUS_BASE + status.
+- [`http/impl/stream_memory.hpp`](5-collections.md#httpimplstreammemoryhpp) - Where an h2_core takes the memory of its streams, blocks aligned to _alignment, null when there i...
+- [`http/impl/token_bytes.hpp`](5-collections.md#httpimpltokenbyteshpp) - The bytes a token (a method, a field name) is made of, RFC 9110 5.6.2: each mapped to its lowerca...
 - [`io/memory_reader.hpp`](5-collections.md#iomemoryreaderhpp) - Buffered reader over text it does not own, which must outlive it: parse a string with the code th...
 - [`io/memory_writer.hpp`](5-collections.md#iomemorywriterhpp) - Writer into fixed memory the caller provides: format_to's snprintf.
 - [`io/read_line.hpp`](5-collections.md#ioreadlinehpp) - Replaces line (ca::str, dynamic_array\<char>, inline_str\<N>: errc::no_space past N) with the next...
@@ -948,6 +995,28 @@ Layer 5: the owning data structures, and formatting, which only needs them and t
 - [`string/u32str.hpp`](5-collections.md#stringu32strhpp) - Growable UTF-32 string, from the heap.
 - [`string/u8str.hpp`](5-collections.md#stringu8strhpp) - Growable UTF-8 string of char8_t, from the heap.
 - [`string/wstr.hpp`](5-collections.md#stringwstrhpp) - Growable string of wchar_t, from the heap.
+- [`tls/alert.hpp`](5-collections.md#tlsalerthpp) - Why a TLS connection ended, as told to the other side (RFC 8446 6).
+- [`tls/alert_of.hpp`](5-collections.md#tlsalertofhpp) - The alert in an error of a TLS engine, sent or received; nothing for another error.
+- [`tls/cipher.hpp`](5-collections.md#tlscipherhpp) - The record ciphers of TLS 1.3 offered, by their cipher suite code: both with SHA-256, a 12-byte n...
+- [`tls/credentials.hpp`](5-collections.md#tlscredentialshpp) - The certificates and the private key of a server, loaded once and shared by every connection thro...
+- [`tls/crypto.hpp`](5-collections.md#tlscryptohpp) - An implementation of the cryptography, borrowed: a crypto_table and the provider its functions wo...
+- [`tls/crypto_state.hpp`](5-collections.md#tlscryptostatehpp) - N bytes an implementation of ca::tls::crypto keeps a running computation in: a type of its own, o...
+- [`tls/crypto_table.hpp`](5-collections.md#tlscryptotablehpp) - The cryptography TLS stands on, and all of it: whoever fills this table provides it, and nothing...
+- [`tls/group.hpp`](5-collections.md#tlsgrouphpp) - The key exchanges offered, by their code: public shares of 32 bytes for x25519, of 65 for secp256...
+- [`tls/identity.hpp`](5-collections.md#tlsidentityhpp) - What a server proves itself with, borrowed from the ca::tls::credentials that made it: the certif...
+- [`tls/private_key.hpp`](5-collections.md#tlsprivatekeyhpp) - A signing key held by an implementation of ca::tls::crypto, and how it signs.
+- [`tls/server_engine.hpp`](5-collections.md#tlsserverenginehpp) - The server side of a TLS 1.3 connection, without I/O: what the peer sends goes in by receive, or...
+- [`tls/signature_scheme.hpp`](5-collections.md#tlssignatureschemehpp) - How a server's key signs, by its code: an EC key on P-256, an RSA key, an Ed25519 key.
+- [`tls/impl/alert_codes.hpp`](5-collections.md#tlsimplalertcodeshpp) - TLS alerts as ca::error codes, past the HTTP statuses: ALERT_BASE + alert.
+- [`tls/impl/byte_reader.hpp`](5-collections.md#tlsimplbytereaderhpp) - Reads the big-endian fields of a message.
+- [`tls/impl/byte_writer.hpp`](5-collections.md#tlsimplbytewriterhpp) - Writes the big-endian fields of a message into memory its user knows is large enough.
+- [`tls/impl/client_hello.hpp`](5-collections.md#tlsimplclienthellohpp) - What a ClientHello offers, as views of it: lists are without their size, and empty when absent.
+- [`tls/impl/engine_core.hpp`](5-collections.md#tlsimplenginecorehpp) - The records of a TLS server connection, over borrowed memory: ca::tls::server_engine without its...
+- [`tls/impl/key_schedule.hpp`](5-collections.md#tlsimplkeyschedulehpp) - HMAC-SHA-256 of message under key, at most 64 bytes.
+- [`tls/impl/pem.hpp`](5-collections.md#tlsimplpemhpp) - One block of a PEM text: what follows BEGIN, and the base64 up to END.
+- [`tls/impl/record_keys.hpp`](5-collections.md#tlsimplrecordkeyshpp) - What protects the records of one direction: a key, a nonce and the count of records, all from a t...
+- [`tls/impl/secret.hpp`](5-collections.md#tlsimplsecrethpp) - The size of SHA-256's digests, and so of every secret here.
+- [`tls/impl/server_handshake.hpp`](5-collections.md#tlsimplserverhandshakehpp) - The server's side of a TLS 1.3 handshake, in messages: how they travel, in records or in QUIC, is...
 - [`trace/context.hpp`](5-collections.md#tracecontexthpp) - Adds a formatted frame here (the caller) and returns the report to return, as E of a result<T, ca...
 - [`trace/report.hpp`](5-collections.md#tracereporthpp) - ca::report: an error and its trace, owned.
 
@@ -988,14 +1057,39 @@ Layer 6: objects backed by the operating system, and the services a program uses
 - [`print/print.hpp`](6-resources.md#printprinthpp) - Prints args, `{}` syntax (see format_string), checked at compile time: `ca::print("{} items in {}...
 - [`print/print_trace.hpp`](6-resources.md#printprinttracehpp) - Prints error and its thread trace (see ca::trace::record), then a newline: `ca::print_trace(r.err...
 - [`print/printf.hpp`](6-resources.md#printprintfhpp) - print with C % syntax (see printf_string), typed and checked at compile time, no varargs: `ca::pr...
+- [`tls/openssl.hpp`](6-resources.md#tlsopensslhpp) - The cryptography of ca::tls done by the host's libcrypto (OpenSSL 3), loaded when made: programs...
+- [`tls/impl/openssl_functions.hpp`](6-resources.md#tlsimplopensslfunctionshpp) - The functions of libcrypto used, OpenSSL 3's, by the names they have there in lower case.
 - [`trace/symbolizer.hpp`](6-resources.md#tracesymbolizerhpp) - The running executable's symbols and debug information, mapped from /proc/self/exe: lookup turns...
 - [`trace/impl/loaded_objects.hpp`](6-resources.md#traceimplloadedobjectshpp)
 - [`trace/impl/mapped_image.hpp`](6-resources.md#traceimplmappedimagehpp)
+
+## [7-services](7-services.md)
+
+Layer 7: services, whole protocol endpoints a program runs on a reactor.
+
+- [`http/buffered_handler.hpp`](7-services.md#httpbufferedhandlerhpp) - The handler (is_handler) behind serve and make_simple: it gathers the whole body, then calls F once.
+- [`http/exchange.hpp`](7-services.md#httpexchangehpp) - One request and the response to it, as a handler sees them.
+- [`http/exchange_end.hpp`](7-services.md#httpexchangeendhpp) - How an exchange ended, for on_close:
+- [`http/exchange_id.hpp`](7-services.md#httpexchangeidhpp) - Names an exchange of a server for as long as the server lives: never reused, so it can be kept pa...
+- [`http/is_handler.hpp`](7-services.md#httpishandlerhpp) - What answers a request: an H is built for each, called as it comes, and dropped at the end.
+- [`http/is_simple_handler.hpp`](7-services.md#httpissimplehandlerhpp) - A function that answers whole requests, for serve and make_simple: f(exchange&) or f(exchange&, s...
+- [`http/make_simple.hpp`](7-services.md#httpmakesimplehpp) - A server calling f for each request, its body gathered, on a reactor of the caller's: start() it...
+- [`http/serve.hpp`](7-services.md#httpservehpp) - Answers requests on endpoint with f, on this thread, for as long as the program runs: the whole s...
+- [`http/server.hpp`](7-services.md#httpserverhpp) - Answers HTTP requests on a reactor, building an H (is_handler) for each.
+- [`http/server_options.hpp`](7-services.md#httpserveroptionshpp) - How a server treats its connections.
+- [`http/impl/connection.hpp`](7-services.md#httpimplconnectionhpp) - One accepted socket: moves bytes between it and its engine, turns the engine's events into calls...
+- [`http/impl/context_of.hpp`](7-services.md#httpimplcontextofhpp) - The context of handlers that have none.
+- [`http/impl/default_options.hpp`](7-services.md#httpimpldefaultoptionshpp) - The options of a server given none.
+- [`http/impl/protocol.hpp`](7-services.md#httpimplprotocolhpp) - The engine of a connection: HTTP/1's until upgrade() puts an HTTP/2 one in its place.
+- [`http/impl/server_core.hpp`](7-services.md#httpimplservercorehpp) - A place for a connection: the one there, or null and the next free place.
+- [`http/impl/service_table.hpp`](7-services.md#httpimplservicetablehpp) - What a server_core calls of the handler and allocator types of its server: one constant table per...
 
 ## [ca](ca.md)
 
 The include facade: what programs include.
 
+- [`alert.hpp`](ca.md#alerthpp) - `#include "ca/alert.hpp"`: 5-collections/tls/alert.hpp.
+- [`alert_of.hpp`](ca.md#alertofhpp) - `#include "ca/alert_of.hpp"`: 5-collections/tls/alert_of.hpp.
 - [`all.hpp`](ca.md#allhpp) - `#include "ca/all.hpp"`: the whole library.
 - [`array.hpp`](ca.md#arrayhpp) - `#include "ca/array.hpp"`: 5-collections/array/.
 - [`ask.hpp`](ca.md#askhpp) - `#include "ca/ask.hpp"`: 2-vocabulary/ask.hpp.
@@ -1005,17 +1099,24 @@ The include facade: what programs include.
 - [`bit.hpp`](ca.md#bithpp) - `#include "ca/bit.hpp"`: 1-primitives/bit/.
 - [`bit_array.hpp`](ca.md#bitarrayhpp) - `#include "ca/bit_array.hpp"`: 5-collections/array/bit_array.hpp.
 - [`borrowed_slice.hpp`](ca.md#borrowedslicehpp) - `#include "ca/borrowed_slice.hpp"`: 2-vocabulary/borrowed_slice.hpp.
+- [`buffered_handler.hpp`](ca.md#bufferedhandlerhpp) - `#include "ca/buffered_handler.hpp"`: 7-services/http/buffered_handler.hpp.
 - [`buffered_reader.hpp`](ca.md#bufferedreaderhpp) - `#include "ca/buffered_reader.hpp"`: 6-resources/io/buffered_reader.hpp.
 - [`buffered_writer.hpp`](ca.md#bufferedwriterhpp) - `#include "ca/buffered_writer.hpp"`: 6-resources/io/buffered_writer.hpp.
 - [`buffering.hpp`](ca.md#bufferinghpp) - `#include "ca/buffering.hpp"`: 6-resources/io/buffering.hpp.
 - [`channel.hpp`](ca.md#channelhpp) - `#include "ca/channel.hpp"`: 5-collections/concurrent/channel.hpp.
+- [`cipher.hpp`](ca.md#cipherhpp) - `#include "ca/cipher.hpp"`: 5-collections/tls/cipher.hpp.
 - [`collect.hpp`](ca.md#collecthpp) - `#include "ca/collect.hpp"`: 5-collections/array/collect.hpp.
 - [`concurrent.hpp`](ca.md#concurrenthpp) - `#include "ca/concurrent.hpp"`: 5-collections/concurrent/.
 - [`config.hpp`](ca.md#confighpp) - `#include "ca/config.hpp"`: 1-primitives/config/.
 - [`context.hpp`](ca.md#contexthpp) - `#include "ca/context.hpp"`: 5-collections/trace/context.hpp.
 - [`context_manager.hpp`](ca.md#contextmanagerhpp) - `#include "ca/context_manager.hpp"`: 4-lifecycle/context_manager.hpp.
 - [`coroutine.hpp`](ca.md#coroutinehpp) - `#include "ca/coroutine.hpp"`: 1-primitives/coroutine/.
+- [`credentials.hpp`](ca.md#credentialshpp) - `#include "ca/credentials.hpp"`: 5-collections/tls/credentials.hpp.
+- [`crypto.hpp`](ca.md#cryptohpp) - `#include "ca/crypto.hpp"`: 5-collections/tls/crypto.hpp.
+- [`crypto_state.hpp`](ca.md#cryptostatehpp) - `#include "ca/crypto_state.hpp"`: 5-collections/tls/crypto_state.hpp.
+- [`crypto_table.hpp`](ca.md#cryptotablehpp) - `#include "ca/crypto_table.hpp"`: 5-collections/tls/crypto_table.hpp.
 - [`ctx.hpp`](ca.md#ctxhpp) - `#include "ca/ctx.hpp"`: 4-lifecycle/ctx.hpp.
+- [`date.hpp`](ca.md#datehpp) - `#include "ca/date.hpp"`: 5-collections/http/date.hpp.
 - [`debug.hpp`](ca.md#debughpp) - `#include "ca/debug.hpp"`: 1-primitives/debug/.
 - [`deque.hpp`](ca.md#dequehpp) - `#include "ca/deque.hpp"`: 5-collections/array/deque.hpp.
 - [`descriptor.hpp`](ca.md#descriptorhpp) - `#include "ca/descriptor.hpp"`: 6-resources/fs/descriptor.hpp.
@@ -1023,11 +1124,19 @@ The include facade: what programs include.
 - [`dynamic_array.hpp`](ca.md#dynamicarrayhpp) - `#include "ca/dynamic_array.hpp"`: 5-collections/array/dynamic_array.hpp.
 - [`dynamic_bit_array.hpp`](ca.md#dynamicbitarrayhpp) - `#include "ca/dynamic_bit_array.hpp"`: 5-collections/array/dynamic_bit_array.hpp.
 - [`elf.hpp`](ca.md#elfhpp) - `#include "ca/elf.hpp"`: 3-system/elf/.
+- [`engine_limits.hpp`](ca.md#enginelimitshpp) - `#include "ca/engine_limits.hpp"`: 5-collections/http/engine_limits.hpp.
 - [`environment.hpp`](ca.md#environmenthpp) - `#include "ca/environment.hpp"`: 3-system/environment/.
 - [`err.hpp`](ca.md#errhpp) - `#include "ca/err.hpp"`: 6-resources/io/err.hpp.
 - [`error.hpp`](ca.md#errorhpp) - `#include "ca/error.hpp"`: 2-vocabulary/error.hpp, 3-system/error/.
+- [`event.hpp`](ca.md#eventhpp) - `#include "ca/event.hpp"`: 5-collections/http/event.hpp.
+- [`event_kind.hpp`](ca.md#eventkindhpp) - `#include "ca/event_kind.hpp"`: 5-collections/http/event_kind.hpp.
+- [`exchange.hpp`](ca.md#exchangehpp) - `#include "ca/exchange.hpp"`: 7-services/http/exchange.hpp.
+- [`exchange_end.hpp`](ca.md#exchangeendhpp) - `#include "ca/exchange_end.hpp"`: 7-services/http/exchange_end.hpp.
+- [`exchange_id.hpp`](ca.md#exchangeidhpp) - `#include "ca/exchange_id.hpp"`: 7-services/http/exchange_id.hpp.
 - [`fail.hpp`](ca.md#failhpp) - `#include "ca/fail.hpp"`: 2-vocabulary/fail.hpp.
 - [`failure.hpp`](ca.md#failurehpp) - `#include "ca/failure.hpp"`: 2-vocabulary/failure.hpp.
+- [`field.hpp`](ca.md#fieldhpp) - `#include "ca/field.hpp"`: 5-collections/http/field.hpp.
+- [`fields.hpp`](ca.md#fieldshpp) - `#include "ca/fields.hpp"`: 5-collections/http/fields.hpp.
 - [`file.hpp`](ca.md#filehpp) - `#include "ca/file.hpp"`: 3-system/file/.
 - [`floats.hpp`](ca.md#floatshpp) - `#include "ca/floats.hpp"`: 1-primitives/floats/.
 - [`flush.hpp`](ca.md#flushhpp) - `#include "ca/flush.hpp"`: 6-resources/print/flush.hpp.
@@ -1041,10 +1150,15 @@ The include facade: what programs include.
 - [`format_string.hpp`](ca.md#formatstringhpp) - `#include "ca/format_string.hpp"`: 5-collections/format/format_string.hpp.
 - [`format_to.hpp`](ca.md#formattohpp) - `#include "ca/format_to.hpp"`: 5-collections/format/format_to.hpp.
 - [`fs.hpp`](ca.md#fshpp) - `#include "ca/fs.hpp"`: 3-system/fs/, 5-collections/fs/, 6-resources/fs/.
+- [`group.hpp`](ca.md#grouphpp) - `#include "ca/group.hpp"`: 5-collections/tls/group.hpp.
+- [`h1_engine.hpp`](ca.md#h1enginehpp) - `#include "ca/h1_engine.hpp"`: 5-collections/http/h1_engine.hpp.
+- [`h2_engine.hpp`](ca.md#h2enginehpp) - `#include "ca/h2_engine.hpp"`: 5-collections/http/h2_engine.hpp.
 - [`handler.hpp`](ca.md#handlerhpp) - `#include "ca/handler.hpp"`: 4-lifecycle/handler.hpp.
 - [`hash.hpp`](ca.md#hashhpp) - `#include "ca/hash.hpp"`: 1-primitives/hash/, 5-collections/map/hash.hpp.
 - [`hashmap.hpp`](ca.md#hashmaphpp) - `#include "ca/hashmap.hpp"`: 5-collections/map/hashmap.hpp.
 - [`host_symbol.hpp`](ca.md#hostsymbolhpp) - `#include "ca/host_symbol.hpp"`: 6-resources/dl/host_symbol.hpp.
+- [`http.hpp`](ca.md#httphpp) - `#include "ca/http.hpp"`: 5-collections/http/, 7-services/http/.
+- [`identity.hpp`](ca.md#identityhpp) - `#include "ca/identity.hpp"`: 5-collections/tls/identity.hpp.
 - [`in.hpp`](ca.md#inhpp) - `#include "ca/in.hpp"`: 6-resources/io/in.hpp.
 - [`in_place.hpp`](ca.md#inplacehpp) - `#include "ca/in_place.hpp"`: 2-vocabulary/in_place.hpp.
 - [`inline_array.hpp`](ca.md#inlinearrayhpp) - `#include "ca/inline_array.hpp"`: 5-collections/array/inline_array.hpp.
@@ -1058,10 +1172,12 @@ The include facade: what programs include.
 - [`is_clonable.hpp`](ca.md#isclonablehpp) - `#include "ca/is_clonable.hpp"`: 4-lifecycle/is_clonable.hpp.
 - [`is_contiguous.hpp`](ca.md#iscontiguoushpp) - `#include "ca/is_contiguous.hpp"`: 2-vocabulary/is_contiguous.hpp.
 - [`is_displayable.hpp`](ca.md#isdisplayablehpp) - `#include "ca/is_displayable.hpp"`: 5-collections/format/is_displayable.hpp.
+- [`is_handler.hpp`](ca.md#ishandlerhpp) - `#include "ca/is_handler.hpp"`: 7-services/http/is_handler.hpp.
 - [`is_hashable.hpp`](ca.md#ishashablehpp) - `#include "ca/is_hashable.hpp"`: 5-collections/map/is_hashable.hpp.
 - [`is_map.hpp`](ca.md#ismaphpp) - `#include "ca/is_map.hpp"`: 5-collections/map/is_map.hpp.
 - [`is_option.hpp`](ca.md#isoptionhpp) - `#include "ca/is_option.hpp"`: 2-vocabulary/is_option.hpp.
 - [`is_realizable.hpp`](ca.md#isrealizablehpp) - `#include "ca/is_realizable.hpp"`: 2-vocabulary/is_realizable.hpp.
+- [`is_simple_handler.hpp`](ca.md#issimplehandlerhpp) - `#include "ca/is_simple_handler.hpp"`: 7-services/http/is_simple_handler.hpp.
 - [`item.hpp`](ca.md#itemhpp) - `#include "ca/item.hpp"`: 5-collections/map/item.hpp.
 - [`join.hpp`](ca.md#joinhpp) - `#include "ca/join.hpp"`: 5-collections/string/join.hpp.
 - [`library.hpp`](ca.md#libraryhpp) - `#include "ca/library.hpp"`: 6-resources/dl/library.hpp.
@@ -1072,6 +1188,7 @@ The include facade: what programs include.
 - [`machine.hpp`](ca.md#machinehpp) - `#include "ca/machine.hpp"`: 3-system/machine/.
 - [`make.hpp`](ca.md#makehpp) - `#include "ca/make.hpp"`: 4-lifecycle/make.hpp.
 - [`make_in.hpp`](ca.md#makeinhpp) - `#include "ca/make_in.hpp"`: 4-lifecycle/make_in.hpp.
+- [`make_simple.hpp`](ca.md#makesimplehpp) - `#include "ca/make_simple.hpp"`: 7-services/http/make_simple.hpp.
 - [`map.hpp`](ca.md#maphpp) - `#include "ca/map.hpp"`: 5-collections/map/.
 - [`math.hpp`](ca.md#mathhpp) - `#include "ca/math.hpp"`: 1-primitives/math/.
 - [`memory.hpp`](ca.md#memoryhpp) - `#include "ca/memory.hpp"`: 1-primitives/memory/, 3-system/memory/, 4-lifecycle/memory/.
@@ -1082,6 +1199,7 @@ The include facade: what programs include.
 - [`nullopt.hpp`](ca.md#nullopthpp) - `#include "ca/nullopt.hpp"`: 2-vocabulary/nullopt.hpp.
 - [`numeric.hpp`](ca.md#numerichpp) - `#include "ca/numeric.hpp"`: 1-primitives/numeric/.
 - [`ok.hpp`](ca.md#okhpp) - `#include "ca/ok.hpp"`: 2-vocabulary/ok.hpp.
+- [`openssl.hpp`](ca.md#opensslhpp) - `#include "ca/openssl.hpp"`: 6-resources/tls/openssl.hpp.
 - [`option_set.hpp`](ca.md#optionsethpp) - `#include "ca/option_set.hpp"`: 2-vocabulary/option_set.hpp.
 - [`optional.hpp`](ca.md#optionalhpp) - `#include "ca/optional.hpp"`: 2-vocabulary/optional.hpp.
 - [`out.hpp`](ca.md#outhpp) - `#include "ca/out.hpp"`: 6-resources/io/out.hpp.
@@ -1092,6 +1210,7 @@ The include facade: what programs include.
 - [`printf.hpp`](ca.md#printfhpp) - `#include "ca/printf.hpp"`: 6-resources/print/printf.hpp.
 - [`printf_string.hpp`](ca.md#printfstringhpp) - `#include "ca/printf_string.hpp"`: 5-collections/format/printf_string.hpp.
 - [`printf_to.hpp`](ca.md#printftohpp) - `#include "ca/printf_to.hpp"`: 5-collections/format/printf_to.hpp.
+- [`private_key.hpp`](ca.md#privatekeyhpp) - `#include "ca/private_key.hpp"`: 5-collections/tls/private_key.hpp.
 - [`process.hpp`](ca.md#processhpp) - `#include "ca/process.hpp"`: 3-system/process/.
 - [`random.hpp`](ca.md#randomhpp) - `#include "ca/random.hpp"`: 3-system/random/.
 - [`reactor.hpp`](ca.md#reactorhpp) - `#include "ca/reactor.hpp"`: 6-resources/io/reactor.hpp.
@@ -1099,6 +1218,7 @@ The include facade: what programs include.
 - [`read_to_end.hpp`](ca.md#readtoendhpp) - `#include "ca/read_to_end.hpp"`: 5-collections/io/read_to_end.hpp.
 - [`reader.hpp`](ca.md#readerhpp) - `#include "ca/reader.hpp"`: 6-resources/io/reader.hpp.
 - [`realized.hpp`](ca.md#realizedhpp) - `#include "ca/realized.hpp"`: 2-vocabulary/realized.hpp.
+- [`refuse.hpp`](ca.md#refusehpp) - `#include "ca/refuse.hpp"`: 5-collections/http/refuse.hpp.
 - [`regex.hpp`](ca.md#regexhpp) - `#include "ca/regex.hpp"`: 5-collections/regex/.
 - [`regex_error.hpp`](ca.md#regexerrorhpp) - `#include "ca/regex_error.hpp"`: 5-collections/regex/regex_error.hpp.
 - [`regex_flags.hpp`](ca.md#regexflagshpp) - `#include "ca/regex_flags.hpp"`: 5-collections/regex/regex_flags.hpp.
@@ -1106,15 +1226,22 @@ The include facade: what programs include.
 - [`regex_matches.hpp`](ca.md#regexmatcheshpp) - `#include "ca/regex_matches.hpp"`: 5-collections/regex/regex_matches.hpp.
 - [`regex_pattern.hpp`](ca.md#regexpatternhpp) - `#include "ca/regex_pattern.hpp"`: 5-collections/regex/regex_pattern.hpp.
 - [`report.hpp`](ca.md#reporthpp) - `#include "ca/report.hpp"`: 5-collections/trace/report.hpp.
+- [`request.hpp`](ca.md#requesthpp) - `#include "ca/request.hpp"`: 5-collections/http/request.hpp.
 - [`result.hpp`](ca.md#resulthpp) - `#include "ca/result.hpp"`: 2-vocabulary/result.hpp.
 - [`ring_buffer.hpp`](ca.md#ringbufferhpp) - `#include "ca/ring_buffer.hpp"`: 5-collections/io/ring_buffer.hpp.
+- [`serve.hpp`](ca.md#servehpp) - `#include "ca/serve.hpp"`: 7-services/http/serve.hpp.
+- [`server.hpp`](ca.md#serverhpp) - `#include "ca/server.hpp"`: 7-services/http/server.hpp.
+- [`server_engine.hpp`](ca.md#serverenginehpp) - `#include "ca/server_engine.hpp"`: 5-collections/tls/server_engine.hpp.
+- [`server_options.hpp`](ca.md#serveroptionshpp) - `#include "ca/server_options.hpp"`: 7-services/http/server_options.hpp.
 - [`set.hpp`](ca.md#sethpp) - `#include "ca/set.hpp"`: 5-collections/map/set.hpp.
+- [`signature_scheme.hpp`](ca.md#signatureschemehpp) - `#include "ca/signature_scheme.hpp"`: 5-collections/tls/signature_scheme.hpp.
 - [`simd.hpp`](ca.md#simdhpp) - `#include "ca/simd.hpp"`: 1-primitives/simd/.
 - [`slice.hpp`](ca.md#slicehpp) - `#include "ca/slice.hpp"`: 5-collections/array/slice.hpp.
 - [`small_array.hpp`](ca.md#smallarrayhpp) - `#include "ca/small_array.hpp"`: 5-collections/array/small_array.hpp.
 - [`span.hpp`](ca.md#spanhpp) - `#include "ca/span.hpp"`: 2-vocabulary/span.hpp.
 - [`spsc_queue.hpp`](ca.md#spscqueuehpp) - `#include "ca/spsc_queue.hpp"`: 5-collections/concurrent/spsc_queue.hpp.
 - [`spsc_ring_buffer.hpp`](ca.md#spscringbufferhpp) - `#include "ca/spsc_ring_buffer.hpp"`: 5-collections/io/spsc_ring_buffer.hpp.
+- [`status_of.hpp`](ca.md#statusofhpp) - `#include "ca/status_of.hpp"`: 5-collections/http/status_of.hpp.
 - [`str.hpp`](ca.md#strhpp) - `#include "ca/str.hpp"`: 5-collections/string/str.hpp.
 - [`stream.hpp`](ca.md#streamhpp) - `#include "ca/stream.hpp"`: 6-resources/io/stream.hpp.
 - [`string.hpp`](ca.md#stringhpp) - `#include "ca/string.hpp"`: 5-collections/string/.
@@ -1129,6 +1256,7 @@ The include facade: what programs include.
 - [`thread.hpp`](ca.md#threadhpp) - `#include "ca/thread.hpp"`: 3-system/thread/.
 - [`time.hpp`](ca.md#timehpp) - `#include "ca/time.hpp"`: 3-system/time/.
 - [`timer.hpp`](ca.md#timerhpp) - `#include "ca/timer.hpp"`: 6-resources/io/timer.hpp.
+- [`tls.hpp`](ca.md#tlshpp) - `#include "ca/tls.hpp"`: 5-collections/tls/, 6-resources/tls/.
 - [`trace.hpp`](ca.md#tracehpp) - `#include "ca/trace.hpp"`: 3-system/trace/, 5-collections/trace/, 6-resources/trace/.
 - [`traits.hpp`](ca.md#traitshpp) - `#include "ca/traits.hpp"`: 1-primitives/traits/.
 - [`trapped.hpp`](ca.md#trappedhpp) - `#include "ca/trapped.hpp"`: 4-lifecycle/trapped.hpp.
@@ -1140,6 +1268,7 @@ The include facade: what programs include.
 - [`unique.hpp`](ca.md#uniquehpp) - `#include "ca/unique.hpp"`: 4-lifecycle/unique.hpp.
 - [`utility.hpp`](ca.md#utilityhpp) - `#include "ca/utility.hpp"`: 1-primitives/utility/.
 - [`varargs.hpp`](ca.md#varargshpp) - `#include "ca/varargs.hpp"`: 1-primitives/varargs/.
+- [`version.hpp`](ca.md#versionhpp) - `#include "ca/version.hpp"`: 5-collections/http/version.hpp.
 - [`watcher.hpp`](ca.md#watcherhpp) - `#include "ca/watcher.hpp"`: 6-resources/io/watcher.hpp.
 - [`with.hpp`](ca.md#withhpp) - `#include "ca/with.hpp"`: 4-lifecycle/with.hpp.
 - [`writer.hpp`](ca.md#writerhpp) - `#include "ca/writer.hpp"`: 6-resources/io/writer.hpp.

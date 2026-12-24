@@ -137,7 +137,7 @@ WINDOWS_PRESENT := $(addprefix file/,access close fstat fsync ftruncate lstat mk
 WINDOWS_ABSENT_FILES := $(addprefix memory/,mmap_anonymous_fixed mmap_file mmap_file_fixed msync shared_segment) \
 	time/local_time time/impl/calendar_of time/impl/time_zone
 SRCS := $(filter-out $(WINDOWS_ABSENT:%=src/lib/3-system/%/%) $(WINDOWS_ABSENT_FILES:%=src/lib/3-system/%.cpp) \
-	src/lib/6-resources/dl/% src/lib/6-resources/io/reactor.cpp,$(SRCS)) $(WINDOWS_PRESENT:%=src/lib/3-system/%.cpp)
+	src/lib/6-resources/dl/% src/lib/6-resources/tls/% src/lib/6-resources/io/reactor.cpp src/lib/7-services/%,$(SRCS)) $(WINDOWS_PRESENT:%=src/lib/3-system/%.cpp)
 endif
 
 OBJS := $(SRCS:%.cpp=$(BUILD)/%.o)
@@ -237,7 +237,7 @@ build/fuzz/seeds/elf/shared.so: tests/dl/base.cpp
 	@mkdir -p $(@D)
 	$(CXX) $(CPPFLAGS) -std=$(STD) -nostdinc++ -fno-exceptions -fno-rtti -g -O1 -fPIC -shared -nostdlib -fno-stack-protector $< -o $@
 
-$(BUILD)/fuzz/%: fuzz/%.cpp fuzz/fuzz.hpp $(LIB)
+$(BUILD)/fuzz/%: fuzz/%.cpp fuzz/fuzz.hpp $(wildcard tests/tls/*.hpp tests/http/*.hpp) $(LIB)
 	@mkdir -p $(@D)
 	$(CXX) $(CPPFLAGS) -I. $(subst fuzzer-no-link,fuzzer,$(CXXFLAGS)) $< -o $@ $(LIB) -pthread
 

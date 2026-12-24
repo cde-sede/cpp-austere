@@ -1,0 +1,1 @@
+`openssl_functions`: the pointers to libcrypto's functions `tls::openssl` finds and calls.

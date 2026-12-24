@@ -11,6 +11,8 @@ contracts.
 | `io/` | in-memory readers and writers, `ring_buffer`, `spsc_ring_buffer`, `read_line`, `read_to_end` |
 | `concurrent/` | `spsc_queue`, `mpmc_queue`, `channel`: queues shared between threads |
 | `fs/` | `fs::path` |
+| `http/` | `http::h1_engine`, `http::h2_engine`: HTTP/1 and HTTP/2 over bytes, without I/O; requests, fields, dates |
+| `tls/` | `tls::server_engine`: TLS 1.3 over bytes; `credentials`; `tls::crypto`, where the cryptography plugs in |
 | `trace/` | `ca::report`, `ca::context`: owned error traces with formatted messages |
 
 ### The rules every collection follows

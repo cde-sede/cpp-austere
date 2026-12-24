@@ -8,7 +8,7 @@ The folders are independent groups, each with its umbrella in the facade (`ca/bi
 
 | Folder | Contents |
 |---|---|
-| `atomic/` | lock-free atomics over the `__atomic` builtins, atomic_flag, fences |
+| `atomic/` | lock-free atomics over the `__atomic` builtins (integers, pointers, enums, floats, small structs), fences |
 | `bit/` | std `<bit>`: popcount, rotations, counts, bit_cast, byteswap, endian; bit_reverse, parity, redundant_sign_bits |
 | `config/` | compiler, platform and architecture probes, `ca_debug` |
 | `coroutine/` | coroutine_traits, coroutine_handle (the two std names coroutines need), suspend_always, suspend_never |
@@ -48,12 +48,12 @@ template <typename T>
 struct limits final;
 ```
 
-Range of an arithmetic type: min, max, lowest. Floating points add epsilon, infinity, quiet_nan, signaling_nan; their min is the smallest positive normal. Not instantiable.
+Range of an arithmetic type: min, max, lowest. Floating points, ca::f16 and ca::f128 included, add epsilon, infinity, quiet_nan, signaling_nan; their min is the smallest positive normal. Not instantiable.
 
 ### function `limits::min`
 
 ```c++
-static consteval auto min(void) noexcept -> T requires ca::is_floating_point<T>;
+static consteval auto min(void) noexcept -> T requires ca::impl::is_float_format<T>;
 ```
 
 Each floating-point accessor names long double only in its last branch, and there only through T, so float and double stay usable where the target refuses long double (x86-64 under -mgeneral-regs-only).
@@ -61,14 +61,14 @@ Each floating-point accessor names long double only in its last branch, and ther
 ### function `limits::signaling_nan`
 
 ```c++
-static consteval auto signaling_nan(void) noexcept -> T requires ca::is_floating_point<T>;
+static consteval auto signaling_nan(void) noexcept -> T requires ca::impl::is_float_format<T>;
 ```
 
 A NaN whose arithmetic raises invalid; each type has its own builtin, since a conversion would quiet it.
 
 ## `atomic/`
 
-Atomics over the compiler's `__atomic` builtins: `ca::atomic<T>` for integers and pointers, `ca::atomic_ref<T>` for such objects held elsewhere, `ca::atomic_flag`, plus thread and signal fences. Only lock-free types are accepted, so nothing links libatomic and every operation is async-signal-safe: a signal handler may touch the same atomics as the thread it interrupted.
+Atomics over the compiler's `__atomic` builtins: `ca::atomic<T>` for any value of a lock-free size, `ca::atomic_ref<T>` for such objects held elsewhere, plus thread and signal fences. Only lock-free types are accepted, so nothing links libatomic and every operation is async-signal-safe: a signal handler may touch the same atomics as the thread it interrupted.
 
 The memory order is a template argument, not a run-time one, so a wrong order is a compile error and the call costs exactly the instruction the order needs. Every operation defaults to `seq_cst`; spell the weaker order where it is enough.
 
@@ -111,7 +111,7 @@ auto main(void) -> int {
 }
 ```
 
-The fetch operations (`fetch_add`, `fetch_sub`, `fetch_and`, `fetch_or`, `fetch_xor`, `fetch_nand`) exist for integers other than bool and return the previous value; the same operations spelled the other way round (`add_fetch`, `sub_fetch`, ..., `nand_fetch`) return the new one. Pointers get `load`, `store`, `exchange` and the compare-exchanges. Atomics are neither copyable nor assignable.
+The fetch operations (`fetch_add`, `fetch_sub`, `fetch_and`, `fetch_or`, `fetch_xor`, `fetch_nand`) exist for integers other than bool and return the previous value; the same operations spelled the other way round (`add_fetch`, `sub_fetch`, ..., `nand_fetch`) return the new one. Other types get `load`, `store`, `exchange` and the compare-exchanges. Atomics are neither copyable nor assignable.
 
 ```c++
 #include "ca/atomic.hpp"
@@ -127,23 +127,40 @@ auto main(void) -> int {
 }
 ```
 
-### Atomic flag
+### Values other than integers
 
-`ca::atomic_flag` is one byte set and cleared atomically, clear when made: `test_and_set()` sets it and says whether it already was, `clear()` clears it, `test()` reads it. It is the word of a spin lock or of a latch taken once.
+`load`, `store`, `exchange` and the compare-exchanges take any trivially copyable T of 1, 2, 4 or 8 bytes: an enum, a float, or a small struct updated as one word, such as a range of two `u32` or a pointer and a counter of 32 bits each. Integers and pointers go through the `_n` builtins, the rest through the generic `__atomic_load` and its kin; both are the same single instruction. `ca::atomic` aligns its value to its size, which a two-`u32` struct needs.
+
+A compare-exchange compares bytes. A struct with padding is therefore refused (its padding bytes could differ forever), and floats compare as bits: `-0.0` does not match `+0.0`, a NaN matches the same NaN.
 
 ```c++
 #include "ca/atomic.hpp"
+#include "ca/integers.hpp"
+
+struct range final {
+	ca::u32 _begin;
+	ca::u32 _end;
+};
+
+enum class state : ca::u8 { idle, running, done };
 
 auto main(void) -> int {
-	ca::atomic_flag busy;
-	if (busy.test_and_set<ca::memory_order::acquire>() || !busy.test())
+	ca::atomic<range> window{range{0U, 10U}};
+	range seen = window.load<ca::memory_order::relaxed>();
+	while (!window.compare_exchange_weak(seen, range{seen._begin + 5U, seen._end + 5U})) {
+	}
+	if (window.load()._end != 15U)
 		return 1;
-	if (!busy.test_and_set())
+	ca::atomic<state> phase{state::idle};
+	state expected = state::idle;
+	if (!phase.compare_exchange_strong(expected, state::running))
 		return 2;
-	busy.clear<ca::memory_order::release>();
-	return busy.test() ? 3 : 0;
+	ca::atomic<double> scale{1.0};
+	return scale.exchange(2.0) == 1.0 && phase.load() == state::running ? 0 : 3;
 }
 ```
+
+There is no separate flag type: `ca::atomic<bool>` is one, `exchange(true)` its test-and-set (one `xchg`, as `__atomic_test_and_set` gives) and `store(false)` its clear.
 
 ### Atomic references
 
@@ -180,11 +197,11 @@ auto main(void) -> int {
 
 ```c++
 template <typename T>
-requires ca::is_integral<T> || ca::is_pointer<T>
+requires ca::impl::is_atomic_value<T>
 class atomic final;
 ```
 
-Lock-free atomic integer or pointer. Types needing libatomic are rejected, so every operation is async-signal-safe. Orderings are template arguments, seq_cst by default.
+Lock-free atomic value: an integer, pointer, enum or float, or a trivially copyable type without padding of 1, 2, 4 or 8 bytes (two u32 as one word), held aligned to its size. Types needing libatomic are rejected, so every operation is async-signal-safe. Orderings are template arguments, seq_cst by default.
 
 ### function `atomic::compare_exchange_weak`
 
@@ -193,7 +210,7 @@ template <ca::memory_order S = ca::memory_order::seq_cst, ca::memory_order F = c
 [[nodiscard]] auto compare_exchange_weak(T& expected, const T desired) noexcept -> bool;
 ```
 
-Stores desired if the value equals expected; otherwise expected receives the value. The failure order defaults from the success order.
+Stores desired if the value equals expected; otherwise expected receives the value. The failure order defaults from the success order. Compares bytes: floats as bits, so -0 differs from +0 and a NaN can match.
 
 ### function `atomic::fetch_add`
 
@@ -213,45 +230,17 @@ auto add_fetch(const T value) noexcept -> T requires (ca::is_integral<T> && !ca:
 
 The same operations returning the new value. On x86-64 add and sub are one lock xadd either way; the bitwise ones need a cmpxchg loop when the result is used.
 
-## `atomic/atomic_flag.hpp`
-
-### class `atomic_flag`
-
-```c++
-class atomic_flag final;
-```
-
-One byte set and cleared atomically, clear at first: a spin lock's word, a latch taken once. test_and_set is one xchg on x86-64. Orderings are template arguments, seq_cst by default; clear takes relaxed, release or seq_cst, test no release.
-
-### function `atomic_flag::test`
-
-```c++
-template <ca::memory_order M = ca::memory_order::seq_cst>
-[[nodiscard]] auto test(void) const noexcept -> bool;
-```
-
-Whether the flag is set.
-
-### function `atomic_flag::test_and_set`
-
-```c++
-template <ca::memory_order M = ca::memory_order::seq_cst>
-auto test_and_set(void) noexcept -> bool;
-```
-
-Sets the flag; true when it was already set.
-
 ## `atomic/atomic_ref.hpp`
 
 ### class `atomic_ref`
 
 ```c++
 template <typename T>
-requires ((ca::is_integral<T> || ca::is_pointer<T>) && !ca::is_const<T>)
+requires ca::impl::is_atomic_value<T>
 class atomic_ref final;
 ```
 
-Atomic operations on an integer or pointer held elsewhere: memory laid out by someone else (an ABI's guard word, a field shared with C, a futex word inside a larger structure). The API of ca::atomic, every operation const. While any atomic_ref to an object is in use, every access to it goes through an atomic_ref. Only types aligned to their size are accepted, so every object of T is aligned enough to be lock-free. Copyable: copies view the same object.
+Atomic operations on a value held elsewhere, of the types ca::atomic holds: memory laid out by someone else (an ABI's guard word, a field shared with C, a futex word inside a larger structure). The API of ca::atomic, every operation const. While any atomic_ref to an object is in use, every access to it goes through an atomic_ref. Only types aligned to their size are accepted, so every object of T is aligned enough to be lock-free (a struct of two u32 needs alignas(8)). Copyable: copies view the same object.
 
 ### function `atomic_ref::address`
 
@@ -329,6 +318,79 @@ Orderings of the __atomic builtins.
 ```
 
 Tells the CPU the thread is spinning on a value another thread will change: pause on x86-64, yield on aarch64, nothing elsewhere. Neither a fence nor a syscall.
+
+## `atomic/impl/`
+
+Internals of `atomic/`. `is_atomic_value<T>` is what `ca::atomic` and `ca::atomic_ref` accept: trivially copyable, not const or volatile, and a scalar or a type without padding bytes. `atomic_load`, `atomic_store`, `atomic_exchange` and `atomic_compare_exchange` are the four operations both classes share, written once: the `_n` builtins for integers and pointers (`is_atomic_word`), the generic ones, through the value's address, for everything else.
+
+## `atomic/impl/atomic_compare_exchange.hpp`
+
+### function `impl::atomic_compare_exchange`
+
+```c++
+template <ca::memory_order S, ca::memory_order F, bool WEAK, typename T>
+requires ca::impl::is_atomic_value<T>
+[[nodiscard, gnu::always_inline]] inline auto atomic_compare_exchange(T* const object, T& expected, T desired) noexcept -> bool;
+```
+
+desired written at object if its bytes equal expected's; else expected receives them. Weak may fail spuriously.
+
+## `atomic/impl/atomic_exchange.hpp`
+
+### function `impl::atomic_exchange`
+
+```c++
+template <ca::memory_order M, typename T>
+requires ca::impl::is_atomic_value<T>
+[[nodiscard, gnu::always_inline]] inline auto atomic_exchange(T* const object, T value) noexcept -> T;
+```
+
+value written atomically at object; returns what was there.
+
+## `atomic/impl/atomic_load.hpp`
+
+### function `impl::atomic_load`
+
+```c++
+template <ca::memory_order M, typename T>
+requires ca::impl::is_atomic_value<T>
+[[nodiscard, gnu::always_inline]] inline auto atomic_load(const T* const object) noexcept -> T;
+```
+
+The value at object, read atomically: __atomic_load_n for integers and pointers, else the generic __atomic_load into bytes that become the T (T need not be default-constructible). Same instruction either way.
+
+## `atomic/impl/atomic_store.hpp`
+
+### function `impl::atomic_store`
+
+```c++
+template <ca::memory_order M, typename T>
+requires ca::impl::is_atomic_value<T>
+[[gnu::always_inline]] inline auto atomic_store(T* const object, T value) noexcept -> void;
+```
+
+value written atomically at object.
+
+## `atomic/impl/is_atomic_value.hpp`
+
+### concept `impl::is_atomic_value`
+
+```c++
+template <typename T>
+concept is_atomic_value = ca::is_trivially_copyable<T> && !ca::is_const<T> && !ca::is_volatile<T>
+    && (ca::is_scalar<T> || ca::has_unique_object_representations<T>);
+```
+
+A type ca::atomic and ca::atomic_ref hold: copied as bytes, and either a scalar (integer, pointer, enum, float) or bytes without padding, since a compare-exchange compares every byte, padding included. Lock-free size is checked by each class.
+
+### concept `impl::is_atomic_word`
+
+```c++
+template <typename T>
+concept is_atomic_word = ca::is_integral<T> || ca::is_pointer<T>;
+```
+
+Integers and pointers, which the _n builtins take by value.
 
 ## `bit/`
 
@@ -606,7 +668,7 @@ Compile-time facts about the build, as function-like macros: the compiler, the t
 | Macro | Value |
 |---|---|
 | `ca_compiler(clang)`, `ca_compiler(gcc)` | 1 for the compiler building the code, else 0; any other compiler fails to compile |
-| `ca_platform(linux)`, `ca_platform(macos)` | 1 for the target OS; other systems fail to compile |
+| `ca_platform(linux)`, `ca_platform(macos)`, `ca_platform(windows)` | 1 for the target OS; other systems fail to compile |
 | `ca_architecture(x86_64)`, `(aarch64)`, `(riscv64)` | 1 for the target CPU; other CPUs build, all 0 |
 | `ca_target_feature(sse2)` | 1 when the build may use those instructions; 0 on another CPU and in an integer-only build (`-mgeneral-regs-only`, `-mno-sse`) |
 | `ca_target_feature(floats)` | 1 when the build may use floating-point registers; 0 only in an integer-only build (x86-64 without SSE2, aarch64 `-mgeneral-regs-only`, riscv64 without F), 1 on another CPU |
@@ -636,7 +698,7 @@ inline constexpr const char compiler_name[] = "gcc";
 auto main(void) -> int {
 	if constexpr (ca_architecture(x86_64))
 		return compiler_name[0] == '\0';
-	return likely_true(ca_platform(linux) || ca_platform(macos)) ? 0 : 1;
+	return likely_true(ca_platform(linux) || ca_platform(macos) || ca_platform(windows)) ? 0 : 1;
 }
 ```
 
@@ -660,7 +722,7 @@ ASan cannot see inside an allocator that gets its pages from the kernel itself. 
 #define ca_target_feature(feature) (ca_target_feature_impl_##feature())
 ```
 
-1 if the code is built to use the instructions `feature`, else 0. `sse2`: 0 on another CPU, and on x86-64 under -mgeneral-regs-only or -mno-sse. `floats`, floating-point registers: 0 only in an integer-only build (x86-64 without SSE2, aarch64 under -mgeneral-regs-only, riscv64 without F), 1 on another CPU.
+1 if the code is built to use the instructions `feature`, else 0. `sse2`: 0 on another CPU, and on x86-64 under -mgeneral-regs-only or -mno-sse. `floats`, floating-point registers: 0 only in an integer-only build (x86-64 without SSE2, aarch64 under -mgeneral-regs-only, riscv64 without F), 1 on another CPU. `f16`, `f128`: the compiler has the binary16 type `_Float16`, the binary128 type `__float128` (ca::f16, ca::f128).
 
 ## `config/compiler.hpp`
 
@@ -694,7 +756,7 @@ ASan cannot see inside an allocator that gets its pages from the kernel itself. 
 #define ca_platform(os) (ca_platform_impl_##os())
 ```
 
-1 if the target OS is `os` (`linux`, `macos`), else 0. Other platforms fail to compile.
+1 if the target OS is `os` (`linux`, `macos`, `windows`), else 0. Other platforms fail to compile.
 
 ## `config/sanitizer.hpp`
 
@@ -1240,6 +1302,26 @@ static_assert(is_nan(ca::limits<ca::f64>::quiet_nan()));
 
 `long double` has no alias: its layout differs between targets (80-bit x87 on x86-64, binary128 or binary64 elsewhere). Only the math functions (1-primitives/math) take it, as x87 80-bit.
 
+## `floats/f128.hpp`
+
+### alias `f128`
+
+```c++
+using f128 = __float128;
+```
+
+IEEE 754 binary128, where the compiler has __float128 (ca_target_feature(f128)). Computed in software by the compiler runtime (__addtf3, ...): fine linked as usual, missing from programs linked without libc. Constant expressions need nothing.
+
+## `floats/f16.hpp`
+
+### alias `f16`
+
+```c++
+using f16 = _Float16;
+```
+
+IEEE 754 binary16, where the compiler has _Float16 (ca_target_feature(f16)): for storage and exchange. Arithmetic and conversions are the compiler runtime's (__extendhfsf2, ...) unless the CPU has them (F16C, AVX512-FP16): fine linked as usual, missing from programs linked without libc.
+
 ## `floats/f32.hpp`
 
 ### alias `f32`
@@ -1277,6 +1359,43 @@ auto exact_decimal_of(ca::f64 value, ca::impl::exact_decimal& out) noexcept -> v
 ```
 
 Writes the exact decimal expansion of value (finite, nonzero; sign ignored) into out: value = m * 2^e becomes the integer m << e, or m * 5^-e with the point -e places in, in 32-bit limbs, read out 9 digits per division by 10^9.
+
+## `floats/impl/extended_limits.hpp`
+
+### struct `impl::extended_limits`
+
+```c++
+template <typename T>
+struct extended_limits;
+```
+
+The constants of ca::limits for ca::f16 and ca::f128, one specialization each. binary128's come from bit patterns: clang defines no __FLT128_* macros.
+
+## `floats/impl/is_float_format.hpp`
+
+### concept `impl::is_extended_float`
+
+```c++
+        template <typename T>
+        concept is_extended_float = false
+#if ca_target_feature(f16)
+            || ca::is_same<ca::remove_cv<T>, ca::f16>
+#endif
+#if ca_target_feature(f128)
+            || ca::is_same<ca::remove_cv<T>, ca::f128>
+#endif;
+```
+
+ca::f16 and ca::f128 where they exist: the floating-point types ca::limits describes beyond the three of ca::is_floating_point, which they stay out of, so code generic over arithmetic types never meets one.
+
+### concept `impl::is_float_format`
+
+```c++
+template <typename T>
+concept is_float_format = ca::is_floating_point<T> || ca::impl::is_extended_float<T>;
+```
+
+A floating-point type ca::limits describes.
 
 ## `floats/impl/power5_tables.hpp`
 
@@ -1321,6 +1440,17 @@ digits * 10^exponent, digits without trailing zeros only when the shortest form 
 ```
 
 The decimal with the fewest digits that reads back as value (round to nearest), the closest of those when several: Ryu (Ulf Adams, 2018), 128-bit powers of 5 from impl/power5_tables.hpp. value finite and nonzero; its sign ignored. The f32 overload uses the f32's own rounding interval, so 0.1F gives 1e-1.
+
+## `floats/impl/signaling_long_double.hpp`
+
+### function `impl::signaling_long_double`
+
+```c++
+template <typename T>
+[[nodiscard]] consteval auto signaling_long_double(void) noexcept -> T;
+```
+
+A signaling NaN of T, long double, from its bits in the target's format (x87, binary128 or binary64). Not __builtin_nansl: clang refuses that builtin where long double is unsupported (-mgeneral-regs-only) even in a branch never taken, and a conversion from double quiets the NaN.
 
 ## `hash/`
 
@@ -1636,7 +1766,7 @@ The C23 transcendental functions, correctly rounded: `ca::math::exp(x)` is e^x r
 | powers | pow, powr, pown (integer n), rootn, compoundn |
 | error and gamma | erf, erfc, tgamma, lgamma (and its sign) |
 
-The functions IEEE 754 fixes to the bit are here too, as glibc computes them (NaNs included): fmod, remainder, remquo, sqrt, floor, ceil, trunc, round, roundeven, rint, nearbyint, lrint, lround, fmin, fmax, fdim, fma (float and double), ldexp, scalbn, scalbln, frexp, modf, logb, ilogb and nextafter (impl/exact; Linux x86-64).
+The functions IEEE 754 fixes to the bit are here too, as glibc computes them (NaNs included): fmod, remainder, remquo, sqrt, floor, ceil, trunc, round, roundeven, rint, nearbyint, lrint, lround, fmin, fmax, fdim, fma (float and double), ldexp, scalbn, scalbln, frexp, modf, logb, ilogb and nextafter (impl/exact; Linux and Windows x86-64).
 
 The classification macros of C are constexpr templates over float, double and long double, one builtin each, needing nothing at run time (no `ca_math_exact_available` gate): `isnan`, `isinf`, `isfinite`, `isnormal`, `issubnormal`, `iszero`, `issignaling`, `signbit`, `fpclassify` (a `ca::math::fp_category`), and the comparisons that raise no invalid for a quiet NaN, `isgreater`, `isgreaterequal`, `isless`, `islessequal`, `islessgreater`, `isunordered`. clang evaluates neither signbit nor the comparisons at compile time, so there they are copysign and the plain operators, which give the same answers.
 
@@ -2958,15 +3088,15 @@ x = (-1)^negative m 2^e as q pi / 2 + r, |r| at most pi / 4 (slightly more withi
 
 ## `math/impl/exact.hpp`
 
-The functions of libm whose result IEEE 754 fixes to the bit: what ca::math::floor, ca::math::sqrt, ... are, and libca_runtime's fmod, floor, sqrt, ... (3-system/math, which sets errno from the status), what compilers lower __builtin_fmod and the others to when no instruction does it. Each is a template instantiated for float, double and long double (x87 80-bit), behaving as glibc's: the same results, NaNs included; those that can fail report in status what glibc's wrappers set errno to. Linux x86-64 only, and absent from an integer-only build (no SSE2).
+The functions of libm whose result IEEE 754 fixes to the bit: what ca::math::floor, ca::math::sqrt, ... are, and libca_runtime's fmod, floor, sqrt, ... (3-system/math, which sets errno from the status), what compilers lower __builtin_fmod and the others to when no instruction does it. Each is a template instantiated for float, double and long double (x87 80-bit), behaving as glibc's: the same results, NaNs included; those that can fail report in status what glibc's wrappers set errno to. Linux and Windows x86-64 only (with mingw's long double, x87 as well), and absent from an integer-only build (no SSE2).
 
 ### macro `ca_math_exact_available`
 
 ```c++
-#define ca_math_exact_available() (ca_platform(linux) && ca_architecture(x86_64) && ca_target_feature(sse2))
+#define ca_math_exact_available() ((ca_platform(linux) || ca_platform(windows)) && ca_architecture(x86_64) && ca_target_feature(sse2))
 ```
 
-1 where the exact functions exist: Linux x86-64 with SSE2.
+1 where the exact functions exist: Linux and Windows x86-64 with SSE2.
 
 ### function `fmod`
 
@@ -4252,7 +4382,17 @@ Length in code units of a NUL-terminated string, NUL excluded. Folds to a consta
 [[nodiscard, gnu::always_inline]] inline auto thread_pointer(void) noexcept -> void*;
 ```
 
-The thread pointer: the base the static thread-local block is found from (x86-64 %fs, read as the control block's pointer to itself at %fs:0; tpidr_el0 on AArch64). The compiler takes it as fixed within a function, so code that switches it reads it with its own asm.
+The thread pointer: the base the static thread-local block is found from (x86-64 %fs, read as the control block's pointer to itself at %fs:0; tpidr_el0 on AArch64). The compiler takes it as fixed within a function, so code that switches it reads it with its own asm. On Windows x86-64 the thread environment block, %gs:0x30, as the compilers have no builtin there.
+
+## `memory/wipe_bytes.hpp`
+
+### function `wipe_bytes`
+
+```c++
+inline auto wipe_bytes(void* const data, const ca::usz count) noexcept -> void;
+```
+
+Zeroes count bytes at data for good: unlike fill_bytes, never dropped as a store nothing reads. For keys and other secrets, before their memory is given back.
 
 ## `memory/impl/`
 
@@ -6813,4 +6953,4 @@ A type a variadic call can pass as it is: bool, the character types, short and f
 using va_list_handle = decltype(+*static_cast<ca::va_list*>(nullptr));
 ```
 
-How the functions of varargs/ take a list: one type for a ca::va_list variable and for a ca::va_list parameter, which are not the same type where va_list is an array. On x86-64 the pointer the array decays to, which a parameter already is.
+How the functions of varargs/ take a list: one type for a ca::va_list variable and for a ca::va_list parameter, which are not the same type where va_list is an array. On x86-64 the pointer the array decays to, which a parameter already is; not on Windows, whose va_list is a plain pointer.

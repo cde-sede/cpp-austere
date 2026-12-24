@@ -1,0 +1,29 @@
+Layer 7: services, whole protocol endpoints a program runs on a reactor. They put together the
+engines of layer 5, which know a protocol and no socket, and the reactor of layer 6, which knows
+sockets and no protocol.
+
+| Folder | Contents |
+|---|---|
+| `http/` | `http::serve`, `http::make_simple`, `http::server`: HTTP servers |
+
+```c++
+#include "ca/make_simple.hpp"
+#include "ca/net.hpp"
+#include "ca/reactor.hpp"
+
+auto main(void) -> int {
+	auto reactor = ca::io::reactor::make();
+	if (!reactor)
+		return 1;
+	auto hello = [](ca::http::exchange& x) noexcept -> ca::result<void> {
+		return x.respond(200U, "hello\n");
+	};
+	auto server = ca::http::make_simple(*reactor, ca::sys::ipv4_endpoint::loopback(0U), hello);
+	if (!server || !server->start())
+		return 2;
+	auto endpoint = server->endpoint();
+	if (!endpoint || endpoint->port() == 0U)
+		return 3;
+	return server->cleanup() && reactor->cleanup() ? 0 : 4;
+}
+```

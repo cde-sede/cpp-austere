@@ -18,6 +18,7 @@ any descriptor.
 | `sys::socket_error(fd)` | takes the socket's pending error (SO_ERROR): how a nonblocking connect ended |
 | `sys::set_socket_option(fd, option, on)` | `socket_option::reuse_address`, `reuse_port`, `keep_alive`, `no_delay` |
 | `sys::shutdown(fd, side)` | ends `shutdown_side::read`, `write` (the peer reads end of stream) or `both` |
+| `sys::send(fd, bytes)` | `write` to a connected socket, but a peer that is gone is `broken_pipe`, never a SIGPIPE |
 | `sys::send_to(fd, bytes, endpoint)` | sends one datagram |
 | `sys::receive_from(fd, buffer)` | receives one datagram, as a `datagram` (`size`, `truncated`, `from`) |
 

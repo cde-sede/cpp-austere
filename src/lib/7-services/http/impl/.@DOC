@@ -1,0 +1,17 @@
+The untyped half of `http::server`, compiled once for every handler and allocator.
+
+| File | Holds |
+|---|---|
+| `server_core` | the listening socket, the table of connections, their memory |
+| `connection` | a socket, its engine, its handler and its timer |
+| `service_table` | the calls into the types of a `server<H, A>` |
+| `context_of` | the context a handler is built from |
+| `default_options` | the options of a server given none |
+
+A connection does everything in one loop, `_advance`: settle what the handler left to do, take the
+engine's next event, send what is out, until nothing moves. Handlers are only called from it, and a
+connection is only freed at its end, so a callback may call anything on its exchange.
+
+Closing takes two steps, for a socket closed with input unread makes the kernel reset the connection
+and drop what the peer had not read yet: the sending side is shut first, and input dropped until the
+peer closes or `linger_timeout` passes.

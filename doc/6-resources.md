@@ -8,6 +8,7 @@ Layer 6: objects backed by the operating system, and the services a program uses
 |---|---|
 | `fs/` | `fs::descriptor`: an owned file descriptor with typed, compile-time-checked flags |
 | `io/` | buffered `io::writer`, `io::reader`, `io::stream` over descriptors; `io::out()`, `io::err()`, `io::in()` |
+| `tls/` | `tls::openssl`: the host's libcrypto as the cryptography of `ca::tls` |
 | `print/` | `ca::print`, `ca::printf`, `ca::flush`, `ca::print_trace` |
 
 This is where everything comes together: a descriptor from `fs/` is read through a buffered reader from `io/`, lines come out with `read_line` (layer 5), values are formatted by the engine of layer 5 straight into stdout's buffer, and errors print with their traces.
@@ -649,7 +650,7 @@ After opening, `d |= options` turns options on, `d &= ~options` off, and `test(o
 
 ### Ownership
 
-A descriptor is one int and relocates with a memcpy. `cleanup()` closes it (the descriptor is gone even when close fails, and a closed one succeeds); the destructor closes silently as a failsafe; assigning over an open one traps. `adopt(fd)` takes ownership of a raw descriptor, `release()` gives it up, `native()` reads it without giving it up, and `duplicate(options)` opens a second descriptor on the same open file, sharing offset and status flags.
+A descriptor is one int and relocates with a memcpy. `cleanup()` closes it (the descriptor is gone even when close fails, and a closed one succeeds); the destructor does not, so skipping it leaks; assigning over an open one traps. `adopt(fd)` takes ownership of a raw descriptor, `release()` gives it up, `native()` reads it without giving it up, and `duplicate(options)` opens a second descriptor on the same open file, sharing offset and status flags.
 
 The I/O methods mirror `ca::sys`: `read`, `read_all`, `write`, `write_all`, `read_at`, `write_at`, `seek`, `sync`, `sync_data`, `resize`, `allocate`, `chmod`, `chown`, `stat`. For buffered I/O, wrap it in an `io::reader` or `io::writer` (borrowed) or a `buffered_reader` / `buffered_writer` (adopted).
 
@@ -661,7 +662,7 @@ The I/O methods mirror `ca::sys`: `read`, `read_all`, `write`, `write_all`, `rea
 class descriptor final;
 ```
 
-An owned POSIX file descriptor whose flags are typed options, combined at compile time: `descriptor::open(p, fs::writable | fs::create | fs::cloexec)`, `d |= fs::nonblock`, `d &= ~fs::append`. Each option knows its domain (open-time, FD_* or file status flags); set/clear/test issue only the fcntl calls their domains need and keep every unrelated bit. Contradictions (exclusive without create, truncate without writable, open-time options after open) fail to compile. Close with cleanup(); the destructor is a failsafe that closes silently.
+An owned POSIX file descriptor whose flags are typed options, combined at compile time: `descriptor::open(p, fs::writable | fs::create | fs::cloexec)`, `d |= fs::nonblock`, `d &= ~fs::append`. Each option knows its domain (open-time, FD_* or file status flags); set/clear/test issue only the fcntl calls their domains need and keep every unrelated bit. Contradictions (exclusive without create, truncate without writable, open-time options after open) fail to compile. Close with cleanup().
 
 ### variable `descriptor::TRIVIALLY_RELOCATABLE`
 
@@ -1172,7 +1173,7 @@ template <ca::is_allocator A = ca::heap>
 class buffered_reader final;
 ```
 
-ca::io::reader whose buffer comes from allocator A, sized by the caller and resizable; over a borrowed descriptor (an int or a ca::fs::descriptor that outlives it) or an adopted one (moved in), closed by cleanup(). Build with over(fd) / adopt(file), or make / make_in(allocator, file, capacity), ca::make_in<buffered_reader<>>(arena, ...). Cleanup is cleanup() (free, close: the close error); the destructor is a failsafe doing the same silently.
+ca::io::reader whose buffer comes from allocator A, sized by the caller and resizable; over a borrowed descriptor (an int or a ca::fs::descriptor that outlives it) or an adopted one (moved in), closed by cleanup(). Build with over(fd) / adopt(file), or make / make_in(allocator, file, capacity), ca::make_in<buffered_reader<>>(arena, ...). Cleanup is cleanup() (free, close: the close error).
 
 ### variable `buffered_reader::ALIGNMENT`
 
@@ -1271,7 +1272,7 @@ template <ca::is_allocator A = ca::heap>
 class buffered_writer final;
 ```
 
-ca::io::writer whose buffer comes from allocator A, sized by the caller and resizable; over a borrowed descriptor (an int or a ca::fs::descriptor that outlives it) or an adopted one (a ca::fs::descriptor moved in), closed by cleanup(). Build with over(fd) / adopt(file), or make / make_in(allocator, file, mode, capacity), ca::make_in<buffered_writer<>>(arena, ...). A writer itself: print and format_to write into it. Cleanup is cleanup() (flush, free, close: first error); the destructor is a failsafe doing the same silently.
+ca::io::writer whose buffer comes from allocator A, sized by the caller and resizable; over a borrowed descriptor (an int or a ca::fs::descriptor that outlives it) or an adopted one (a ca::fs::descriptor moved in), closed by cleanup(). Build with over(fd) / adopt(file), or make / make_in(allocator, file, mode, capacity), ca::make_in<buffered_writer<>>(arena, ...). A writer itself: print and format_to write into it. Cleanup is cleanup() (flush, free, close: first error); skipping it loses pending bytes.
 
 ### variable `buffered_writer::ALIGNMENT`
 
@@ -1729,7 +1730,7 @@ Performance:
 class stream final;
 ```
 
-Stream (ca::io::is_stream) over descriptors it does not own: a ca::io::reader on the input one and a ca::io::writer on the output one (the same for a socket or a terminal), each buffering into memory the caller provides. The reader is tied to the writer: pending output is written before a read may block, so a request is sent before its answer is awaited. Reads report errors per call, writes per call and sticky (see ca::io::writer). Cleanup is flush(); the destructor is a failsafe writing out pending bytes silently. Not thread-safe.
+Stream (ca::io::is_stream) over descriptors it does not own: a ca::io::reader on the input one and a ca::io::writer on the output one (the same for a socket or a terminal), each buffering into memory the caller provides. The reader is tied to the writer: pending output is written before a read may block, so a request is sent before its answer is awaited. Reads report errors per call, writes per call and sticky (see ca::io::writer). Cleanup is flush(); skipping it loses pending bytes. Not thread-safe.
 
 ### function `stream::stream`
 
@@ -1877,7 +1878,7 @@ Performance:
 class writer final;
 ```
 
-Writer over a file descriptor it does not own, buffering into memory the caller provides, with a policy (ca::io::buffering). Each call returns its own error, and the first one since the last check is kept, sticky: error() peeks, clear_error() forgets it once handled, flush() returns and clears it. When writing out fails, the bytes not written stay pending, never retried behind the caller's back: flush() retries them, discard() drops them; a message still being formatted is dropped whole unless part of it already went out. Cleanup is flush(); the destructor is a failsafe that writes out pending bytes silently. Not thread-safe: one writer per thread (ca::io::out() is).
+Writer over a file descriptor it does not own, buffering into memory the caller provides, with a policy (ca::io::buffering). Each call returns its own error, and the first one since the last check is kept, sticky: error() peeks, clear_error() forgets it once handled, flush() returns and clears it. When writing out fails, the bytes not written stay pending, never retried behind the caller's back: flush() retries them, discard() drops them; a message still being formatted is dropped whole unless part of it already went out. Cleanup is flush(); skipping it loses pending bytes. Not thread-safe: one writer per thread (ca::io::out() is).
 
 ### function `writer::writer`
 
@@ -2230,6 +2231,82 @@ requires (ca::is_displayable<Args> && ...)
 ```
 
 print with C % syntax (see printf_string), typed and checked at compile time, no varargs: `ca::printf("%-8s|%5.2f\n", name, ratio)`. Same targets, buffering and errors (per call and sticky) as print.
+
+## `tls/`
+
+Implementations of `ca::tls::crypto`.
+
+| Name | Is |
+|---|---|
+| `tls::openssl` | the host's libcrypto (OpenSSL 3), loaded when made |
+
+It is loaded with `dl::foreign_library`: programs do not link against it, build without its headers, and only need it when they make one. In a program without libc it brings the host's libc in, and only the thread that made it may use it, so one thread may serve HTTPS there.
+
+```c++
+#include "ca/credentials.hpp"
+#include "ca/error.hpp"
+#include "ca/openssl.hpp"
+
+auto main(void) -> int {
+	auto openssl = ca::tls::openssl::make();
+	if (!openssl)
+		return openssl.error().cleanup() ? 1 : 2;
+	const auto credentials = ca::tls::credentials<>::make(openssl->crypto(), "not a certificate", "nor a key");
+	if (credentials || credentials.error() != ca::errc::invalid_argument)
+		return 3;
+	return openssl->cleanup() ? 0 : 4;
+}
+```
+
+## `tls/openssl.hpp`
+
+### class `openssl`
+
+```c++
+class openssl final;
+```
+
+The cryptography of ca::tls done by the host's libcrypto (OpenSSL 3), loaded when made: programs that do not make one do not need it. crypto() borrows it: it must neither move nor be cleaned up while credentials or connections use it.
+
+In a program without libc, only the thread that made it may use it (dl::foreign_library).
+
+### function `openssl::make`
+
+```c++
+[[nodiscard]] static auto make(void) noexcept -> ca::result<self, ca::report<>>;
+```
+
+Loads libcrypto.so.3. Fails as dl::foreign_library::make does when there is none; errc::not_supported when it lacks a function.
+
+### function `openssl::crypto`
+
+```c++
+[[nodiscard]] auto crypto(void) noexcept -> ca::tls::crypto;
+```
+
+What ca::tls::credentials::make takes.
+
+### function `openssl::cleanup`
+
+```c++
+[[nodiscard]] auto cleanup(void) noexcept -> ca::result<void>;
+```
+
+Gives the library back.
+
+## `tls/impl/`
+
+`openssl_functions`: the pointers to libcrypto's functions `tls::openssl` finds and calls.
+
+## `tls/impl/openssl_functions.hpp`
+
+### struct `openssl_functions`
+
+```c++
+struct openssl_functions final;
+```
+
+The functions of libcrypto used, OpenSSL 3's, by the names they have there in lower case.
 
 ## `trace/`
 

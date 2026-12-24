@@ -1,0 +1,16 @@
+The parts of the TLS engine.
+
+| File | Holds |
+|---|---|
+| `engine_core` | records over borrowed memory: what `server_engine` and an HTTP connection are made of |
+| `server_handshake` | the handshake in messages, knowing nothing of records: QUIC carries the same ones |
+| `client_hello` | reading a ClientHello |
+| `key_schedule` | HMAC, HKDF and the secrets of RFC 8446 7.1 |
+| `record_keys` | the key, nonce and count of one direction |
+| `byte_reader`, `byte_writer` | big-endian fields; the reader checks bounds, once at the end |
+| `pem` | PEM blocks and base64 |
+| `secret` | 32 bytes |
+| `alert_codes` | where alerts sit among the `ca::error` codes |
+
+Secrets are wiped when they are done with. Bytes of the peer are only read through `byte_reader`, or
+after the size they are in was checked in `engine_core`.

@@ -6,7 +6,7 @@ in a correct program traps instead of throwing.
 
 ### Layers
 
-The library is built in six ordered layers. A layer depends only on the layers below it, which
+The library is built in seven ordered layers. A layer depends only on the layers below it, which
 the include paths make visible (`#include "3-system/file/open.hpp"`), and each layer page of this
 reference opens with what its layer is for.
 
@@ -18,6 +18,7 @@ reference opens with what its layer is for.
 | 4-lifecycle | creation and destruction: allocators, arena, heap, `make`, `unique`, contexts |
 | 5-collections | containers, strings, maps, lists, paths, formatting, in-memory I/O, reports |
 | 6-resources | descriptors, buffered I/O, stdout and stderr, `print` |
+| 7-services | protocol servers on a reactor: `http::serve`, `http::server` |
 
 Programs include the facade instead of the layer paths: `#include "ca/print.hpp"`, or
 `"ca/all.hpp"` for everything.

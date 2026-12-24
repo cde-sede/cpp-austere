@@ -1,0 +1,14 @@
+The parts of the HTTP/1 engine.
+
+| File | Holds |
+|---|---|
+| `h1_core` | the engine over borrowed memory: scanning, parsing, body framing, response writing |
+| `h1_memory` | how much memory an engine takes for given limits, and an `h1_core` laid over it |
+| `token_bytes` | which bytes a token is made of, and their lowercase |
+| `same_name` | a field name compared in any case |
+| `has_control` | whether a field value holds a byte it may not |
+| `reason_of` | the reason phrases |
+| `status_codes` | where HTTP statuses sit among the `ca::error` codes |
+
+`h1_core` is separate from `h1_engine` so that a connection (layer 7) puts the engine's buffers in
+its own block, and so that the code is compiled once whatever the allocator.

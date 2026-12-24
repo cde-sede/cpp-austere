@@ -1,0 +1,135 @@
+HTTP without the network: what a request and a response are, and `h1_engine` and
+`h2_engine`, which speak HTTP/1.0 and 1.1, and HTTP/2, over bytes the program carries itself. Programs that want a server use
+`ca::http::serve` or `ca::http::server` (layer 7), built on it.
+
+| Name | Is |
+|---|---|
+| `http::h1_engine<A>` | the server side of a connection: bytes in, events out, responses in, bytes out |
+| `http::h2_engine<A>` | the same for HTTP/2, many exchanges at once |
+| `http::event`, `http::event_kind` | one step of an exchange: a request, bytes of its body, its end, or its early end |
+| `http::request` | a request's head: `method()`, `path()`, `query()`, `authority()`, `fields()`, `content_length()` |
+| `http::field`, `http::fields` | a header field, and those of a message: `fields.get("accept")`, names in any case |
+| `http::engine_limits` | what a peer may send, and how much is held for it |
+| `http::refuse(status)`, `http::status_of(error)` | an error that stands for a status, and back |
+| `http::date` | a time as HTTP writes it |
+
+### The engine
+
+The engine does no I/O, reads no clock and allocates one block when made, so it runs over a socket,
+a pipe or a string, and the same input always gives the same events however it was split. The loop
+is always the same: take events until there is none, answer the requests, send `output()`, feed it
+more.
+
+```c++
+#include "ca/h1_engine.hpp"
+#include "ca/http.hpp"
+#include "ca/sv.hpp"
+
+auto main(void) -> int {
+	auto engine = ca::http::h1_engine<>::make();
+	if (!engine)
+		return 1;
+	ca::sv::str input = "POST /greet HTTP/1.1\r\nHost: example.org\r\nContent-Length: 5\r\n\r\nworld";
+
+	ca::usz body = 0U;
+	while (!input.empty()) {
+		input = input.without_prefix(engine->receive(input));
+		for (;;) {
+			auto event = engine->next_event();
+			if (!event)
+				return 2;
+			if (!*event)
+				break;
+			const ca::http::event& e = **event;
+			if (e.kind() == ca::http::event_kind::request && e.request().path() != "/greet")
+				return 3;
+			if (e.kind() == ca::http::event_kind::body) {
+				body += e.body().size();
+				if (!engine->consume(e.stream(), e.body().size()))
+					return 4;
+			}
+			if (e.kind() == ca::http::event_kind::end && !engine->respond(e.stream(), 200U, {{"content-type", "text/plain"}}, "hello"))
+				return 5;
+		}
+	}
+	const ca::sv::str output{engine->output().data(), engine->output().size()};
+	if (body != 5U || output != "HTTP/1.1 200 OK\r\ncontent-type: text/plain\r\ncontent-length: 5\r\n\r\nhello")
+		return 6;
+	engine->sent(output.size());
+	return engine->cleanup() ? 0 : 7;
+}
+```
+
+- A body is given as it comes, never gathered. Its bytes stay where they were received until
+  `consume` gives them back; until then no more is taken once the buffer is full, and the peer waits.
+- A request that breaks the protocol or a limit makes `next_event` fail; the refusal is already in
+  `output()`, and `is_finished()` turns true once it is sent.
+- `respond` writes a response that fits the output buffer. A longer one goes through `begin`, `send`
+  (which takes what there is room for) and `finish`.
+- The engine writes the framing (Content-Length or chunks, Connection, 100 Continue) and leaves the
+  body out of answers to HEAD. Trailers are checked and dropped. CONNECT is refused with 501, and a
+  request to upgrade the protocol is answered as if it did not ask.
+
+Where two servers could read the same bytes differently, which is how a request is smuggled past a
+proxy, the engine refuses: a line end that is not CR LF, a folded field, a space before the colon,
+Content-Length repeated, not in digits or next to Transfer-Encoding, more than one Host.
+
+### HTTP/2
+
+`h2_engine` has the calls and events of `h1_engine`, but many exchanges at once, so its events and
+answers mix: `stream()` says which exchange each is about. What changes for the program:
+
+- An exchange may end before it is answered, without the connection: `cancelled` when the peer gave
+  it up or left, `refused` when it broke a rule or a limit, the peer told already. Calls for it fail
+  with `errc::not_connected` after.
+- Each exchange with a body has a buffer of its own (`stream_buffer`), so bytes not consumed hold
+  back that upload alone.
+- The peer says how much it takes, per exchange and in all: `send` may take less than all with an
+  empty output, and `sendable` tells when there is room again. `reset` gives one exchange up.
+
+```c++
+#include "ca/h2_engine.hpp"
+#include "ca/http.hpp"
+#include "ca/sv.hpp"
+
+auto main(void) -> int {
+	auto engine = ca::http::h2_engine<>::make();
+	if (!engine)
+		return 1;
+	const char input[] = "PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n"
+		"\0\0\0\x04\0\0\0\0\0"
+		"\0\0\x06\x01\x05\0\0\0\x01\x82\x86\x84\x41\x01h"
+		"\0\0\x06\x01\x05\0\0\0\x03\x82\x86\x85\x41\x01h";
+	if (engine->receive(ca::sv::str{input, sizeof(input) - 1U}) != sizeof(input) - 1U)
+		return 2;
+
+	ca::usz answered = 0U;
+	for (;;) {
+		auto event = engine->next_event();
+		if (!event)
+			return 3;
+		if (!*event)
+			break;
+		const ca::http::event& e = **event;
+		if (e.kind() != ca::http::event_kind::end)
+			continue;
+		if (!engine->respond(e.stream(), e.request().path() == "/" ? 200U : 404U, {}, "hello"))
+			return 4;
+		++answered;
+	}
+	engine->sent(engine->output().size());
+	return answered == 2U && engine->cleanup() ? 0 : 5;
+}
+```
+
+- The program picks the engine: over TLS the two sides agree on `"h2"` or `"http/1.1"`, and in the
+  clear an HTTP/2 connection starts with `PRI * HTTP/2.0`. `http::server` does this by itself.
+- The rules of smuggling hold here too: names in capitals, control characters, blanks around a
+  value, HTTP/1's connection fields, a body that is not as long as announced, or two hosts end the
+  exchange, and never reach the program.
+- A peer that opens and cancels exchanges without end, or sends frames that ask nothing, is cut off
+  with ENHANCE_YOUR_CALM. Priorities are ignored, and nothing is pushed.
+
+### HTTP/3
+
+Its engine is to give the same `event` and `request`.

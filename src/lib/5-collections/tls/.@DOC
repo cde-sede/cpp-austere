@@ -1,0 +1,73 @@
+TLS 1.3 for servers, without the network and without the cryptography: ca does the protocol, and
+calls through `tls::crypto` for the mathematics. Programs that want an HTTPS server give
+`ca::http::server_options` an identity (layer 7) and need nothing else from here.
+
+| Name | Is |
+|---|---|
+| `tls::server_engine<A>` | the server side of a connection: records in, plaintext out, plaintext in, records out |
+| `tls::credentials<A>`, `tls::identity` | a certificate chain and its key, from PEM; what connections borrow of them |
+| `tls::crypto`, `tls::crypto_table` | the cryptography, as a table of functions and what they work with |
+| `tls::sha256_state`, `tls::aead_state` | the memory an implementation keeps a computation in |
+| `tls::cipher`, `tls::group`, `tls::signature_scheme`, `tls::private_key` | what the functions are asked for |
+| `tls::alert`, `tls::alert_of(error)` | why a connection ended |
+
+This is new code nobody outside has reviewed. Keep a proven TLS proxy in front of what matters.
+
+### The cryptography
+
+`crypto_table` is all of it: SHA-256, two ciphers, a key agreement, loading a key and signing with
+it. The one implementation there is, `ca::tls::openssl` (layer 6), asks the host's libcrypto.
+Another one is a filled table; nothing else changes, and functions can be replaced one at a time by
+forwarding the others. Its states live in `crypto_state`, large enough for an implementation that
+keeps everything there and allocates nothing.
+
+```c++
+#include "ca/crypto.hpp"
+#include "ca/openssl.hpp"
+
+struct counted final {
+	ca::tls::crypto inner;
+	int agreements;
+};
+
+static auto inner(void* provider) noexcept -> const ca::tls::crypto& {
+	return static_cast<counted*>(provider)->inner;
+}
+
+static auto agree(void* provider, const ca::tls::group group, const ca::span<const ca::byte> peer, const ca::span<ca::byte> share, const ca::span<ca::byte> secret) noexcept -> ca::result<void> {
+	++static_cast<counted*>(provider)->agreements;
+	return inner(provider).agree(group, peer, share, secret);
+}
+
+auto main(void) -> int {
+	auto openssl = ca::tls::openssl::make();
+	if (!openssl)
+		return openssl.error().cleanup() ? 1 : 2;
+	ca::tls::crypto_table table{};
+	table._agree = agree;
+	counted provider{openssl->crypto(), 0};
+	const ca::tls::crypto crypto{table, &provider};
+
+	const ca::byte base[32] = {9U};
+	ca::byte share[32];
+	ca::byte secret[32];
+	if (!crypto.agree(ca::tls::group::x25519, base, share, secret) || provider.agreements != 1)
+		return 3;
+	return share[0] == secret[0] && openssl->cleanup() ? 0 : 4;
+}
+```
+
+### The engine
+
+Like `http::h1_engine`, it does no I/O. The loop is: receive, `advance`, take `plaintext()`, `send`,
+write `output()`. `advance` also answers the handshake, so `output()` is to be written after it
+whether or not there was plaintext.
+
+- **Spoken**: TLS 1.3 only; AES-128-GCM and ChaCha20-Poly1305, the client choosing; X25519 and
+  P-256, asking again when the client guessed another group; P-256, RSA (2048 to 4096 bits) and
+  Ed25519 keys; ALPN; key updates.
+- **Not spoken**: TLS 1.2, early data (skipped), session resumption, client certificates, choosing
+  a certificate by the name asked for, the client side.
+- A connection holds 33 KiB of buffers: a record is opened, and written, in one piece.
+- Every failure is an alert: `alert_of` names it, and the peer is told.
+- `peer_closed()` tells an end the peer meant from a transport that was cut.

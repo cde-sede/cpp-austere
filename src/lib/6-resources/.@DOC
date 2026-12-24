@@ -4,6 +4,7 @@ Layer 6: objects backed by the operating system, and the services a program uses
 |---|---|
 | `fs/` | `fs::descriptor`: an owned file descriptor with typed, compile-time-checked flags |
 | `io/` | buffered `io::writer`, `io::reader`, `io::stream` over descriptors; `io::out()`, `io::err()`, `io::in()` |
+| `tls/` | `tls::openssl`: the host's libcrypto as the cryptography of `ca::tls` |
 | `print/` | `ca::print`, `ca::printf`, `ca::flush`, `ca::print_trace` |
 
 This is where everything comes together: a descriptor from `fs/` is read through a buffered reader

@@ -14,13 +14,15 @@ Layer 5: the owning data structures, and formatting, which only needs them and t
 | `io/` | in-memory readers and writers, `ring_buffer`, `spsc_ring_buffer`, `read_line`, `read_to_end` |
 | `concurrent/` | `spsc_queue`, `mpmc_queue`, `channel`: queues shared between threads |
 | `fs/` | `fs::path` |
+| `http/` | `http::h1_engine`, `http::h2_engine`: HTTP/1 and HTTP/2 over bytes, without I/O; requests, fields, dates |
+| `tls/` | `tls::server_engine`: TLS 1.3 over bytes; `credentials`; `tls::crypto`, where the cryptography plugs in |
 | `trace/` | `ca::report`, `ca::context`: owned error traces with formatted messages |
 
 ### The rules every collection follows
 
 - Allocator as a template parameter, `A = ca::heap` by default: `dynamic_array<int, arena_allocator>` lives in an arena; `ca::make_in` builds one over any allocator or resource.
 - Construction allocates nothing and cannot fail. Everything that acquires memory (`append`, `reserve`, `insert`, `clone`, ...) returns a `ca::result` the caller must look at.
-- `cleanup()` releases the memory and cleans up the elements that are themselves cleanable, returning the first failure. The destructor is only a failsafe.
+- `cleanup()` releases the memory and cleans up the elements that are themselves cleanable, returning the first failure. The destructor releases nothing: a skipped `cleanup()` leaks.
 - No copy constructor where copying allocates: `clone()` returns a `result`.
 - `operator[]` traps out of range, in every build; `get(i)` returns an optional for an index that may be out of range. Removing functions (`pop`, `remove`) return optionals.
 - The API follows Python where it fits: `append`, `extend`, `pop`, `insert`, `remove`, `count`, `find`; strings have the str methods, maps the dict ones.
@@ -482,7 +484,7 @@ template <typename T, ca::is_allocator A = ca::heap>
 class deque final;
 ```
 
-Growable double-ended queue of T in one ring of memory from A: Python's collections.deque, Rust's VecDeque. append/prepend and pop/pop_front in O(1) at both ends, operator[] in O(1). Construction allocates nothing; reserve, append, prepend, extend, shrink and clone acquire memory and can fail, changing nothing then. Elements live in at most two contiguous runs (as_slices). Clean up with cleanup(); the destructor is a failsafe that frees silently. operator[] traps out of range; get allows the doubt. A stateful A has no default construction and moves with the elements.
+Growable double-ended queue of T in one ring of memory from A: Python's collections.deque, Rust's VecDeque. append/prepend and pop/pop_front in O(1) at both ends, operator[] in O(1). Construction allocates nothing; reserve, append, prepend, extend, shrink and clone acquire memory and can fail, changing nothing then. Elements live in at most two contiguous runs (as_slices). Clean up with cleanup(). operator[] traps out of range; get allows the doubt. A stateful A has no default construction and moves with the elements.
 
 ### alias `deque::rebind`
 
@@ -516,7 +518,7 @@ Empty, drawing memory from allocator.
 auto operator=(self&& other) noexcept -> self&;
 ```
 
-Takes other's contents and allocator; the previous contents are released as by the destructor. Traps when T is cleanable and elements remain: clear() or cleanup() first.
+Takes other's contents and allocator; the previous contents are destroyed and freed. Traps when T is cleanable and elements remain: clear() or cleanup() first.
 
 ### function `deque::capacity`
 
@@ -723,7 +725,7 @@ Relocation: growth, shrink, insert and remove move elements by relocation. For t
 
 Growth and aliasing: appending a T (or nothing) to a full array of trivially copyable T copies the value first, then reallocates; `a.append(a[0])` stays valid. Other arguments are built into the new block before the old one is released. Either way a failed growth changes nothing.
 
-Copy and move: the copy constructor is deleted; clone() is the explicit, fallible copy, in the same allocator (clone_in for another). Move construction and assignment take three pointers and the allocator, noexcept, no allocation. Not trivially copyable (destructor failsafe): passed and returned through memory, so take it by reference and return it by value (NRVO, result<dynamic_array>).
+Copy and move: the copy constructor is deleted; clone() is the explicit, fallible copy, in the same allocator (clone_in for another). Move construction and assignment take three pointers and the allocator, noexcept, no allocation. Not trivially copyable (moving empties the source): passed and returned through memory, so take it by reference and return it by value (NRVO, result<dynamic_array>).
 
 Inlining: the fast paths (append, emplace, operator[], pop) are a handful of instructions. Growth runs in out-of-line static helpers that receive pointers, sizes and the allocator by value, never `this` nor a reference to the allocator member: the caller's array is not address-taken, its members stay in registers. Inlining the heap's fast path there instead cost 5x on append/pop churn with gcc.
 
@@ -756,7 +758,7 @@ template <typename T, ca::is_allocator A = ca::heap>
 class dynamic_array final : public ca::impl::slice_methods<ca::dynamic_array<T, A>, T, const T>;
 ```
 
-Contiguous, growable array of T in memory from A: Python's list. Construction allocates nothing; reserve, append, extend, emplace, insert, resize, shrink and clone acquire memory and can fail. Clean up with cleanup(); the destructor is a failsafe that frees silently. operator[] traps out of range; get allows the doubt. The sequence methods (cut, find, compare, fill, reverse) come from ca::impl::slice_methods and return borrowed_slices into it; into_slice fixes the length. T may be incomplete until a member is used. A stateful A has no default construction and moves with the elements.
+Contiguous, growable array of T in memory from A: Python's list. Construction allocates nothing; reserve, append, extend, emplace, insert, resize, shrink and clone acquire memory and can fail. Clean up with cleanup(). operator[] traps out of range; get allows the doubt. The sequence methods (cut, find, compare, fill, reverse) come from ca::impl::slice_methods and return borrowed_slices into it; into_slice fixes the length. T may be incomplete until a member is used. A stateful A has no default construction and moves with the elements.
 
 ### alias `dynamic_array::rebind`
 
@@ -790,7 +792,7 @@ Empty, drawing memory from allocator.
 auto operator=(self&& other) noexcept -> self&;
 ```
 
-Takes other's contents and allocator; the previous contents are released as by the destructor. Traps when T is cleanable and elements remain: clear() or cleanup() first.
+Takes other's contents and allocator; the previous contents are destroyed and freed. Traps when T is cleanable and elements remain: clear() or cleanup() first.
 
 ### function `dynamic_array::operator[]`
 
@@ -995,7 +997,7 @@ template <ca::is_allocator A = ca::heap>
 class dynamic_bit_array final : public ca::impl::bit_methods<ca::dynamic_bit_array<A>>;
 ```
 
-Growable sequence of bits packed in 64-bit words from A: std::vector\<bool> with whole-word operations, boost::dynamic_bitset. The bit operations (test, set, flip, count, find_next, ones, &=, ...) come from ca::impl::bit_methods. append, resize, reserve and clone acquire memory and can fail, changing nothing then. Clean up with cleanup(); the destructor is a failsafe. Indexed access traps out of range; get allows the doubt.
+Growable sequence of bits packed in 64-bit words from A: std::vector\<bool> with whole-word operations, boost::dynamic_bitset. The bit operations (test, set, flip, count, find_next, ones, &=, ...) come from ca::impl::bit_methods. append, resize, reserve and clone acquire memory and can fail, changing nothing then. Clean up with cleanup(). Indexed access traps out of range; get allows the doubt.
 
 ### alias `dynamic_bit_array::rebind`
 
@@ -1171,7 +1173,7 @@ template <typename T, ca::usz N>
 class inline_array final : public ca::impl::slice_methods<ca::inline_array<T, N>, T, const T>;
 ```
 
-At most N elements of T stored in the object itself: a dynamic_array that never allocates (C++26 std::inplace_vector, Rust's ArrayVec). Operations that would pass N fail with errc::no_space and change nothing. Has the sequence methods (cut, find, compare, fill, reverse) of ca::impl::slice_methods. Trivially copyable when T is; otherwise clone() copies and moving leaves the source empty. Clean up with cleanup() when T is cleanable; the destructor is a failsafe. operator[] traps out of range; get allows the doubt.
+At most N elements of T stored in the object itself: a dynamic_array that never allocates (C++26 std::inplace_vector, Rust's ArrayVec). Operations that would pass N fail with errc::no_space and change nothing. Has the sequence methods (cut, find, compare, fill, reverse) of ca::impl::slice_methods. Trivially copyable when T is; otherwise clone() copies and moving leaves the source empty. Clean up with cleanup() when T is cleanable; the destructor destroys no element. operator[] traps out of range; get allows the doubt.
 
 ### variable `inline_array::CAPACITY`
 
@@ -1222,7 +1224,7 @@ A copy of the elements of view: clone() of each when T has one, else the copy co
 auto operator=(self&& other) noexcept -> self& requires (!ca::is_trivially_copyable<T> && ca::is_move_constructible<T>);
 ```
 
-Destroys the current elements as by the destructor, then relocates other's; other is left empty. Traps when T is cleanable and elements remain: clear() or cleanup() first.
+Destroys the current elements, then relocates other's; other is left empty. Traps when T is cleanable and elements remain: clear() or cleanup() first.
 
 ### function `inline_array::operator[]`
 
@@ -1393,7 +1395,7 @@ template <typename T, ca::is_allocator A = ca::heap>
 class slice final : public ca::impl::slice_methods<ca::slice<T, A>, T, const T>;
 ```
 
-Fixed-length run of T it owns, in memory from A: what a sequence becomes once its length stops changing (Rust's Box<[T]>). Made by make(n, args...), make(view) or dynamic_array::into_slice; those acquire memory and can fail. The sequence methods (cut, find, compare, fill, reverse) come from ca::impl::slice_methods and return borrowed_slices into it. Clean up with cleanup(); the destructor is a failsafe that frees silently. operator[] traps out of range; get allows the doubt. A stateful A has no default construction and moves with the elements.
+Fixed-length run of T it owns, in memory from A: what a sequence becomes once its length stops changing (Rust's Box<[T]>). Made by make(n, args...), make(view) or dynamic_array::into_slice; those acquire memory and can fail. The sequence methods (cut, find, compare, fill, reverse) come from ca::impl::slice_methods and return borrowed_slices into it. Clean up with cleanup(). operator[] traps out of range; get allows the doubt. A stateful A has no default construction and moves with the elements.
 
 ### alias `slice::rebind`
 
@@ -1446,7 +1448,7 @@ A copy of the elements of view, in memory from allocator: clone() of each when T
 auto operator=(self&& other) noexcept -> self&;
 ```
 
-Takes other's contents and allocator; the previous contents are released as by the destructor. Traps when T is cleanable and elements remain: cleanup() first.
+Takes other's contents and allocator; the previous contents are destroyed and freed. Traps when T is cleanable and elements remain: cleanup() first.
 
 ### function `slice::operator[]`
 
@@ -1545,7 +1547,7 @@ template <typename T, ca::usz N, ca::is_allocator A = ca::heap>
 class small_array final : public ca::impl::slice_methods<ca::small_array<T, N, A>, T, const T>;
 ```
 
-Growable array of T keeping its first N elements in the object itself, then moving to memory from A: LLVM's SmallVector. Short instances never allocate; long ones behave as a dynamic_array. reserve, append, extend, emplace, insert, resize and clone acquire memory once past N and can fail, changing nothing then. Has the sequence methods (cut, find, compare, fill, reverse) of ca::impl::slice_methods. Clean up with cleanup(); the destructor is a failsafe that frees silently. operator[] traps out of range; get allows the doubt. A stateful A has no default construction and moves with the elements.
+Growable array of T keeping its first N elements in the object itself, then moving to memory from A: LLVM's SmallVector. Short instances never allocate; long ones behave as a dynamic_array. reserve, append, extend, emplace, insert, resize and clone acquire memory once past N and can fail, changing nothing then. Has the sequence methods (cut, find, compare, fill, reverse) of ca::impl::slice_methods. Clean up with cleanup(). operator[] traps out of range; get allows the doubt. A stateful A has no default construction and moves with the elements.
 
 ### alias `small_array::rebind`
 
@@ -1588,7 +1590,7 @@ Takes other's block, or relocates its inline elements; other is left empty and i
 auto operator=(self&& other) noexcept -> self& requires ca::is_move_constructible<T>;
 ```
 
-Takes other's contents and allocator; the previous contents are released as by the destructor. Traps when T is cleanable and elements remain: clear() or cleanup() first.
+Takes other's contents and allocator; the previous contents are destroyed and freed. Traps when T is cleanable and elements remain: clear() or cleanup() first.
 
 ### function `small_array::capacity`
 
@@ -3121,7 +3123,7 @@ template <ca::is_allocator A = ca::heap>
 class basic_path final;
 ```
 
-A POSIX path, after pathlib's Path, its text in memory from A. Kept normalized: no repeated slash, no trailing slash, no "." component; ".." stays. The empty path is "." and owns no memory. Lexical operations (name, parent, join, match...) never touch the filesystem; the others make the system calls their names say. Building a path allocates and can fail; so there is no operator/, use join. Every path, array and buffer a path builds comes from its allocator. Embedded NULs are rejected (errc::invalid_argument). Clean up with cleanup(); the destructor is a failsafe.
+A POSIX path, after pathlib's Path, its text in memory from A. Kept normalized: no repeated slash, no trailing slash, no "." component; ".." stays. The empty path is "." and owns no memory. Lexical operations (name, parent, join, match...) never touch the filesystem; the others make the system calls their names say. Building a path allocates and can fail; so there is no operator/, use join. Every path, array and buffer a path builds comes from its allocator. Embedded NULs are rejected (errc::invalid_argument). Clean up with cleanup().
 
 ### alias `basic_path::rebind`
 
@@ -3622,6 +3624,1484 @@ Opens path for reading, close-on-exec; the descriptor.
 
 ## `fs/impl/read_to_end.hpp`
 
+## `http/`
+
+HTTP without the network: what a request and a response are, and `h1_engine` and `h2_engine`, which speak HTTP/1.0 and 1.1, and HTTP/2, over bytes the program carries itself. Programs that want a server use `ca::http::serve` or `ca::http::server` (layer 7), built on it.
+
+| Name | Is |
+|---|---|
+| `http::h1_engine<A>` | the server side of a connection: bytes in, events out, responses in, bytes out |
+| `http::h2_engine<A>` | the same for HTTP/2, many exchanges at once |
+| `http::event`, `http::event_kind` | one step of an exchange: a request, bytes of its body, its end, or its early end |
+| `http::request` | a request's head: `method()`, `path()`, `query()`, `authority()`, `fields()`, `content_length()` |
+| `http::field`, `http::fields` | a header field, and those of a message: `fields.get("accept")`, names in any case |
+| `http::engine_limits` | what a peer may send, and how much is held for it |
+| `http::refuse(status)`, `http::status_of(error)` | an error that stands for a status, and back |
+| `http::date` | a time as HTTP writes it |
+
+### The engine
+
+The engine does no I/O, reads no clock and allocates one block when made, so it runs over a socket, a pipe or a string, and the same input always gives the same events however it was split. The loop is always the same: take events until there is none, answer the requests, send `output()`, feed it more.
+
+```c++
+#include "ca/h1_engine.hpp"
+#include "ca/http.hpp"
+#include "ca/sv.hpp"
+
+auto main(void) -> int {
+	auto engine = ca::http::h1_engine<>::make();
+	if (!engine)
+		return 1;
+	ca::sv::str input = "POST /greet HTTP/1.1\r\nHost: example.org\r\nContent-Length: 5\r\n\r\nworld";
+
+	ca::usz body = 0U;
+	while (!input.empty()) {
+		input = input.without_prefix(engine->receive(input));
+		for (;;) {
+			auto event = engine->next_event();
+			if (!event)
+				return 2;
+			if (!*event)
+				break;
+			const ca::http::event& e = **event;
+			if (e.kind() == ca::http::event_kind::request && e.request().path() != "/greet")
+				return 3;
+			if (e.kind() == ca::http::event_kind::body) {
+				body += e.body().size();
+				if (!engine->consume(e.stream(), e.body().size()))
+					return 4;
+			}
+			if (e.kind() == ca::http::event_kind::end && !engine->respond(e.stream(), 200U, {{"content-type", "text/plain"}}, "hello"))
+				return 5;
+		}
+	}
+	const ca::sv::str output{engine->output().data(), engine->output().size()};
+	if (body != 5U || output != "HTTP/1.1 200 OK\r\ncontent-type: text/plain\r\ncontent-length: 5\r\n\r\nhello")
+		return 6;
+	engine->sent(output.size());
+	return engine->cleanup() ? 0 : 7;
+}
+```
+
+- A body is given as it comes, never gathered. Its bytes stay where they were received until `consume` gives them back; until then no more is taken once the buffer is full, and the peer waits.
+- A request that breaks the protocol or a limit makes `next_event` fail; the refusal is already in `output()`, and `is_finished()` turns true once it is sent.
+- `respond` writes a response that fits the output buffer. A longer one goes through `begin`, `send` (which takes what there is room for) and `finish`.
+- The engine writes the framing (Content-Length or chunks, Connection, 100 Continue) and leaves the body out of answers to HEAD. Trailers are checked and dropped. CONNECT is refused with 501, and a request to upgrade the protocol is answered as if it did not ask.
+
+Where two servers could read the same bytes differently, which is how a request is smuggled past a proxy, the engine refuses: a line end that is not CR LF, a folded field, a space before the colon, Content-Length repeated, not in digits or next to Transfer-Encoding, more than one Host.
+
+### HTTP/2
+
+`h2_engine` has the calls and events of `h1_engine`, but many exchanges at once, so its events and answers mix: `stream()` says which exchange each is about. What changes for the program:
+
+- An exchange may end before it is answered, without the connection: `cancelled` when the peer gave it up or left, `refused` when it broke a rule or a limit, the peer told already. Calls for it fail with `errc::not_connected` after.
+- Each exchange with a body has a buffer of its own (`stream_buffer`), so bytes not consumed hold back that upload alone.
+- The peer says how much it takes, per exchange and in all: `send` may take less than all with an empty output, and `sendable` tells when there is room again. `reset` gives one exchange up.
+
+```c++
+#include "ca/h2_engine.hpp"
+#include "ca/http.hpp"
+#include "ca/sv.hpp"
+
+auto main(void) -> int {
+	auto engine = ca::http::h2_engine<>::make();
+	if (!engine)
+		return 1;
+	const char input[] = "PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n"
+		"\0\0\0\x04\0\0\0\0\0"
+		"\0\0\x06\x01\x05\0\0\0\x01\x82\x86\x84\x41\x01h"
+		"\0\0\x06\x01\x05\0\0\0\x03\x82\x86\x85\x41\x01h";
+	if (engine->receive(ca::sv::str{input, sizeof(input) - 1U}) != sizeof(input) - 1U)
+		return 2;
+
+	ca::usz answered = 0U;
+	for (;;) {
+		auto event = engine->next_event();
+		if (!event)
+			return 3;
+		if (!*event)
+			break;
+		const ca::http::event& e = **event;
+		if (e.kind() != ca::http::event_kind::end)
+			continue;
+		if (!engine->respond(e.stream(), e.request().path() == "/" ? 200U : 404U, {}, "hello"))
+			return 4;
+		++answered;
+	}
+	engine->sent(engine->output().size());
+	return answered == 2U && engine->cleanup() ? 0 : 5;
+}
+```
+
+- The program picks the engine: over TLS the two sides agree on `"h2"` or `"http/1.1"`, and in the clear an HTTP/2 connection starts with `PRI * HTTP/2.0`. `http::server` does this by itself.
+- The rules of smuggling hold here too: names in capitals, control characters, blanks around a value, HTTP/1's connection fields, a body that is not as long as announced, or two hosts end the exchange, and never reach the program.
+- A peer that opens and cancels exchanges without end, or sends frames that ask nothing, is cut off with ENHANCE_YOUR_CALM. Priorities are ignored, and nothing is pushed.
+
+### HTTP/3
+
+Its engine is to give the same `event` and `request`.
+
+## `http/date.hpp`
+
+### class `date`
+
+```c++
+class date final;
+```
+
+A time as HTTP writes it, in UTC: "Sun, 06 Nov 1994 08:49:37 GMT".
+
+### function `date::date`
+
+```c++
+date(void) noexcept
+: self{0};
+```
+
+The epoch.
+
+### function `date::date`
+
+```c++
+explicit date(ca::i64 seconds) noexcept;
+```
+
+seconds since the epoch; the epoch itself for years outside 0 to 9999.
+
+## `http/engine_limits.hpp`
+
+### struct `engine_limits`
+
+```c++
+struct engine_limits final;
+```
+
+What an engine accepts from a peer and holds for it. Memory per connection is max_head + input_buffer + output_buffer bytes and max_fields fields, whatever the peer sends.
+
+- max_head: bytes of a request line and its fields; past it 431 (414 when the request line alone is longer). Trailers of a chunked body share the limit.
+- max_fields: fields of a request; past it 431.
+- max_body: bytes of a request body; past it 413.
+- input_buffer: body bytes held until consumed.
+- output_buffer: response bytes held until sent. A response head up to half of it always fits.
+- max_streams: requests an HTTP/2 connection may have open at once.
+- stream_buffer: input_buffer of each HTTP/2 request that has a body. A peer sends this much per round trip at most, so it bounds the speed of an upload. An HTTP/2 connection takes about 45 KiB more than the above, and each open request a block the size of its head, plus stream_buffer when a body follows.
+
+## `http/event.hpp`
+
+### class `event`
+
+```c++
+class event final;
+```
+
+One step of an exchange, from an engine. stream() names the exchange, and is what the engine's respond, send, finish and consume take.
+
+### function `event::event`
+
+```c++
+constexpr event(const ca::http::event_kind kind, const ca::u64 stream, const ca::http::request& request, const ca::span<const ca::byte> body) noexcept
+: _request{&request}, _body{body}, _stream{stream}, _kind{kind};
+```
+
+Made by engines; body is empty unless kind is event_kind::body.
+
+### function `event::request`
+
+```c++
+[[nodiscard]] constexpr auto request(void) const noexcept -> const ca::http::request&;
+```
+
+The request the event belongs to, whatever its kind.
+
+### function `event::body`
+
+```c++
+[[nodiscard]] constexpr auto body(void) const noexcept -> ca::span<const ca::byte>;
+```
+
+The bytes received, valid until consumed.
+
+## `http/event_kind.hpp`
+
+### enum `event_kind`
+
+```c++
+enum class event_kind : ca::u8;
+```
+
+What an engine reports: the head of a request, bytes of its body, the end of it (also when it had no body). An exchange of a protocol with several at once may end alone, before it was answered: cancelled by the peer, or refused by the engine, which told the peer.
+
+## `http/field.hpp`
+
+### class `field`
+
+```c++
+class field final;
+```
+
+A header field, borrowed: `{"content-type", "text/plain"}`. Names of received fields are lowercase.
+
+## `http/fields.hpp`
+
+### class `fields`
+
+```c++
+class fields final;
+```
+
+The header fields of a message, in the order received, borrowed. Lookups are linear and compare names in any case.
+
+### function `fields::fields`
+
+```c++
+constexpr explicit fields(const ca::borrowed_slice<const ca::http::field> list) noexcept
+: _list{list};
+```
+
+Over list, names lowercase.
+
+### function `fields::get`
+
+```c++
+[[nodiscard]] constexpr auto get(const ca::sv::str name) const noexcept -> ca::optional<ca::sv::str>;
+```
+
+The value of the first field called name, or nothing.
+
+### function `fields::count`
+
+```c++
+[[nodiscard]] constexpr auto count(const ca::sv::str name) const noexcept -> ca::usz;
+```
+
+How many fields are called name.
+
+## `http/h1_engine.hpp`
+
+The server side of an HTTP/1.0 and 1.1 connection without I/O: bytes in, events out, responses in, bytes out.
+
+Performance:
+
+- Layout: one block from A holds everything the connection buffers (engine_limits: about 52 KiB by default), allocated by make and never grown; nothing else is allocated, whatever the peer sends. The engine itself is under 400 bytes.
+- A head is scanned for its end once, resuming where the last bytes stopped, then parsed in one pass: names lowercased in place through a 256-byte table, values checked 16 bytes at a time. Every view of the request points into the input buffer; nothing is copied.
+- Body bytes are handed out where they were received. Buffered input moves only to make room, and only once consumed.
+- Response bytes are copied once, into the output buffer.
+
+### class `h1_engine`
+
+```c++
+template <ca::is_allocator A = ca::heap>
+class h1_engine final;
+```
+
+Speaks HTTP/1 for a server over any transport, a test's strings included. Give it what the peer sends (receive, or input_window and received to read in place), take its events until there is none, answer each request with respond, or begin, send and finish, and write out output(), telling it with sent. The connection is over once is_finished().
+
+A request is an exchange, named by its stream: a call for one that ended fails with errc::not_connected. Requests are answered in order, and the next one shows up once the response to the current one is finished. Framing (Content-Length, chunks, keep-alive, 100-continue, bodies of HEAD) is the engine's: a response that names such a field fails with errc::invalid_argument, as does one whose fields hold a line break.
+
+Moving the engine ends the views it gave.
+
+### alias `h1_engine::rebind`
+
+```c++
+template <ca::is_allocator B>
+using rebind = ca::http::h1_engine<B>;
+```
+
+The same engine over allocator B.
+
+### function `h1_engine::h1_engine`
+
+```c++
+h1_engine(self&& other) noexcept
+: _core{other._core}, _block{other._block}, _allocator{other._allocator};
+```
+
+Takes other's connection; other is left over nothing.
+
+### function `h1_engine::make_in`
+
+```c++
+[[nodiscard]] static auto make_in(const A& allocator, const ca::http::engine_limits& limits = self::DEFAULTS) noexcept -> ca::result<self>;
+```
+
+An engine for one new connection, its memory from allocator. errc::invalid_argument for limits too small to work with: under 64 bytes of head or input, 512 of output, or no field.
+
+### function `h1_engine::make`
+
+```c++
+[[nodiscard]] static auto make(const ca::http::engine_limits& limits = self::DEFAULTS) noexcept -> ca::result<self> requires ca::is_stateless_allocator<A>;
+```
+
+make_in over A{}.
+
+### function `h1_engine::wants_input`
+
+```c++
+[[nodiscard]] auto wants_input(void) const noexcept -> bool;
+```
+
+Whether more input is of use now, and has room.
+
+### function `h1_engine::is_finished`
+
+```c++
+[[nodiscard]] auto is_finished(void) const noexcept -> bool;
+```
+
+Whether the connection is over: close it.
+
+### function `h1_engine::output`
+
+```c++
+[[nodiscard]] auto output(void) const noexcept -> ca::span<const char>;
+```
+
+The bytes to send to the peer.
+
+### function `h1_engine::receive`
+
+```c++
+[[nodiscard]] auto receive(const ca::span<const ca::byte> bytes) noexcept -> ca::usz;
+```
+
+Copies as much of bytes as there is room for; returns how many. Less than all means events are to be taken, or body bytes consumed, first; what comes after the last request of a connection is never taken.
+
+### function `h1_engine::input_window`
+
+```c++
+[[nodiscard]] auto input_window(void) noexcept -> ca::span<char>;
+```
+
+Room to read into, empty when wants_input() is false.
+
+### function `h1_engine::received`
+
+```c++
+auto received(const ca::usz count) noexcept -> void;
+```
+
+count bytes were put at the start of input_window().
+
+### function `h1_engine::receive_end`
+
+```c++
+auto receive_end(void) noexcept -> void;
+```
+
+The peer ended its side of the connection. Requests received whole are still answered.
+
+### function `h1_engine::next_event`
+
+```c++
+[[nodiscard]] auto next_event(void) noexcept -> ca::result<ca::optional<ca::http::event>>;
+```
+
+What happened next, or nothing: more input, or a response, is needed. A failure is a request that cannot be accepted (ca::http::status_of names the status); the answer to it is already in output(), and the connection ends after it.
+
+### function `h1_engine::consume`
+
+```c++
+[[nodiscard]] auto consume(const ca::u64 stream, const ca::usz count) noexcept -> ca::result<void>;
+```
+
+Gives back count bytes of body events: only then does their room take more, so a caller that stops consuming stops the peer.
+
+### function `h1_engine::respond`
+
+```c++
+[[nodiscard]] auto respond(const ca::u64 stream, const ca::u32 status, const ca::borrowed_slice<const ca::http::field> fields, const ca::sv::str body) noexcept -> ca::result<void>;
+```
+
+Writes a whole response. errc::no_space, nothing written, when it does not fit the output buffer: begin, send and finish it instead.
+
+### function `h1_engine::begin`
+
+```c++
+[[nodiscard]] auto begin(const ca::u64 stream, const ca::u32 status, const ca::borrowed_slice<const ca::http::field> fields, const ca::optional<ca::u64> length = ca::nullopt) noexcept -> ca::result<void>;
+```
+
+Writes the head of a response whose body is length bytes, or of unknown length.
+
+### function `h1_engine::send`
+
+```c++
+[[nodiscard]] auto send(const ca::u64 stream, const ca::span<const ca::byte> bytes) noexcept -> ca::result<ca::usz>;
+```
+
+Takes bytes of the body, up to the room there is; returns how many.
+
+### function `h1_engine::finish`
+
+```c++
+[[nodiscard]] auto finish(const ca::u64 stream) noexcept -> ca::result<void>;
+```
+
+Ends the body. errc::invalid_argument when fewer bytes than announced were sent.
+
+### function `h1_engine::sent`
+
+```c++
+auto sent(const ca::usz count) noexcept -> void;
+```
+
+The first count bytes of output() went to the peer.
+
+### function `h1_engine::close_after`
+
+```c++
+auto close_after(void) noexcept -> void;
+```
+
+Ends the connection after the current exchange.
+
+### function `h1_engine::cleanup`
+
+```c++
+[[nodiscard]] auto cleanup(void) noexcept -> ca::result<void>;
+```
+
+Gives the memory back; the engine is over nothing after.
+
+## `http/h2_engine.hpp`
+
+The server side of an HTTP/1.0 and 1.1 connection without I/O: bytes in, events out, responses in, bytes out.
+
+Performance:
+
+- Layout: one block from A holds everything the connection buffers (engine_limits: about 52 KiB by default), allocated by make and never grown; nothing else is allocated, whatever the peer sends. The engine itself is under 400 bytes.
+- A head is scanned for its end once, resuming where the last bytes stopped, then parsed in one pass: names lowercased in place through a 256-byte table, values checked 16 bytes at a time. Every view of the request points into the input buffer; nothing is copied.
+- Body bytes are handed out where they were received. Buffered input moves only to make room, and only once consumed.
+- Response bytes are copied once, into the output buffer.
+
+### class `h2_engine`
+
+```c++
+template <ca::is_allocator A = ca::heap>
+class h2_engine final;
+```
+
+Speaks HTTP/2 for a server over any transport, as h1_engine does HTTP/1: the same calls, the same events, but the events and the answers of several exchanges mix, each named by its stream. Three things differ:
+
+- An exchange may end alone: after a cancelled or refused event, calls for it fail with errc::not_connected, and the connection goes on.
+- The body of an exchange is held apart from the others', limits.stream_buffer bytes, so one that is not consumed holds back only its own peer.
+- send takes less than all when the peer has no room for more, however empty output() is: what it sends next may open it again, so ask sendable after taking events.
+
+Views of a request last until next_event is called after its exchange ended. The peer is one that speaks HTTP/2 already: agreed on by TLS (ALPN "h2") or known to.
+
+### alias `h2_engine::rebind`
+
+```c++
+template <ca::is_allocator B>
+using rebind = ca::http::h2_engine<B>;
+```
+
+The same engine over allocator B.
+
+### function `h2_engine::h2_engine`
+
+```c++
+h2_engine(self&& other) noexcept
+: _state{ca::exchange(other._state, nullptr)}, _size{other._size};
+```
+
+Takes other's connection, the views it gave staying valid; other is left over nothing.
+
+### function `h2_engine::make_in`
+
+```c++
+[[nodiscard]] static auto make_in(const A& allocator, const ca::http::engine_limits& limits = self::DEFAULTS) noexcept -> ca::result<self>;
+```
+
+An engine for one new connection, its memory from allocator, a block now and one per exchange. errc::invalid_argument for limits too small to work with, as h1_engine's, or without streams.
+
+### function `h2_engine::make`
+
+```c++
+[[nodiscard]] static auto make(const ca::http::engine_limits& limits = self::DEFAULTS) noexcept -> ca::result<self> requires ca::is_stateless_allocator<A>;
+```
+
+make_in over A{}.
+
+### function `h2_engine::wants_input`
+
+```c++
+[[nodiscard]] auto wants_input(void) const noexcept -> bool;
+```
+
+Whether more input is of use now, and has room.
+
+### function `h2_engine::is_finished`
+
+```c++
+[[nodiscard]] auto is_finished(void) const noexcept -> bool;
+```
+
+Whether the connection is over: close it.
+
+### function `h2_engine::sendable`
+
+```c++
+[[nodiscard]] auto sendable(const ca::u64 stream) const noexcept -> ca::usz;
+```
+
+How much send would take now for stream.
+
+### function `h2_engine::output`
+
+```c++
+[[nodiscard]] auto output(void) const noexcept -> ca::span<const char>;
+```
+
+The bytes to send to the peer.
+
+### function `h2_engine::receive`
+
+```c++
+[[nodiscard]] auto receive(const ca::span<const ca::byte> bytes) noexcept -> ca::usz;
+```
+
+Copies as much of bytes as there is room for; returns how many. Less than all means events are to be taken, or body bytes consumed, first; what comes after the last request of a connection is never taken.
+
+### function `h2_engine::input_window`
+
+```c++
+[[nodiscard]] auto input_window(void) noexcept -> ca::span<char>;
+```
+
+Room to read into, empty when wants_input() is false.
+
+### function `h2_engine::received`
+
+```c++
+auto received(const ca::usz count) noexcept -> void;
+```
+
+count bytes were put at the start of input_window().
+
+### function `h2_engine::receive_end`
+
+```c++
+auto receive_end(void) noexcept -> void;
+```
+
+The peer ended its side of the connection. Requests received whole are still answered.
+
+### function `h2_engine::next_event`
+
+```c++
+[[nodiscard]] auto next_event(void) noexcept -> ca::result<ca::optional<ca::http::event>>;
+```
+
+What happened next, or nothing: more input, or a response, is needed. A failure is a request that cannot be accepted (ca::http::status_of names the status); the answer to it is already in output(), and the connection ends after it.
+
+### function `h2_engine::consume`
+
+```c++
+[[nodiscard]] auto consume(const ca::u64 stream, const ca::usz count) noexcept -> ca::result<void>;
+```
+
+Gives back count bytes of body events: only then does their room take more, so a caller that stops consuming stops the peer.
+
+### function `h2_engine::respond`
+
+```c++
+[[nodiscard]] auto respond(const ca::u64 stream, const ca::u32 status, const ca::borrowed_slice<const ca::http::field> fields, const ca::sv::str body) noexcept -> ca::result<void>;
+```
+
+Writes a whole response. errc::no_space, nothing written, when it does not fit the output buffer: begin, send and finish it instead.
+
+### function `h2_engine::begin`
+
+```c++
+[[nodiscard]] auto begin(const ca::u64 stream, const ca::u32 status, const ca::borrowed_slice<const ca::http::field> fields, const ca::optional<ca::u64> length = ca::nullopt) noexcept -> ca::result<void>;
+```
+
+Writes the head of a response whose body is length bytes, or of unknown length.
+
+### function `h2_engine::send`
+
+```c++
+[[nodiscard]] auto send(const ca::u64 stream, const ca::span<const ca::byte> bytes) noexcept -> ca::result<ca::usz>;
+```
+
+Takes bytes of the body, up to the room there is; returns how many.
+
+### function `h2_engine::finish`
+
+```c++
+[[nodiscard]] auto finish(const ca::u64 stream) noexcept -> ca::result<void>;
+```
+
+Ends the body. errc::invalid_argument when fewer bytes than announced were sent.
+
+### function `h2_engine::sent`
+
+```c++
+auto sent(const ca::usz count) noexcept -> void;
+```
+
+The first count bytes of output() went to the peer.
+
+### function `h2_engine::reset`
+
+```c++
+[[nodiscard]] auto reset(const ca::u64 stream) noexcept -> bool;
+```
+
+Gives an exchange up, the others going on; false when the output is too full to tell the peer yet.
+
+### function `h2_engine::close_after`
+
+```c++
+auto close_after(void) noexcept -> void;
+```
+
+Takes no exchange after those open, and ends the connection with the last.
+
+### function `h2_engine::cleanup`
+
+```c++
+[[nodiscard]] auto cleanup(void) noexcept -> ca::result<void>;
+```
+
+Ends every exchange and gives the memory back; the engine is over nothing after.
+
+## `http/refuse.hpp`
+
+### function `refuse`
+
+```c++
+[[nodiscard]] constexpr auto refuse(const ca::u32 status) noexcept -> ca::failure<ca::error>;
+```
+
+The failure a handler returns to answer with an error status, 400 to 599 (500 for anything else): `return ca::http::refuse(404U);`. status_of reads it back.
+
+## `http/request.hpp`
+
+### class `request`
+
+```c++
+class request final;
+```
+
+The head of a request, borrowed from the engine that parsed it: every view lasts until the exchange ends. The same whatever the protocol: the host is authority(), never a `host` field, and the fields that only concern the connection (connection, transfer-encoding, keep-alive, upgrade, expect) are not among fields().
+
+### function `request::method`
+
+```c++
+[[nodiscard]] constexpr auto method(void) const noexcept -> ca::sv::str;
+```
+
+The method, case kept: "GET".
+
+### function `request::path`
+
+```c++
+[[nodiscard]] constexpr auto path(void) const noexcept -> ca::sv::str;
+```
+
+The target up to '?', percent-encoding kept: "/index.html"; "*" for OPTIONS *.
+
+### function `request::query`
+
+```c++
+[[nodiscard]] constexpr auto query(void) const noexcept -> ca::sv::str;
+```
+
+What follows '?' in the target, percent-encoding kept; empty without one.
+
+### function `request::authority`
+
+```c++
+[[nodiscard]] constexpr auto authority(void) const noexcept -> ca::sv::str;
+```
+
+The host the request is for, with its port when it has one: "example.org:8080". Empty when an HTTP/1.0 peer sent none.
+
+### function `request::content_length`
+
+```c++
+[[nodiscard]] auto content_length(void) const noexcept -> ca::optional<ca::u64>;
+```
+
+The body's size when the peer announced it.
+
+## `http/status_of.hpp`
+
+### function `status_of`
+
+```c++
+[[nodiscard]] constexpr auto status_of(const ca::error error) noexcept -> ca::u32;
+```
+
+The status an error answers a request with: its own when it comes from ca::http::refuse or an engine, 500 for any other.
+
+## `http/version.hpp`
+
+### enum `version`
+
+```c++
+enum class version : ca::u8;
+```
+
+The protocol a request came by. Nothing a handler does depends on it.
+
+## `http/impl/`
+
+The parts of the HTTP/1 engine.
+
+| File | Holds |
+|---|---|
+| `h1_core` | the engine over borrowed memory: scanning, parsing, body framing, response writing |
+| `h1_memory` | how much memory an engine takes for given limits, and an `h1_core` laid over it |
+| `token_bytes` | which bytes a token is made of, and their lowercase |
+| `same_name` | a field name compared in any case |
+| `has_control` | whether a field value holds a byte it may not |
+| `reason_of` | the reason phrases |
+| `status_codes` | where HTTP statuses sit among the `ca::error` codes |
+
+`h1_core` is separate from `h1_engine` so that a connection (layer 7) puts the engine's buffers in its own block, and so that the code is compiled once whatever the allocator.
+
+## `http/impl/h1_core.hpp`
+
+### enum `h1_wait`
+
+```c++
+enum class h1_wait : ca::u8;
+```
+
+What an h1_core waits for: nothing (between requests), the rest of a head, of a body, or the response.
+
+### class `h1_core`
+
+```c++
+class h1_core final;
+```
+
+The server side of an HTTP/1 connection over memory the caller lends, without I/O, clock or allocation: ca::http::h1_engine without its block. Bytes go into input_window() and received(), requests come out of next_event(), and what the response calls write comes out of output(). One exchange at a time; the next request is parsed once the response is finished and the body read, and never while more than half the output waits to be sent.
+
+The input buffer holds, in order, the head of the current request, which stays in place while its exchange lasts, then the body bytes not consumed yet. Framing is strict where two readers of the same bytes could disagree (RFC 9112 11.2): a line ends with CR LF, a field appears on one line, Content-Length appears once, in digits, and never with Transfer-Encoding.
+
+### function `h1_core::h1_core`
+
+```c++
+h1_core(void) noexcept
+: self{nullptr, nullptr, nullptr, ca::http::engine_limits{}};
+```
+
+Over nothing: assign a usable one before any call.
+
+### function `h1_core::h1_core`
+
+```c++
+h1_core(char* const input, char* const output, ca::http::field* const fields, const ca::http::engine_limits& limits) noexcept
+: _input{input}, _output{output}, _fields{fields}, _input_size{limits.max_head + limits.input_buffer}, _output_size{limits.output_buffer}, _max_fields{limits.max_fields}, _max_head{limits.max_head}, _max_body{limits.max_body}, _at{0U}, _end{0U}, _pinned{0U}, _scanned{0U}, _line{0U}, _unconsumed{0U}, _output_at{0U}, _output_end{0U}, _stream{0U}, _body_left{0U}, _body_total{0U}, _drained{0U}, _framing{0U}, _response_left{0U}, _refusal{0U}, _request{}, _body{body_state::done}, _response{response_state::waiting}, _exchange{false}, _end_reported{false}, _blank_skipped{false}, _expects_continue{false}, _body_abandoned{false}, _muted{false}, _last{false}, _ended{false};
+```
+
+Over max_head + input_buffer bytes at input, output_buffer at output and max_fields fields, as limits says.
+
+### function `h1_core::waits_for`
+
+```c++
+[[nodiscard]] auto waits_for(void) const noexcept -> ca::http::impl::h1_wait;
+```
+
+What it waits for.
+
+### function `h1_core::request`
+
+```c++
+[[nodiscard]] constexpr auto request(void) const noexcept -> const ca::http::request&;
+```
+
+The head of the current request.
+
+### function `h1_core::stream`
+
+```c++
+[[nodiscard]] constexpr auto stream(void) const noexcept -> ca::u64;
+```
+
+The current exchange, or the last one: 1, 2, ...
+
+### function `h1_core::unread`
+
+```c++
+[[nodiscard]] constexpr auto unread(void) const noexcept -> ca::span<const char>;
+```
+
+What was received and not read yet.
+
+### function `h1_core::wants_input`
+
+```c++
+[[nodiscard]] auto wants_input(void) const noexcept -> bool;
+```
+
+Whether it has room for more input, and a use for it.
+
+### function `h1_core::input_ended`
+
+```c++
+[[nodiscard]] constexpr auto input_ended(void) const noexcept -> bool;
+```
+
+Whether the peer ended its side.
+
+### function `h1_core::is_finished`
+
+```c++
+[[nodiscard]] constexpr auto is_finished(void) const noexcept -> bool;
+```
+
+Whether the connection is over: no exchange, none to come, nothing to send.
+
+### function `h1_core::response_begun`
+
+```c++
+[[nodiscard]] constexpr auto response_begun(const ca::u64 stream) const noexcept -> bool;
+```
+
+Whether stream's response has begun; false for an exchange that ended.
+
+### function `h1_core::response_done`
+
+```c++
+[[nodiscard]] constexpr auto response_done(void) const noexcept -> bool;
+```
+
+Whether the current exchange's response is finished.
+
+### function `h1_core::output`
+
+```c++
+[[nodiscard]] constexpr auto output(void) const noexcept -> ca::span<const char>;
+```
+
+Response bytes waiting to be sent; sent() takes them off.
+
+### function `h1_core::sendable`
+
+```c++
+[[nodiscard]] auto sendable(void) const noexcept -> ca::usz;
+```
+
+How many bytes send() would take now for the current response.
+
+### function `h1_core::input_window`
+
+```c++
+[[nodiscard]] auto input_window(void) noexcept -> ca::span<char>;
+```
+
+Room for bytes from the peer, empty when wants_input() is false. Moves what is buffered when that makes room; ends the views of consumed body bytes.
+
+### function `h1_core::received`
+
+```c++
+constexpr auto received(const ca::usz count) noexcept -> void;
+```
+
+count bytes were put at the start of input_window().
+
+### function `h1_core::receive_end`
+
+```c++
+constexpr auto receive_end(void) noexcept -> void;
+```
+
+The peer will send no more.
+
+### function `h1_core::next_event`
+
+```c++
+[[nodiscard]] auto next_event(void) noexcept -> ca::result<ca::optional<ca::http::event>>;
+```
+
+The next event the input holds; nothing when it needs more input, or the response. A failure is a request it refuses, status_of saying how: the exchange, if any, is over, the refusal is in output() unless a response had begun, and the connection closes after it.
+
+### function `h1_core::consume`
+
+```c++
+[[nodiscard]] auto consume(ca::u64 stream, ca::usz count) noexcept -> ca::result<void>;
+```
+
+The caller is done with count more of the body bytes received.
+
+### function `h1_core::begin`
+
+```c++
+[[nodiscard]] auto begin(ca::u64 stream, ca::u32 status, ca::borrowed_slice<const ca::http::field> fields, ca::optional<ca::u64> length, ca::sv::str date) noexcept -> ca::result<void>;
+```
+
+Writes a response head; date fills the date field when fields has none and date is not empty.
+
+### function `h1_core::send`
+
+```c++
+[[nodiscard]] auto send(ca::u64 stream, ca::span<const ca::byte> bytes) noexcept -> ca::result<ca::usz>;
+```
+
+Takes as much of bytes as there is room for.
+
+### function `h1_core::finish`
+
+```c++
+[[nodiscard]] auto finish(ca::u64 stream) noexcept -> ca::result<void>;
+```
+
+Ends the response.
+
+### function `h1_core::respond`
+
+```c++
+[[nodiscard]] auto respond(ca::u64 stream, ca::u32 status, ca::borrowed_slice<const ca::http::field> fields, ca::span<const ca::byte> body, ca::sv::str date) noexcept -> ca::result<void>;
+```
+
+begin, send and finish of a body that fits whole, or errc::no_space, nothing written.
+
+### function `h1_core::sent`
+
+```c++
+auto sent(ca::usz count) noexcept -> void;
+```
+
+The first count bytes of output() are sent.
+
+### function `h1_core::close_after`
+
+```c++
+constexpr auto close_after(void) noexcept -> void;
+```
+
+No request after the current one: the connection ends with its response.
+
+### function `h1_core::refuse`
+
+```c++
+auto refuse(ca::u32 status) noexcept -> void;
+```
+
+Answers status for the caller's own reasons (a timeout), as a request next_event refuses.
+
+## `http/impl/h1_memory.hpp`
+
+### function `are_usable`
+
+```c++
+[[nodiscard]] auto are_usable(const ca::http::engine_limits& limits) noexcept -> bool;
+```
+
+Whether an engine can work within limits, and their memory be counted.
+
+### function `h1_memory`
+
+```c++
+[[nodiscard]] auto h1_memory(const ca::http::engine_limits& limits) noexcept -> ca::usz;
+```
+
+Bytes an h1_core of limits works in, usable ones; aligned as a ca::http::field.
+
+### function `h1_core_over`
+
+```c++
+[[nodiscard]] auto h1_core_over(void* memory, const ca::http::engine_limits& limits) noexcept -> ca::http::impl::h1_core;
+```
+
+An h1_core for a new connection over h1_memory(limits) bytes at memory.
+
+## `http/impl/h2_codes.hpp`
+
+### enum `h2_frame`
+
+```c++
+enum class h2_frame : ca::byte;
+```
+
+Types of HTTP/2 frames (RFC 9113 6).
+
+### enum `h2_error`
+
+```c++
+enum class h2_error : ca::u32;
+```
+
+Why a stream or a connection ends (RFC 9113 7).
+
+### variable `H2_HEADER`
+
+```c++
+inline constexpr ca::usz H2_HEADER = 9U;
+```
+
+The size of a frame's header.
+
+### variable `H2_MAX_FRAME`
+
+```c++
+inline constexpr ca::usz H2_MAX_FRAME = 16384U;
+```
+
+The largest frame content received, and sent.
+
+### variable `?`
+
+```c++
+inline constexpr char H2_PREFACE[] = "PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n";
+```
+
+What a client's connection starts with.
+
+### variable `H2_PREFACE_SIZE`
+
+```c++
+inline constexpr ca::usz H2_PREFACE_SIZE = 24U;
+```
+
+The size of H2_PREFACE.
+
+## `http/impl/h2_core.hpp`
+
+### class `h2_core`
+
+```c++
+class h2_core final;
+```
+
+The server side of an HTTP/2 connection (RFC 9113), as h1_core is of an HTTP/1 one, but with many exchanges at once, their memory taken from a stream_memory as they come. Stays where it is made.
+
+An exchange lasts until release(): once response_done(), or after a cancelled or refused event. What the peer sends is only read while half the output is free, and the last RESERVE bytes of the output are kept for answers to its control frames, so that no peer makes it hold more than its buffers. Peers that open and reset streams, or chatter, without end are cut off.
+
+### variable `h2_core::RESERVE`
+
+```c++
+static constexpr ca::usz RESERVE = 128U;
+```
+
+Output kept for control frames.
+
+### function `h2_core::own_memory`
+
+```c++
+[[nodiscard]] static auto own_memory(const ca::http::engine_limits& limits) noexcept -> ca::usz;
+```
+
+The bytes it works in beside what the constructor's other arguments point to, aligned as a pointer.
+
+### function `h2_core::h2_core`
+
+```c++
+h2_core(void* own, ca::http::field* fields, char* text, char* output, const ca::http::engine_limits& limits, const ca::http::impl::stream_memory& memory) noexcept;
+```
+
+Over own_memory(limits) bytes at own, max_fields fields, max_head bytes at text and output_buffer at output.
+
+### function `h2_core::waits_for`
+
+```c++
+[[nodiscard]] auto waits_for(void) const noexcept -> ca::http::impl::h1_wait;
+```
+
+What it waits for.
+
+### function `h2_core::count`
+
+```c++
+[[nodiscard]] auto count(void) const noexcept -> ca::usz;
+```
+
+How many exchanges there are, and the index-th, in no order that lasts.
+
+### function `h2_core::find`
+
+```c++
+[[nodiscard]] auto find(ca::u64 id) const noexcept -> ca::http::impl::h2_stream*;
+```
+
+The exchange id, or null.
+
+### function `h2_core::is_over`
+
+```c++
+[[nodiscard]] auto is_over(ca::u64 id) const noexcept -> bool;
+```
+
+Whether exchange id ended early.
+
+### function `h2_core::is_waiting`
+
+```c++
+[[nodiscard]] auto is_waiting(ca::u64 id) const noexcept -> bool;
+```
+
+Whether the head or the end of a response waits for room in the output.
+
+### function `h2_core::last_stream`
+
+```c++
+[[nodiscard]] auto last_stream(void) const noexcept -> ca::u64;
+```
+
+The last exchange the peer opened.
+
+### function `h2_core::next_event`
+
+```c++
+[[nodiscard]] auto next_event(void) noexcept -> ca::result<ca::optional<ca::http::event>>;
+```
+
+As h1_core's; a failure is the end of the connection, which output() tells the peer, and of every exchange.
+
+### function `h2_core::begin`
+
+```c++
+[[nodiscard]] auto begin(ca::u64 id, ca::u32 status, ca::borrowed_slice<const ca::http::field> fields, ca::optional<ca::u64> length, ca::sv::str date) noexcept -> ca::result<void>;
+```
+
+As h1_core's, but a head there is no room for now waits in memory of its own.
+
+### function `h2_core::reset`
+
+```c++
+[[nodiscard]] auto reset(ca::u64 id) noexcept -> bool;
+```
+
+Gives an exchange up, telling the peer; false when there is no room to tell it yet.
+
+### function `h2_core::release`
+
+```c++
+auto release(ca::u64 id) noexcept -> void;
+```
+
+Forgets an exchange, and gives its memory back.
+
+### function `h2_core::release_finished`
+
+```c++
+auto release_finished(void) noexcept -> void;
+```
+
+release of every exchange that is over.
+
+### function `h2_core::release_all`
+
+```c++
+auto release_all(void) noexcept -> void;
+```
+
+release of every exchange.
+
+### function `h2_core::close_after`
+
+```c++
+auto close_after(void) noexcept -> void;
+```
+
+No exchange after those open.
+
+### function `h2_core::refuse`
+
+```c++
+auto refuse(ca::u32 status) noexcept -> void;
+```
+
+Gives up waiting for the peer: the requests not received whole are answered status, or cut when their response had begun, and are over; the connection is too when it was waited for between requests.
+
+## `http/impl/h2_head.hpp`
+
+### struct `h2_head`
+
+```c++
+struct h2_head final;
+```
+
+What the fields of an HTTP/2 request say, as views of them; _listed fields of _bytes bytes are those a request shows, cookies joined into one.
+
+### variable `MALFORMED`
+
+```c++
+inline constexpr ca::u32 MALFORMED = 1U;
+```
+
+What read_h2_head returns for fields that are no request.
+
+### function `read_h2_head`
+
+```c++
+[[nodiscard]] auto read_h2_head(ca::borrowed_slice<const ca::http::field> list, ca::http::impl::h2_head& head) noexcept -> ca::u32;
+```
+
+Reads the fields of a request (RFC 9113 8): 0 when it is taken, MALFORMED, or the status that refuses it.
+
+### function `are_trailers`
+
+```c++
+[[nodiscard]] auto are_trailers(ca::borrowed_slice<const ca::http::field> list) noexcept -> bool;
+```
+
+Whether list can be the trailers of a request.
+
+### function `copy_fields`
+
+```c++
+[[nodiscard]] auto copy_fields(ca::borrowed_slice<const ca::http::field> list, const ca::http::impl::h2_head& head, ca::http::field* fields, char* text) noexcept -> char*;
+```
+
+Copies the fields head lists to fields, their text to text; returns the end of the text.
+
+### function `copy_text`
+
+```c++
+[[nodiscard]] auto copy_text(ca::sv::str text, char*& at) noexcept -> ca::sv::str;
+```
+
+Copies text to at, which moves past it; returns the copy.
+
+## `http/impl/h2_stream.hpp`
+
+### struct `h2_stream`
+
+```c++
+struct h2_stream final;
+```
+
+An exchange of an HTTP/2 connection, at the start of a block of _size bytes that also holds what the user of the engine wants beside it, its fields, its text and its body.
+
+- _body, _capacity, _end, _unconsumed: the body buffer, how much is written, how much of that is not given back.
+- _credit: what the peer may still send; _window: what may still be sent to it.
+- _head: the response head, while it waits for room in the output.
+
+## `http/impl/has_control.hpp`
+
+### function `has_control`
+
+```c++
+[[nodiscard]] inline auto has_control(const ca::sv::str text) noexcept -> bool;
+```
+
+Whether text holds a byte a field value may not: a control character other than a tab (CR, LF and NUL among them). 16 bytes per step where vectors are on.
+
+## `http/impl/head_rules.hpp`
+
+### function `is_token`
+
+```c++
+[[nodiscard]] auto is_token(ca::sv::str text) noexcept -> bool;
+```
+
+Whether text is a token: a method, a field name.
+
+### function `without_blanks`
+
+```c++
+[[nodiscard]] auto without_blanks(ca::sv::str text) noexcept -> ca::sv::str;
+```
+
+text without the spaces and tabs around it.
+
+### function `parse_length`
+
+```c++
+[[nodiscard]] auto parse_length(ca::sv::str text, ca::u64& length) noexcept -> bool;
+```
+
+Reads a Content-Length; false for anything but digits that fit.
+
+### function `is_authority`
+
+```c++
+[[nodiscard]] auto is_authority(ca::sv::str text) noexcept -> bool;
+```
+
+Whether text can be the host a request is for.
+
+### function `is_response_field`
+
+```c++
+[[nodiscard]] auto is_response_field(const ca::http::field& field) noexcept -> bool;
+```
+
+Whether a response may be given field: a clean name and value, and no framing, which the engines write themselves.
+
+## `http/impl/hpack_decoder.hpp`
+
+### struct `field_list`
+
+```c++
+struct field_list final;
+```
+
+Where decoded fields go: up to _max_fields at _fields, their text in _max_text bytes at _text, and what came of it.
+
+### class `hpack_decoder`
+
+```c++
+class hpack_decoder final;
+```
+
+Decodes the header blocks of an HTTP/2 connection (HPACK, RFC 7541), one after the other: it keeps the fields the peer has it remember, up to 4096 bytes as the RFC counts them.
+
+### function `hpack_decoder::hpack_decoder`
+
+```c++
+hpack_decoder(void) noexcept;
+```
+
+Remembering nothing.
+
+### function `hpack_decoder::decode`
+
+```c++
+[[nodiscard]] auto decode(ca::span<const ca::byte> block, ca::http::impl::field_list& list) noexcept -> bool;
+```
+
+Decodes a whole block into list, which is emptied first. A list too large for it is marked so and holds the fields before, the block still being decoded for what it has remembered. False when the block is malformed: the connection cannot go on.
+
+## `http/impl/hpack_writer.hpp`
+
+### struct `hpack_writer`
+
+```c++
+struct hpack_writer final;
+```
+
+Writes a header block into memory its user knows is large enough. Nothing is remembered across blocks, which the first bytes of each say, so that no state is kept for a peer and no secret of one response shows in the size of another; names of the static table are indexed.
+
+### variable `hpack_writer::OVERHEAD`
+
+```c++
+static constexpr ca::usz OVERHEAD = 12U;
+```
+
+The most a field takes beside its text, and a block beside its fields.
+
+### function `hpack_writer::put_status`
+
+```c++
+auto put_status(const ca::u32 status) noexcept -> void;
+```
+
+The start of a response's block.
+
+### function `hpack_writer::put_field`
+
+```c++
+auto put_field(const ca::sv::str name, const ca::sv::str value) noexcept -> void;
+```
+
+A field, its name put in lowercase.
+
+### function `hpack_writer::_put_number`
+
+```c++
+auto _put_number(const ca::byte bits, const ca::u32 prefix, ca::usz value) noexcept -> void;
+```
+
+value in what prefix leaves of a byte that starts with bits, and more as needed.
+
+## `http/impl/huffman.hpp`
+
+### function `huffman_decode`
+
+```c++
+[[nodiscard]] auto huffman_decode(ca::span<const ca::byte> code, char* out, ca::usz room, ca::usz& size) noexcept -> bool;
+```
+
+Decodes HPACK's Huffman code (RFC 7541, appendix B) into out, as much as room holds; size is what the whole text takes. False when it is malformed: longer padding than a byte, or not of ones, or the end symbol.
+
+## `http/impl/reason_of.hpp`
+
+### function `reason_of`
+
+```c++
+[[nodiscard]] auto reason_of(ca::u32 status) noexcept -> ca::sv::str;
+```
+
+The reason phrase HTTP/1 puts after status, empty for one without a registered name.
+
+## `http/impl/same_name.hpp`
+
+### function `same_name`
+
+```c++
+[[nodiscard]] constexpr auto same_name(const ca::sv::str text, const ca::sv::str lower) noexcept -> bool;
+```
+
+Whether text is lower, a lowercase token, in any case.
+
+## `http/impl/static_table.hpp`
+
+### variable `STATIC_FIELDS`
+
+```c++
+inline constexpr ca::usz STATIC_FIELDS = 61U;
+```
+
+The size of HPACK's static table (RFC 7541, appendix A).
+
+### function `static_field`
+
+```c++
+[[nodiscard]] auto static_field(ca::usz index) noexcept -> const ca::http::field&;
+```
+
+Its entry index, 1 to STATIC_FIELDS.
+
+### function `static_name`
+
+```c++
+[[nodiscard]] auto static_name(ca::sv::str name) noexcept -> ca::usz;
+```
+
+The first entry called name, in any case; 0 when there is none.
+
+## `http/impl/status_codes.hpp`
+
+### variable `STATUS_BASE`
+
+```c++
+inline constexpr int STATUS_BASE = 10000;
+```
+
+HTTP statuses as ca::error codes, past every errno: STATUS_BASE + status.
+
+## `http/impl/stream_memory.hpp`
+
+### struct `stream_memory`
+
+```c++
+struct stream_memory final;
+```
+
+Where an h2_core takes the memory of its streams, blocks aligned to _alignment, null when there is none; and _extra bytes its user wants beside each stream.
+
+## `http/impl/token_bytes.hpp`
+
+### struct `token_bytes`
+
+```c++
+struct token_bytes final;
+```
+
+The bytes a token (a method, a field name) is made of, RFC 9110 5.6.2: each mapped to its lowercase, every other byte to 0.
+
+### function `token_bytes::operator[]`
+
+```c++
+[[nodiscard]] constexpr auto operator[](const char c) const noexcept -> char;
+```
+
+c in lowercase, 0 when no token holds it.
+
+### variable `TOKEN_BYTES`
+
+```c++
+inline constexpr ca::http::impl::token_bytes TOKEN_BYTES;
+```
+
+The one table.
+
 ## `io/`
 
 I/O in memory: readers and writers over buffers and strings, a ring buffer stream, and the line and whole-input readers that work over any buffered reader, a file or a string alike.
@@ -3896,7 +5376,7 @@ template <ca::is_allocator A = ca::heap>
 class ring_buffer final;
 ```
 
-Stream (ca::io::is_stream) over a ring of bytes from allocator A: what write puts in, read takes out, first in first out. Buffered reader and windowed writer, both in place. Never blocks: read returns 0 when the ring is empty (more may come after a write). A write that does not fit is dropped whole: it fails with errc::no_space, also kept sticky; writes then fail until flush() or clear_error() clears it, so the bytes read are always a prefix of whole messages. Build with make / make_in(allocator, capacity), or ca::make_in<ring_buffer<>>(arena, capacity). Cleanup is cleanup(); the destructor is a failsafe doing the same. Not thread-safe.
+Stream (ca::io::is_stream) over a ring of bytes from allocator A: what write puts in, read takes out, first in first out. Buffered reader and windowed writer, both in place. Never blocks: read returns 0 when the ring is empty (more may come after a write). A write that does not fit is dropped whole: it fails with errc::no_space, also kept sticky; writes then fail until flush() or clear_error() clears it, so the bytes read are always a prefix of whole messages. Build with make / make_in(allocator, capacity), or ca::make_in<ring_buffer<>>(arena, capacity). Clean up with cleanup(). Not thread-safe.
 
 ### variable `ring_buffer::ALIGNMENT`
 
@@ -4706,7 +6186,7 @@ template <typename T, ca::is_allocator A = ca::heap>
 class list final;
 ```
 
-Doubly linked list of T, one node per element in memory from A. Elements never move: pointers and iterators to one stay valid until it is removed. append, prepend and insert at a held position in O(1), each acquiring a node and failing with nothing changed; splice moves another list's nodes in O(1); sort is a stable merge on the links. Construction allocates nothing. Clean up with cleanup(); the destructor is a failsafe that frees silently. first and last allow the doubt; dereferencing end() traps. A stateful A has no default construction and moves with the elements.
+Doubly linked list of T, one node per element in memory from A. Elements never move: pointers and iterators to one stay valid until it is removed. append, prepend and insert at a held position in O(1), each acquiring a node and failing with nothing changed; splice moves another list's nodes in O(1); sort is a stable merge on the links. Construction allocates nothing. Clean up with cleanup(). first and last allow the doubt; dereferencing end() traps. A stateful A has no default construction and moves with the elements.
 
 ### alias `list::rebind`
 
@@ -4740,7 +6220,7 @@ Empty, drawing nodes from allocator.
 auto operator=(self&& other) noexcept -> self&;
 ```
 
-Takes other's nodes and allocator; the previous contents are released as by the destructor. Traps when T is cleanable and elements remain: cleanup() first.
+Takes other's nodes and allocator; the previous contents are destroyed and freed. Traps when T is cleanable and elements remain: cleanup() first.
 
 ### function `list::first`
 
@@ -5215,7 +6695,7 @@ template <typename K, typename V, ca::is_allocator A = ca::heap>
 class hashmap final;
 ```
 
-Unordered map from K to V in memory from A, Python's dict API over a Swiss table: map[key] (traps when absent), get, set (d[key] = value), setdefault, pop, popitem, update, keys, values, items, from_keys, contains (in), size (len), clear; clone is dict.copy. Order is the table's, not insertion order. Keys are looked up by lookup_type (an sv for str keys); set and setdefault build the key from what they are given only when it is absent (str keys from literals or views). K is ca::hash-able and compares with == against its lookup type. Construction allocates nothing; set, setdefault, update, reserve and clone acquire memory and can fail, changing nothing. Insertions may move every entry: positions and references do not survive them. Clean up with cleanup(); the destructor is a failsafe that frees silently. A stateful A has no default construction and moves with the entries.
+Unordered map from K to V in memory from A, Python's dict API over a Swiss table: map[key] (traps when absent), get, set (d[key] = value), setdefault, pop, popitem, update, keys, values, items, from_keys, contains (in), size (len), clear; clone is dict.copy. Order is the table's, not insertion order. Keys are looked up by lookup_type (an sv for str keys); set and setdefault build the key from what they are given only when it is absent (str keys from literals or views). K is ca::hash-able and compares with == against its lookup type. Construction allocates nothing; set, setdefault, update, reserve and clone acquire memory and can fail, changing nothing. Insertions may move every entry: positions and references do not survive them. Clean up with cleanup(). A stateful A has no default construction and moves with the entries.
 
 ### alias `hashmap::rebind`
 
@@ -5258,7 +6738,7 @@ dict.fromkeys: each key of keys mapped to a copy of value; later duplicates chan
 auto operator=(self&& other) noexcept -> self&;
 ```
 
-Takes other's entries and allocator; the previous entries are released as by the destructor. Traps when an entry is cleanable and entries remain: clear() or cleanup() first.
+Takes other's entries and allocator; the previous entries are destroyed and freed. Traps when an entry is cleanable and entries remain: clear() or cleanup() first.
 
 ### function `hashmap::begin`
 
@@ -5618,7 +7098,7 @@ template <typename K, typename V, ca::is_allocator A = ca::heap>
 class map final;
 ```
 
-Map from K to V sorted by key, a B-tree in memory from A, with Python's dict API: map[key] (traps when absent), get, set (d[key] = value), setdefault, pop, popitem (the largest key), update, keys, values, items, from_keys, contains (in), size (len), clear; clone is dict.copy. Ordered extras: first, last, pop_first, floor, ceiling, and iteration in key order. Keys are looked up by lookup_type (an sv for str keys) and ordered by compare() when they have it, else by <; set and setdefault build the key from what they are given only when it is absent. Construction allocates nothing; set, setdefault, update and clone acquire memory and can fail, changing nothing. Insertions and removals move entries: positions and references do not survive them. Clean up with cleanup(); the destructor is a failsafe that frees silently. A stateful A has no default construction and moves with the entries.
+Map from K to V sorted by key, a B-tree in memory from A, with Python's dict API: map[key] (traps when absent), get, set (d[key] = value), setdefault, pop, popitem (the largest key), update, keys, values, items, from_keys, contains (in), size (len), clear; clone is dict.copy. Ordered extras: first, last, pop_first, floor, ceiling, and iteration in key order. Keys are looked up by lookup_type (an sv for str keys) and ordered by compare() when they have it, else by <; set and setdefault build the key from what they are given only when it is absent. Construction allocates nothing; set, setdefault, update and clone acquire memory and can fail, changing nothing. Insertions and removals move entries: positions and references do not survive them. Clean up with cleanup(). A stateful A has no default construction and moves with the entries.
 
 ### alias `map::rebind`
 
@@ -5661,7 +7141,7 @@ dict.fromkeys: each key of keys mapped to a copy of value; later duplicates chan
 auto operator=(self&& other) noexcept -> self&;
 ```
 
-Takes other's entries and allocator; the previous entries are released as by the destructor. Traps when an entry is cleanable and entries remain: clear() or cleanup() first.
+Takes other's entries and allocator; the previous entries are destroyed and freed. Traps when an entry is cleanable and entries remain: clear() or cleanup() first.
 
 ### function `map::begin`
 
@@ -5900,7 +7380,7 @@ template <typename K, ca::is_allocator A = ca::heap>
 class set final;
 ```
 
-Unordered set of K in memory from A, Python's set API over a Swiss table: add, discard, remove, pop, contains (in), size (len), update, union_with (set.union, a keyword here), intersection, difference, symmetric_difference, their _update forms, is_subset, is_superset, is_disjoint, ==; clone is set.copy. Keys are looked up by lookup_type (an sv for str keys); add builds the key from what it is given only when absent. K is ca::hash-able and compares with == against its lookup type. Construction allocates nothing; add, update, the set algebra, reserve and clone acquire memory and can fail. Insertions may move every key: positions do not survive them. Clean up with cleanup(); the destructor is a failsafe that frees silently.
+Unordered set of K in memory from A, Python's set API over a Swiss table: add, discard, remove, pop, contains (in), size (len), update, union_with (set.union, a keyword here), intersection, difference, symmetric_difference, their _update forms, is_subset, is_superset, is_disjoint, ==; clone is set.copy. Keys are looked up by lookup_type (an sv for str keys); add builds the key from what it is given only when absent. K is ca::hash-able and compares with == against its lookup type. Construction allocates nothing; add, update, the set algebra, reserve and clone acquire memory and can fail. Insertions may move every key: positions do not survive them. Clean up with cleanup().
 
 ### alias `set::rebind`
 
@@ -5943,7 +7423,7 @@ The distinct keys of keys: set(iterable). On failure the partial set is destroye
 auto operator=(self&& other) noexcept -> self&;
 ```
 
-Takes other's keys and allocator; the previous keys are released as by the destructor. Traps when K is cleanable and keys remain: clear() or cleanup() first.
+Takes other's keys and allocator; the previous keys are destroyed and freed. Traps when K is cleanable and keys remain: clear() or cleanup() first.
 
 ### function `set::begin`
 
@@ -6179,7 +7659,7 @@ The two structures under the maps, and what they share.
 
 ### Swiss table (`hashmap`, `set`)
 
-- `control_group.hpp`: the group of control bytes, one per slot, matched together: `vector_group.hpp` on x86-64 (16 bytes, one SSE2 compare and pmovmskb through `ca::simd`), `swar_group.hpp` elsewhere and in an integer-only build (8 bytes in a 64-bit word, portable, no vector unit needed). A full slot holds the low 7 bits of its key's hash; EMPTY and DELETED have the high bit set. `match(tag)` returns the slots whose tag is equal, so a lookup compares a key only on a tag hit, about 1 in 128 slots. Both give the same interface (`WIDTH`, `SHIFT`, `bits`, `first`, `from`), so the table is written once. `empty_control` is one shared group of EMPTY bytes that every table without storage points at, so lookups need no branch for the empty case.
+- `control_group.hpp`: the group of control bytes, one per slot, matched together: `vector_group.hpp` on x86-64 (16 bytes, one SSE2 compare and pmovmskb through `ca::simd`), `swar_group.hpp` elsewhere and in an integer-only build (8 bytes in a 64-bit word, portable, no vector unit needed). A full slot holds the low 7 bits of its key's hash; EMPTY and DELETED have the high bit set. `match(tag)` returns the slots whose tag is equal, so a lookup compares a key only on a tag hit, about 1 in 128 slots. Both give the same interface (`WIDTH`, `SHIFT`, `mask_type`, `first`, `from`), so the table is written once. `empty_control` is one shared group of EMPTY bytes that every table without storage points at, so lookups need no branch for the empty case.
 - `hash_table.hpp`: the table itself, over slots of any type: one block holding the control bytes then the slots, power-of-two capacity, at most 7/8 full, triangular probing over aligned groups. `hashmap` stores `item<K, V>` in the slots, `set` stores K.
 
 ### B-tree (`map`)
@@ -6513,10 +7993,10 @@ class swar_group final;
 
 Eight control bytes of a hash table, one per slot, matched together in a 64-bit word (SWAR: portable, no vector unit needed). A full slot holds the low 7 bits of its key's hash (high bit clear); EMPTY and DELETED have it set. Masks returned keep the high bit of each matching byte.
 
-### alias `impl::swar_group::bits`
+### alias `impl::swar_group::mask_type`
 
 ```c++
-using bits = ca::u64;
+using mask_type = ca::u64;
 ```
 
 A set of slots of the group, as the matches return it.
@@ -6533,7 +8013,7 @@ The group at control, eight bytes.
 ### function `impl::swar_group::match`
 
 ```c++
-[[nodiscard, gnu::always_inline]] auto match(const ca::u8 tag) const noexcept -> bits;
+[[nodiscard, gnu::always_inline]] auto match(const ca::u8 tag) const noexcept -> mask_type;
 ```
 
 Full slots holding tag; rarely a false positive next to a true one, never on EMPTY or DELETED.
@@ -6541,7 +8021,7 @@ Full slots holding tag; rarely a false positive next to a true one, never on EMP
 ### function `impl::swar_group::first`
 
 ```c++
-[[nodiscard, gnu::always_inline]] static auto first(const bits set) noexcept -> ca::usz;
+[[nodiscard, gnu::always_inline]] static auto first(const mask_type set) noexcept -> ca::usz;
 ```
 
 Index in the group of the first slot of a non-empty set.
@@ -6549,7 +8029,7 @@ Index in the group of the first slot of a non-empty set.
 ### function `impl::swar_group::from`
 
 ```c++
-[[nodiscard, gnu::always_inline]] static auto from(const bits set, const ca::usz lane) noexcept -> bits;
+[[nodiscard, gnu::always_inline]] static auto from(const mask_type set, const ca::usz lane) noexcept -> mask_type;
 ```
 
 The slots of set from index lane of the group on.
@@ -6564,10 +8044,10 @@ class vector_group final;
 
 Sixteen control bytes of a hash table, one per slot, matched together in a 16-byte vector (SSE2: one compare and one pmovmskb). The bytes as swar_group: a full slot holds the low 7 bits of its key's hash, EMPTY and DELETED have the high bit set, so the free slots are the high bits themselves. Masks returned hold bit i for slot i.
 
-### alias `impl::vector_group::bits`
+### alias `impl::vector_group::mask_type`
 
 ```c++
-using bits = ca::u32;
+using mask_type = ca::u32;
 ```
 
 A set of slots of the group, as the matches return it.
@@ -6584,7 +8064,7 @@ The group at control, sixteen bytes, any alignment.
 ### function `impl::vector_group::match`
 
 ```c++
-[[nodiscard, gnu::always_inline]] auto match(const ca::u8 tag) const noexcept -> bits;
+[[nodiscard, gnu::always_inline]] auto match(const ca::u8 tag) const noexcept -> mask_type;
 ```
 
 Full slots holding tag; never EMPTY or DELETED, whose high bit tag lacks.
@@ -6592,7 +8072,7 @@ Full slots holding tag; never EMPTY or DELETED, whose high bit tag lacks.
 ### function `impl::vector_group::first`
 
 ```c++
-[[nodiscard, gnu::always_inline]] static auto first(const bits set) noexcept -> ca::usz;
+[[nodiscard, gnu::always_inline]] static auto first(const mask_type set) noexcept -> ca::usz;
 ```
 
 Index in the group of the first slot of a non-empty set.
@@ -6600,7 +8080,7 @@ Index in the group of the first slot of a non-empty set.
 ### function `impl::vector_group::from`
 
 ```c++
-[[nodiscard, gnu::always_inline]] static auto from(const bits set, const ca::usz lane) noexcept -> bits;
+[[nodiscard, gnu::always_inline]] static auto from(const mask_type set, const ca::usz lane) noexcept -> mask_type;
 ```
 
 The slots of set from index lane of the group on.
@@ -7256,10 +8736,10 @@ Whether every match starts at the text's start (`\A`, or `^` outside multiline, 
 
 ```c++
 template <ca::is_allocator A>
-[[nodiscard]] auto regex_prefix(const ca::impl::regex_tree<A>& tree, const ca::u32 index, ca::basic_str<char, A>& out, bool& whole, bool& ok) noexcept -> bool;
+[[nodiscard]] auto regex_prefix(const ca::impl::regex_tree<A>& tree, const ca::u32 index, ca::basic_str<char, A>& out, bool& whole, bool& intact) noexcept -> bool;
 ```
 
-Appends the literal text every match of node starts with to out; true when the whole node was that text (no group, look or other construct), false otherwise or when out ran out of memory (ok then false).
+Appends the literal text every match of node starts with to out; true when the whole node was that text (no group, look or other construct), false otherwise or when out ran out of memory (intact then false).
 
 ## `regex/impl/regex_compiler.hpp`
 
@@ -7767,7 +9247,7 @@ template <ca::is_character C, ca::is_allocator A = ca::heap>
 class basic_str final : public ca::sv::impl::methods<ca::basic_str<C, A>, C>;
 ```
 
-Growable, NUL-terminated string of code units C, in memory from A, short ones kept inline (see INLINE_CAPACITY). Sizes count code units. Construction allocates nothing; growing can fail and then changes nothing. Clean up with cleanup(); the destructor is a failsafe that frees silently. Converts to sv::basic\<C>. Python's str API: the read-only methods (find, count, strip, split, partition, is_alpha, ...) return views (sv::impl::methods); upper, lower, title, replace, center, ... return a new string from the same allocator. operator[] traps out of range; get allows the doubt. Aliases: str, u8str, u16str, u32str, wstr.
+Growable, NUL-terminated string of code units C, in memory from A, short ones kept inline (see INLINE_CAPACITY). Sizes count code units. Construction allocates nothing; growing can fail and then changes nothing. Clean up with cleanup(). Converts to sv::basic\<C>. Python's str API: the read-only methods (find, count, strip, split, partition, is_alpha, ...) return views (sv::impl::methods); upper, lower, title, replace, center, ... return a new string from the same allocator. operator[] traps out of range; get allows the doubt. Aliases: str, u8str, u16str, u32str, wstr.
 
 ### alias `basic_str::rebind`
 
@@ -8340,6 +9820,936 @@ using wstr = ca::basic_str<wchar_t>;
 
 Growable string of wchar_t, from the heap. make_in\<wstr>(arena, text) puts one in an arena.
 
+## `tls/`
+
+TLS 1.3 for servers, without the network and without the cryptography: ca does the protocol, and calls through `tls::crypto` for the mathematics. Programs that want an HTTPS server give `ca::http::server_options` an identity (layer 7) and need nothing else from here.
+
+| Name | Is |
+|---|---|
+| `tls::server_engine<A>` | the server side of a connection: records in, plaintext out, plaintext in, records out |
+| `tls::credentials<A>`, `tls::identity` | a certificate chain and its key, from PEM; what connections borrow of them |
+| `tls::crypto`, `tls::crypto_table` | the cryptography, as a table of functions and what they work with |
+| `tls::sha256_state`, `tls::aead_state` | the memory an implementation keeps a computation in |
+| `tls::cipher`, `tls::group`, `tls::signature_scheme`, `tls::private_key` | what the functions are asked for |
+| `tls::alert`, `tls::alert_of(error)` | why a connection ended |
+
+This is new code nobody outside has reviewed. Keep a proven TLS proxy in front of what matters.
+
+### The cryptography
+
+`crypto_table` is all of it: SHA-256, two ciphers, a key agreement, loading a key and signing with it. The one implementation there is, `ca::tls::openssl` (layer 6), asks the host's libcrypto. Another one is a filled table; nothing else changes, and functions can be replaced one at a time by forwarding the others. Its states live in `crypto_state`, large enough for an implementation that keeps everything there and allocates nothing.
+
+```c++
+#include "ca/crypto.hpp"
+#include "ca/openssl.hpp"
+
+struct counted final {
+	ca::tls::crypto inner;
+	int agreements;
+};
+
+static auto inner(void* provider) noexcept -> const ca::tls::crypto& {
+	return static_cast<counted*>(provider)->inner;
+}
+
+static auto agree(void* provider, const ca::tls::group group, const ca::span<const ca::byte> peer, const ca::span<ca::byte> share, const ca::span<ca::byte> secret) noexcept -> ca::result<void> {
+	++static_cast<counted*>(provider)->agreements;
+	return inner(provider).agree(group, peer, share, secret);
+}
+
+auto main(void) -> int {
+	auto openssl = ca::tls::openssl::make();
+	if (!openssl)
+		return openssl.error().cleanup() ? 1 : 2;
+	ca::tls::crypto_table table{};
+	table._agree = agree;
+	counted provider{openssl->crypto(), 0};
+	const ca::tls::crypto crypto{table, &provider};
+
+	const ca::byte base[32] = {9U};
+	ca::byte share[32];
+	ca::byte secret[32];
+	if (!crypto.agree(ca::tls::group::x25519, base, share, secret) || provider.agreements != 1)
+		return 3;
+	return share[0] == secret[0] && openssl->cleanup() ? 0 : 4;
+}
+```
+
+### The engine
+
+Like `http::h1_engine`, it does no I/O. The loop is: receive, `advance`, take `plaintext()`, `send`, write `output()`. `advance` also answers the handshake, so `output()` is to be written after it whether or not there was plaintext.
+
+- **Spoken**: TLS 1.3 only; AES-128-GCM and ChaCha20-Poly1305, the client choosing; X25519 and P-256, asking again when the client guessed another group; P-256, RSA (2048 to 4096 bits) and Ed25519 keys; ALPN; key updates.
+- **Not spoken**: TLS 1.2, early data (skipped), session resumption, client certificates, choosing a certificate by the name asked for, the client side.
+- A connection holds 33 KiB of buffers: a record is opened, and written, in one piece.
+- Every failure is an alert: `alert_of` names it, and the peer is told.
+- `peer_closed()` tells an end the peer meant from a transport that was cut.
+
+## `tls/alert.hpp`
+
+### enum `alert`
+
+```c++
+enum class alert : ca::u8;
+```
+
+Why a TLS connection ended, as told to the other side (RFC 8446 6).
+
+## `tls/alert_of.hpp`
+
+### function `alert_of`
+
+```c++
+[[nodiscard]] inline auto alert_of(const ca::error error) noexcept -> ca::optional<ca::tls::alert>;
+```
+
+The alert in an error of a TLS engine, sent or received; nothing for another error.
+
+## `tls/cipher.hpp`
+
+### enum `cipher`
+
+```c++
+enum class cipher : ca::u16;
+```
+
+The record ciphers of TLS 1.3 offered, by their cipher suite code: both with SHA-256, a 12-byte nonce and a 16-byte tag; keys of 16 and 32 bytes.
+
+## `tls/credentials.hpp`
+
+### class `credentials`
+
+```c++
+template <ca::is_allocator A = ca::heap>
+class credentials final;
+```
+
+The certificates and the private key of a server, loaded once and shared by every connection through identity().
+
+### alias `credentials::rebind`
+
+```c++
+template <ca::is_allocator B>
+using rebind = ca::tls::credentials<B>;
+```
+
+The same credentials over allocator B.
+
+### function `credentials::make_in`
+
+```c++
+[[nodiscard]] static auto make_in(const A& allocator, const ca::tls::crypto& crypto, const ca::sv::str chain, const ca::sv::str key) noexcept -> ca::result<self>;
+```
+
+From PEM texts, as certificate tools write them: chain, the server's certificate first, then those between it and a root; key, its private key (P-256, RSA or Ed25519), not encrypted. The memory comes from allocator, the cryptography is crypto's. errc::invalid_argument for a text that is not that, errc::no_space for a chain over 14000 bytes. That the key is the certificate's is not checked: clients would refuse.
+
+### function `credentials::make`
+
+```c++
+[[nodiscard]] static auto make(const ca::tls::crypto& crypto, const ca::sv::str chain, const ca::sv::str key) noexcept -> ca::result<self> requires ca::is_stateless_allocator<A>;
+```
+
+make_in over A{}.
+
+### function `credentials::identity`
+
+```c++
+[[nodiscard]] auto identity(void) const noexcept -> ca::tls::identity;
+```
+
+What connections use, valid until cleanup().
+
+### function `credentials::cleanup`
+
+```c++
+[[nodiscard]] auto cleanup(void) noexcept -> ca::result<void>;
+```
+
+Forgets the key and gives the memory back.
+
+## `tls/crypto.hpp`
+
+### class `crypto`
+
+```c++
+class crypto final;
+```
+
+An implementation of the cryptography, borrowed: a crypto_table and the provider its functions work with, which may be null when they need none. Two words, copied freely; both outlive what uses it.
+
+### function `crypto::crypto`
+
+```c++
+constexpr crypto(void) noexcept
+: _table{nullptr}, _provider{nullptr};
+```
+
+None: nothing may be called.
+
+### function `crypto::holds`
+
+```c++
+[[nodiscard]] constexpr auto holds(void) const noexcept -> bool;
+```
+
+Whether there is one.
+
+### function `crypto::sha256_begin`
+
+```c++
+auto sha256_begin(ca::tls::sha256_state& state) const noexcept -> void;
+```
+
+The functions of crypto_table.
+
+## `tls/crypto_state.hpp`
+
+### struct `crypto_state`
+
+```c++
+template <ca::usz N>
+struct crypto_state final;
+```
+
+N bytes an implementation of ca::tls::crypto keeps a running computation in: a type of its own, or a pointer to one.
+
+### alias `sha256_state`
+
+```c++
+using sha256_state = ca::tls::crypto_state<128U>;
+```
+
+A SHA-256 under way; copying the bytes copies the computation.
+
+### alias `aead_state`
+
+```c++
+using aead_state = ca::tls::crypto_state<512U>;
+```
+
+A cipher with its key set; stays where it was begun.
+
+## `tls/crypto_table.hpp`
+
+### struct `crypto_table`
+
+```c++
+struct crypto_table final;
+```
+
+The cryptography TLS stands on, and all of it: whoever fills this table provides it, and nothing else in ca knows how it is done. The first argument of each function is the provider the table is paired with in a ca::tls::crypto. Sizes are those of the enums; a function is only given spans of the right ones. Operations on secrets must take the same time whatever the secret.
+
+- _sha256_begin, _sha256_add, _sha256_end: SHA-256 into 32 bytes; end may be called on a copy.
+- _aead_begin, _aead_end: sets a key in a state, and forgets it.
+- _seal, _open: encrypts, decrypts text in place, with a 12-byte nonce and 16-byte tag; _open fails, the text then worthless, unless tag is right.
+- _agree: makes a new key pair, writes its public share and what it shares with peer's. Fails for a peer share that is no valid point, or makes an all-zero secret.
+- _load_key, _free_key: a private key from DER (PKCS #8, SEC 1 or PKCS #1).
+- _sign: signs content by the key's scheme (which does the hashing); returns the size, at most 512.
+
+## `tls/group.hpp`
+
+### enum `group`
+
+```c++
+enum class group : ca::u16;
+```
+
+The key exchanges offered, by their code: public shares of 32 bytes for x25519, of 65 for secp256r1 (an uncompressed point); shared secrets of 32 for both.
+
+## `tls/identity.hpp`
+
+### class `identity`
+
+```c++
+class identity final;
+```
+
+What a server proves itself with, borrowed from the ca::tls::credentials that made it: the certificates, the key, and the cryptography. The default one holds nothing: no TLS.
+
+### function `identity::identity`
+
+```c++
+constexpr identity(const ca::tls::crypto& crypto, const ca::tls::private_key& key, const ca::span<const ca::byte> certificates) noexcept
+: _crypto{crypto}, _key{key}, _certificates{certificates};
+```
+
+certificates is the whole Certificate message to send.
+
+### function `identity::holds`
+
+```c++
+[[nodiscard]] constexpr auto holds(void) const noexcept -> bool;
+```
+
+Whether it is one.
+
+## `tls/private_key.hpp`
+
+### struct `private_key`
+
+```c++
+struct private_key final;
+```
+
+A signing key held by an implementation of ca::tls::crypto, and how it signs.
+
+## `tls/server_engine.hpp`
+
+### class `server_engine`
+
+```c++
+template <ca::is_allocator A = ca::heap>
+class server_engine final;
+```
+
+The server side of a TLS 1.3 connection, without I/O: what the peer sends goes in by receive, or input_window and received; advance opens it; plaintext() is what it said, to be given back with consume. What there is to say goes in by send, and output() is what to write to the peer, told with sent: before the handshake is done too, so after every advance.
+
+No early data, resumption or client certificate. A failure of advance is a TLS alert (ca::tls::alert_of), which output() then holds for the peer; the connection is over.
+
+### alias `server_engine::rebind`
+
+```c++
+template <ca::is_allocator B>
+using rebind = ca::tls::server_engine<B>;
+```
+
+The same engine over allocator B.
+
+### function `server_engine::server_engine`
+
+```c++
+server_engine(self&& other) noexcept
+: _core{ca::exchange(other._core, nullptr)}, _allocator{other._allocator};
+```
+
+Takes other's connection, views of it staying valid; other is left over nothing.
+
+### function `server_engine::make_in`
+
+```c++
+[[nodiscard]] static auto make_in(const A& allocator, const ca::tls::identity& identity, const ca::borrowed_slice<const ca::sv::str> protocols = {}) noexcept -> ca::result<self>;
+```
+
+An engine for one new connection, its memory from allocator. identity comes from ca::tls::credentials; protocols are the application protocols spoken (ALPN), the preferred first; both outlive the engine. A client that names protocols and none of these is refused. errc::invalid_argument for an identity that holds nothing.
+
+### function `server_engine::make`
+
+```c++
+[[nodiscard]] static auto make(const ca::tls::identity& identity, const ca::borrowed_slice<const ca::sv::str> protocols = {}) noexcept -> ca::result<self> requires ca::is_stateless_allocator<A>;
+```
+
+make_in over A{}.
+
+### function `server_engine::is_established`
+
+```c++
+[[nodiscard]] auto is_established(void) const noexcept -> bool;
+```
+
+Whether the handshake is done, and send takes bytes.
+
+### function `server_engine::protocol`
+
+```c++
+[[nodiscard]] auto protocol(void) const noexcept -> ca::sv::str;
+```
+
+The application protocol agreed on, empty when the client named none.
+
+### function `server_engine::peer_closed`
+
+```c++
+[[nodiscard]] auto peer_closed(void) const noexcept -> bool;
+```
+
+Whether the peer said it is done sending. A transport that ends without it may have been cut by someone else.
+
+### function `server_engine::output`
+
+```c++
+[[nodiscard]] auto output(void) const noexcept -> ca::span<const ca::byte>;
+```
+
+The bytes to send to the peer.
+
+### function `server_engine::plaintext`
+
+```c++
+[[nodiscard]] auto plaintext(void) const noexcept -> ca::span<const ca::byte>;
+```
+
+What the peer said, until consumed.
+
+### function `server_engine::receive`
+
+```c++
+[[nodiscard]] auto receive(const ca::span<const ca::byte> bytes) noexcept -> ca::usz;
+```
+
+Copies as much of bytes as there is room for; returns how many.
+
+### function `server_engine::input_window`
+
+```c++
+[[nodiscard]] auto input_window(void) noexcept -> ca::span<ca::byte>;
+```
+
+Room to read into; ends the view plaintext() gave.
+
+### function `server_engine::received`
+
+```c++
+auto received(const ca::usz count) noexcept -> void;
+```
+
+count bytes were put at the start of input_window().
+
+### function `server_engine::advance`
+
+```c++
+[[nodiscard]] auto advance(void) noexcept -> ca::result<void>;
+```
+
+Opens what was received, up to the next plaintext: none after it means more input is needed.
+
+### function `server_engine::consume`
+
+```c++
+auto consume(const ca::usz count) noexcept -> void;
+```
+
+The first count bytes of plaintext() were taken.
+
+### function `server_engine::send`
+
+```c++
+[[nodiscard]] auto send(const ca::span<const ca::byte> bytes) noexcept -> ca::usz;
+```
+
+Encrypts bytes for the peer, up to the room there is; returns how many. None until is_established().
+
+### function `server_engine::sent`
+
+```c++
+auto sent(const ca::usz count) noexcept -> void;
+```
+
+The first count bytes of output() went to the peer.
+
+### function `server_engine::close`
+
+```c++
+auto close(void) noexcept -> void;
+```
+
+Tells the peer nothing more is sent.
+
+### function `server_engine::cleanup`
+
+```c++
+[[nodiscard]] auto cleanup(void) noexcept -> ca::result<void>;
+```
+
+Forgets the keys and gives the memory back; the engine is over nothing after.
+
+## `tls/signature_scheme.hpp`
+
+### enum `signature_scheme`
+
+```c++
+enum class signature_scheme : ca::u16;
+```
+
+How a server's key signs, by its code: an EC key on P-256, an RSA key, an Ed25519 key.
+
+## `tls/impl/`
+
+The parts of the TLS engine.
+
+| File | Holds |
+|---|---|
+| `engine_core` | records over borrowed memory: what `server_engine` and an HTTP connection are made of |
+| `server_handshake` | the handshake in messages, knowing nothing of records: QUIC carries the same ones |
+| `client_hello` | reading a ClientHello |
+| `key_schedule` | HMAC, HKDF and the secrets of RFC 8446 7.1 |
+| `record_keys` | the key, nonce and count of one direction |
+| `byte_reader`, `byte_writer` | big-endian fields; the reader checks bounds, once at the end |
+| `pem` | PEM blocks and base64 |
+| `secret` | 32 bytes |
+| `alert_codes` | where alerts sit among the `ca::error` codes |
+
+Secrets are wiped when they are done with. Bytes of the peer are only read through `byte_reader`, or after the size they are in was checked in `engine_core`.
+
+## `tls/impl/alert_codes.hpp`
+
+### variable `ALERT_BASE`
+
+```c++
+inline constexpr int ALERT_BASE = 11000;
+```
+
+TLS alerts as ca::error codes, past the HTTP statuses: ALERT_BASE + alert.
+
+### function `alert_error`
+
+```c++
+[[nodiscard]] constexpr auto alert_error(const ca::tls::alert alert) noexcept -> ca::error;
+```
+
+The error of alert.
+
+## `tls/impl/byte_reader.hpp`
+
+### class `byte_reader`
+
+```c++
+class byte_reader final;
+```
+
+Reads the big-endian fields of a message. Past the end it gives zeros and empty spans, and is_whole() is false from then on: a message is read through, then checked once.
+
+### function `byte_reader::empty`
+
+```c++
+[[nodiscard]] auto empty(void) const noexcept -> bool;
+```
+
+Whether nothing is left.
+
+### function `byte_reader::is_whole`
+
+```c++
+[[nodiscard]] auto is_whole(void) const noexcept -> bool;
+```
+
+Whether nothing was read past the end.
+
+### function `byte_reader::take`
+
+```c++
+[[nodiscard]] auto take(const ca::usz count) noexcept -> ca::span<const ca::byte>;
+```
+
+The next count bytes.
+
+### function `byte_reader::number`
+
+```c++
+[[nodiscard]] auto number(const ca::usz size) noexcept -> ca::u32;
+```
+
+A number of size bytes, at most 4.
+
+### function `byte_reader::vector`
+
+```c++
+[[nodiscard]] auto vector(const ca::usz size) noexcept -> ca::span<const ca::byte>;
+```
+
+The bytes after a size of size bytes.
+
+## `tls/impl/byte_writer.hpp`
+
+### class `byte_writer`
+
+```c++
+class byte_writer final;
+```
+
+Writes the big-endian fields of a message into memory its user knows is large enough.
+
+### function `byte_writer::written`
+
+```c++
+[[nodiscard]] auto written(void) const noexcept -> ca::span<const ca::byte>;
+```
+
+What was written.
+
+### function `byte_writer::end`
+
+```c++
+[[nodiscard]] auto end(void) const noexcept -> ca::byte*;
+```
+
+Where the next byte goes.
+
+### function `byte_writer::number`
+
+```c++
+auto number(const ca::u32 value, const ca::usz size) noexcept -> void;
+```
+
+value over size bytes.
+
+### function `byte_writer::skip`
+
+```c++
+auto skip(const ca::usz count) noexcept -> void;
+```
+
+count bytes were written at end().
+
+### function `byte_writer::open`
+
+```c++
+[[nodiscard]] auto open(const ca::usz size) noexcept -> ca::usz;
+```
+
+Room for a size of size bytes, filled in by close once what it counts is written; returns where it is.
+
+## `tls/impl/client_hello.hpp`
+
+### struct `client_hello`
+
+```c++
+struct client_hello final;
+```
+
+What a ClientHello offers, as views of it: lists are without their size, and empty when absent.
+
+### function `read_client_hello`
+
+```c++
+[[nodiscard]] auto read_client_hello(ca::span<const ca::byte> body) noexcept -> ca::result<ca::tls::impl::client_hello>;
+```
+
+Reads the body of a ClientHello. Fails with an alert: for one that is malformed, repeats an extension, does not offer TLS 1.3 or lacks what it takes.
+
+### function `lists`
+
+```c++
+[[nodiscard]] auto lists(ca::span<const ca::byte> list, ca::u32 value) noexcept -> bool;
+```
+
+Whether value is among the 16-bit numbers of list.
+
+## `tls/impl/engine_core.hpp`
+
+### class `engine_core`
+
+```c++
+class engine_core final;
+```
+
+The records of a TLS server connection, over borrowed memory: ca::tls::server_engine without its allocator. Stays where it is made; cleanup() before its memory goes.
+
+Input holds, in order: plaintext not yet taken (application data, or the start of a handshake message), then records not yet opened. Records are opened in place.
+
+### variable `engine_core::MAX_TEXT`
+
+```c++
+static constexpr ca::usz MAX_TEXT = 16384U;
+```
+
+The largest text of a record.
+
+### variable `engine_core::INPUT`
+
+```c++
+static constexpr ca::usz INPUT = 5U + MAX_TEXT + 256U;
+```
+
+Room for the largest record received.
+
+### variable `engine_core::RESERVE`
+
+```c++
+static constexpr ca::usz RESERVE = 256U;
+```
+
+Room kept in the output for what is sent beside application data.
+
+### variable `engine_core::OUTPUT`
+
+```c++
+static constexpr ca::usz OUTPUT = 5U + MAX_TEXT + 1U + 16U + RESERVE;
+```
+
+Room for the largest record sent, and the reserve.
+
+### variable `engine_core::MEMORY`
+
+```c++
+static constexpr ca::usz MEMORY = INPUT + OUTPUT;
+```
+
+Bytes it works in.
+
+### function `engine_core::engine_core`
+
+```c++
+engine_core(void* memory, const ca::tls::identity& identity, ca::borrowed_slice<const ca::sv::str> protocols) noexcept;
+```
+
+For a new connection, over MEMORY bytes at memory.
+
+### function `engine_core::input_ended`
+
+```c++
+[[nodiscard]] auto input_ended(void) const noexcept -> bool;
+```
+
+Whether the peer is done sending: it said so, or its transport ended.
+
+### function `engine_core::peer_closed`
+
+```c++
+[[nodiscard]] auto peer_closed(void) const noexcept -> bool;
+```
+
+Whether the peer said it is done sending.
+
+### function `engine_core::cleanup`
+
+```c++
+auto cleanup(void) noexcept -> void;
+```
+
+Forgets the keys.
+
+## `tls/impl/key_schedule.hpp`
+
+### function `hmac`
+
+```c++
+[[nodiscard]] auto hmac(const ca::tls::crypto& crypto, ca::span<const ca::byte> key, ca::span<const ca::byte> message) noexcept -> ca::tls::impl::secret;
+```
+
+HMAC-SHA-256 of message under key, at most 64 bytes.
+
+### function `expand_label`
+
+```c++
+auto expand_label(const ca::tls::crypto& crypto, const ca::tls::impl::secret& secret, ca::sv::str label, ca::span<const ca::byte> context, ca::span<ca::byte> out) noexcept -> void;
+```
+
+HKDF-Expand-Label of RFC 8446 7.1 into out, at most 32 bytes; context at most 32.
+
+### function `derive_secret`
+
+```c++
+[[nodiscard]] auto derive_secret(const ca::tls::crypto& crypto, const ca::tls::impl::secret& secret, ca::sv::str label, const ca::tls::impl::secret& hash) noexcept -> ca::tls::impl::secret;
+```
+
+Derive-Secret of RFC 8446 7.1, the messages given by their hash.
+
+### function `empty_hash`
+
+```c++
+[[nodiscard]] auto empty_hash(const ca::tls::crypto& crypto) noexcept -> ca::tls::impl::secret;
+```
+
+SHA-256 of nothing.
+
+### function `same_secret`
+
+```c++
+[[nodiscard]] auto same_secret(const ca::tls::impl::secret& a, ca::span<const ca::byte> b) noexcept -> bool;
+```
+
+Whether a is b, in a time that does not depend on where they differ.
+
+## `tls/impl/pem.hpp`
+
+### struct `pem_block`
+
+```c++
+struct pem_block final;
+```
+
+One block of a PEM text: what follows BEGIN, and the base64 up to END.
+
+### function `next_pem`
+
+```c++
+[[nodiscard]] auto next_pem(ca::sv::str& text) noexcept -> ca::optional<ca::tls::impl::pem_block>;
+```
+
+The next block of text, which then starts after it; nothing when there is none.
+
+### function `decode_base64`
+
+```c++
+[[nodiscard]] auto decode_base64(ca::sv::str base64, ca::span<ca::byte> out) noexcept -> ca::result<ca::usz>;
+```
+
+Decodes base64, line breaks skipped, into out, which has room for 3 bytes of every 4 characters; returns the size. errc::invalid_argument for anything else.
+
+## `tls/impl/record_keys.hpp`
+
+### class `record_keys`
+
+```c++
+class record_keys final;
+```
+
+What protects the records of one direction: a key, a nonce and the count of records, all from a traffic secret. Stays where it is made.
+
+### function `record_keys::record_keys`
+
+```c++
+record_keys(void) noexcept;
+```
+
+None yet.
+
+### function `record_keys::count`
+
+```c++
+[[nodiscard]] auto count(void) const noexcept -> ca::u64;
+```
+
+Records protected or opened since the key was set.
+
+### function `record_keys::set`
+
+```c++
+[[nodiscard]] auto set(const ca::tls::crypto& crypto, ca::tls::cipher cipher, const ca::tls::impl::secret& secret) noexcept -> ca::result<void>;
+```
+
+Takes the keys of secret in place of those there were.
+
+### function `record_keys::update`
+
+```c++
+[[nodiscard]] auto update(const ca::tls::crypto& crypto) noexcept -> ca::result<void>;
+```
+
+The keys after a KeyUpdate.
+
+### function `record_keys::seal`
+
+```c++
+[[nodiscard]] auto seal(const ca::tls::crypto& crypto, ca::span<const ca::byte> header, ca::span<ca::byte> text, ca::span<ca::byte> tag) noexcept -> ca::result<void>;
+```
+
+Protects, opens the next record's text in place; tag is 16 bytes.
+
+### function `record_keys::wipe`
+
+```c++
+auto wipe(const ca::tls::crypto& crypto) noexcept -> void;
+```
+
+Forgets them.
+
+## `tls/impl/secret.hpp`
+
+### variable `SECRET_SIZE`
+
+```c++
+inline constexpr ca::usz SECRET_SIZE = 32U;
+```
+
+The size of SHA-256's digests, and so of every secret here.
+
+### struct `secret`
+
+```c++
+struct secret final;
+```
+
+A digest, or a secret of the key schedule.
+
+## `tls/impl/server_handshake.hpp`
+
+### class `server_handshake`
+
+```c++
+class server_handshake final;
+```
+
+The server's side of a TLS 1.3 handshake, in messages: how they travel, in records or in QUIC, is its user's. receive_hello until has_keys(), write_flight, then receive_finished. Messages are whole, their 4-byte header included. Every failure is an alert.
+
+### variable `server_handshake::HELLO_ROOM`
+
+```c++
+static constexpr ca::usz HELLO_ROOM = 160U;
+```
+
+The room receive_hello writes in.
+
+### variable `server_handshake::FLIGHT_ROOM`
+
+```c++
+static constexpr ca::usz FLIGHT_ROOM = 1024U;
+```
+
+The room write_flight takes beside the certificates.
+
+### function `server_handshake::server_handshake`
+
+```c++
+server_handshake(const ca::tls::identity& identity, ca::borrowed_slice<const ca::sv::str> protocols) noexcept;
+```
+
+For one connection; protocols are the application protocols spoken, the preferred first, and outlive it.
+
+### function `server_handshake::has_keys`
+
+```c++
+[[nodiscard]] auto has_keys(void) const noexcept -> bool;
+```
+
+Whether a hello was agreed to: client() and server() are set, write_flight is next.
+
+### function `server_handshake::has_early_data`
+
+```c++
+[[nodiscard]] auto has_early_data(void) const noexcept -> bool;
+```
+
+Whether the client sends early data, which is never accepted: it is to be skipped.
+
+### function `server_handshake::protocol`
+
+```c++
+[[nodiscard]] auto protocol(void) const noexcept -> ca::sv::str;
+```
+
+The application protocol agreed on, empty when the client named none.
+
+### function `server_handshake::client`
+
+```c++
+[[nodiscard]] auto client(void) const noexcept -> const ca::tls::impl::secret&;
+```
+
+The secrets of the handshake's keys, then those of the application's, set by write_flight.
+
+### function `server_handshake::receive_hello`
+
+```c++
+[[nodiscard]] auto receive_hello(ca::span<const ca::byte> message, ca::byte* out) noexcept -> ca::result<ca::usz>;
+```
+
+Takes a ClientHello, writes the ServerHello to out, HELLO_ROOM bytes, and returns its size. When has_keys() is false after, it asks for another hello instead.
+
+### function `server_handshake::write_flight`
+
+```c++
+[[nodiscard]] auto write_flight(ca::span<ca::byte> out) noexcept -> ca::result<ca::usz>;
+```
+
+Writes the rest of the server's messages, to be sent under server().
+
+### function `server_handshake::receive_finished`
+
+```c++
+[[nodiscard]] auto receive_finished(ca::span<const ca::byte> message) noexcept -> ca::result<void>;
+```
+
+Takes the client's Finished, which ends the handshake.
+
+### function `server_handshake::wipe`
+
+```c++
+auto wipe(void) noexcept -> void;
+```
+
+Forgets every secret.
+
 ## `trace/`
 
 `ca::report<A>`: an error with its trace, owned, with formatted messages. The thread trace of layer 3 is free but limited: literal messages only, and it belongs to the thread, so the next failure replaces it. A report copies it into memory of its own, so it survives being stored, returned through many layers, or handed to another thread, and its frames can carry formatted text such as the path that failed.
@@ -8433,7 +10843,7 @@ template <ca::is_allocator A = ca::heap>
 class report final;
 ```
 
-An error and its trace, owned, in memory from A: what to return as E once an error leaves the thread or needs formatted context. of(e) copies the thread's trace of e; context("reading {}", path) adds a frame here (the caller); see also ca::context. Prints with `{}` as ca::trace::record. Clean up with cleanup(); the destructor is a failsafe.
+An error and its trace, owned, in memory from A: what to return as E once an error leaves the thread or needs formatted context. of(e) copies the thread's trace of e; context("reading {}", path) adds a frame here (the caller); see also ca::context. Prints with `{}` as ca::trace::record. Clean up with cleanup().
 
 ### alias `report::rebind`
 

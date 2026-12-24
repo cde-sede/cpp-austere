@@ -10,6 +10,7 @@
 #include "3-system/net/local_endpoint.hpp"
 #include "3-system/net/peer_endpoint.hpp"
 #include "3-system/net/receive_from.hpp"
+#include "3-system/net/send.hpp"
 #include "3-system/net/send_to.hpp"
 #include "3-system/net/set_socket_option.hpp"
 #include "3-system/net/shutdown.hpp"
