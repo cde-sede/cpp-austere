@@ -222,7 +222,7 @@ namespace ca {
 		   filesystem; the others make the system calls their names say. Building a path allocates
 		   and can fail; so there is no operator/, use join. Every path, array and buffer a path
 		   builds comes from its allocator. Embedded NULs are rejected (errc::invalid_argument).
-		   Clean up with cleanup(); the destructor is a failsafe. */
+		   Clean up with cleanup(). */
 		template <ca::is_allocator A = ca::heap>
 		class basic_path final {
 
@@ -286,11 +286,6 @@ namespace ca {
 				constexpr basic_path(self&& other) noexcept
 				: _data{ca::exchange(other._data, nullptr)}, _size{ca::exchange(other._size, 0U)}, _allocator{other._allocator} {
 				}
-
-				// Failsafe for a skipped cleanup(): frees silently.
-				// ~basic_path(void) noexcept {
-				// 	this->_release();
-				// }
 
 				/* @DOC text, normalized, in memory from allocator. */
 				[[nodiscard]] static auto make_in(const A& allocator, const ca::sv::str text) noexcept -> ca::result<self> {

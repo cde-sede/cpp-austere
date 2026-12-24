@@ -96,7 +96,7 @@ namespace ca {
 	   with errc::no_space and change nothing. Has the sequence methods (cut, find, compare, fill,
 	   reverse) of ca::impl::slice_methods. Trivially copyable when T is; otherwise clone() copies
 	   and moving leaves the source empty. Clean up with cleanup() when T is cleanable; the
-	   destructor is a failsafe. operator[] traps out of range; get allows the doubt. */
+	   destructor destroys no element. operator[] traps out of range; get allows the doubt. */
 	template <typename T, ca::usz N>
 	class inline_array final : public ca::impl::slice_methods<ca::inline_array<T, N>, T, const T> {
 
@@ -170,11 +170,6 @@ namespace ca {
 			~inline_array(void) noexcept {
 			}
 
-			// Failsafe for a skipped cleanup(): destroys the elements, silently.
-			// ~inline_array(void) noexcept {
-			// 	ca::destroy_n(_slots, _size);
-			// }
-
 			/* @DOC A copy of the elements of view: clone() of each when T has one, else the copy
 			   constructor. errc::no_space when view holds more than N. On a failed element clone, the
 			   partial copy is destroyed and that error returned. */
@@ -212,7 +207,7 @@ namespace ca {
 
 			auto operator=(self&&) noexcept -> self& requires ca::is_trivially_copyable<T> = default;
 
-			/* @DOC Destroys the current elements as by the destructor, then relocates other's; other
+			/* @DOC Destroys the current elements, then relocates other's; other
 			   is left empty. Traps when T is cleanable and elements remain: clear() or cleanup()
 			   first. */
 			auto operator=(self&& other) noexcept -> self& requires (!ca::is_trivially_copyable<T> && ca::is_move_constructible<T>) {

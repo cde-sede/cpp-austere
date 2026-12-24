@@ -60,8 +60,8 @@ namespace ca {
 		   once handled, flush() returns and clears it. When writing out fails, the bytes not
 		   written stay pending, never retried behind the caller's back: flush() retries them,
 		   discard() drops them; a message still being formatted is dropped whole unless part of
-		   it already went out. Cleanup is flush(); the destructor is a failsafe that writes out
-		   pending bytes silently. Not thread-safe: one writer per thread (ca::io::out() is). */
+		   it already went out. Cleanup is flush(); skipping it loses pending bytes. Not
+		   thread-safe: one writer per thread (ca::io::out() is). */
 		class writer final {
 
 
@@ -114,14 +114,6 @@ namespace ca {
 				constexpr writer(self&& other) noexcept
 				: _begin{ca::exchange(other._begin, nullptr)}, _at{ca::exchange(other._at, nullptr)}, _end{ca::exchange(other._end, nullptr)}, _fd{ca::exchange(other._fd, -1)}, _mode{other._mode}, _error{other._error} {
 				}
-
-				// Failsafe for a skipped flush(): writes pending bytes out, ignoring errors.
-				// ~writer(void) noexcept {
-				//
-				// 	const char* from = _begin;
-				// 	if (from != _at)
-				// 		static_cast<void>(self::_emit(_fd, from, _at));
-				// }
 
 
 				// -- assignment operators -----------------------------------

@@ -106,8 +106,7 @@ namespace ca {
 
 	/* @DOC Growable, NUL-terminated string of code units C, in memory from A, short ones kept
 	   inline (see INLINE_CAPACITY). Sizes count code units. Construction allocates nothing;
-	   growing can fail and then changes nothing. Clean up with cleanup(); the destructor is a
-	   failsafe that frees silently. Converts to sv::basic<C>. Python's str API: the
+	   growing can fail and then changes nothing. Clean up with cleanup(). Converts to sv::basic<C>. Python's str API: the
 	   read-only methods (find, count, strip, split, partition, is_alpha, ...) return views
 	   (sv::impl::methods); upper, lower, title, replace, center, ... return a new string
 	   from the same allocator. operator[] traps out of range; get allows the doubt. Aliases: str, u8str, u16str,
@@ -207,11 +206,6 @@ namespace ca {
 				ca::copy_bytes(_short, other._short, sizeof(allocated));
 				other._reset();
 			}
-
-			// Failsafe for a skipped cleanup(): frees silently.
-			// ~basic_str(void) noexcept {
-			// 	this->_release();
-			// }
 
 			/* @DOC A copy of text, in memory from allocator (none when it fits inline). */
 			[[nodiscard]] static auto make_in(const A& allocator, const view_type text) noexcept -> ca::result<self> {

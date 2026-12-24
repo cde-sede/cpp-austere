@@ -162,8 +162,7 @@ namespace ca {
 	   (str keys from literals or views). K is ca::hash-able and compares with == against its
 	   lookup type. Construction allocates nothing; set, setdefault, update, reserve and clone
 	   acquire memory and can fail, changing nothing. Insertions may move every entry: positions
-	   and references do not survive them. Clean up with cleanup(); the destructor is a failsafe
-	   that frees silently. A stateful A has no default construction and moves with the
+	   and references do not survive them. Clean up with cleanup(). A stateful A has no default construction and moves with the
 	   entries. */
 	template <typename K, typename V, ca::is_allocator A = ca::heap>
 	class hashmap final {
@@ -233,9 +232,6 @@ namespace ca {
 			: _table{ca::move(other._table)} {
 			}
 
-			// Failsafe for a skipped cleanup(): destroys the entries and frees, silently.
-			// ~hashmap(void) noexcept = default;
-
 			/* @DOC dict.fromkeys: each key of keys mapped to a copy of value; later duplicates
 			   change nothing. On failure the partial map is destroyed and that error returned. */
 			[[nodiscard]] static auto from_keys(const ca::borrowed_slice<const K> keys, const V& value) noexcept -> ca::result<self>
@@ -262,8 +258,8 @@ namespace ca {
 
 			auto operator=(const self&) -> self& = delete;
 
-			/* @DOC Takes other's entries and allocator; the previous entries are released as by the
-			   destructor. Traps when an entry is cleanable and entries remain: clear() or cleanup()
+			/* @DOC Takes other's entries and allocator; the previous entries are destroyed and
+			   freed. Traps when an entry is cleanable and entries remain: clear() or cleanup()
 			   first. */
 			auto operator=(self&& other) noexcept -> self& {
 

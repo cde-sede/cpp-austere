@@ -65,11 +65,6 @@ namespace ca {
 			: _state{ca::exchange(other._state, nullptr)} {
 			}
 
-			// Failsafe for a skipped cleanup().
-			// ~arena(void) noexcept {
-			// 	ca::impl::arena_release(_state);
-			// }
-
 			/* @DOC An arena with its first chunk, chunk_size bytes rounded up to pages. */
 			[[nodiscard]] static auto make(ca::usz chunk_size = self::CHUNK_SIZE) noexcept -> ca::result<self>;
 

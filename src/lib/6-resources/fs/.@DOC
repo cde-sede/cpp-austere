@@ -59,7 +59,7 @@ both are compile errors.
 ### Ownership
 
 A descriptor is one int and relocates with a memcpy. `cleanup()` closes it (the descriptor is gone
-even when close fails, and a closed one succeeds); the destructor closes silently as a failsafe;
+even when close fails, and a closed one succeeds); the destructor does not, so skipping it leaks;
 assigning over an open one traps. `adopt(fd)` takes ownership of a raw descriptor, `release()`
 gives it up, `native()` reads it without giving it up, and `duplicate(options)` opens a second
 descriptor on the same open file, sharing offset and status flags.

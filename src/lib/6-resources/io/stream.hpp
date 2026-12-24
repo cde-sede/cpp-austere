@@ -37,8 +37,7 @@ namespace ca {
 		   terminal), each buffering into memory the caller provides. The reader is tied to the
 		   writer: pending output is written before a read may block, so a request is sent before
 		   its answer is awaited. Reads report errors per call, writes per call and sticky (see ca::io::writer). Cleanup
-		   is flush(); the destructor is a failsafe writing out pending bytes silently. Not
-		   thread-safe. */
+		   is flush(); skipping it loses pending bytes. Not thread-safe. */
 		class stream final {
 
 

@@ -58,7 +58,7 @@ namespace ca {
 	/* @DOC An error and its trace, owned, in memory from A: what to return as E once an error
 	   leaves the thread or needs formatted context. of(e) copies the thread's trace of e;
 	   context("reading {}", path) adds a frame here (the caller); see also ca::context. Prints
-	   with `{}` as ca::trace::record. Clean up with cleanup(); the destructor is a failsafe. */
+	   with `{}` as ca::trace::record. Clean up with cleanup(). */
 	template <ca::is_allocator A = ca::heap>
 	class report final {
 
@@ -107,9 +107,6 @@ namespace ca {
 			report(const self&) = delete;
 
 			report(self&&) noexcept = default;
-
-			// Failsafe for a skipped cleanup(): frees, silently.
-			// ~report(void) noexcept = default;
 
 
 			// -- assignment operators ---------------------------------------

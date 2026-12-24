@@ -30,8 +30,8 @@ namespace ca {
 
 	/* @DOC Sole owner of one T in memory from A, or of nothing; from make, or make_in
 	   (ca::make_in<unique<T>> over any allocator). Move-only; the allocator moves with the object. cleanup() runs T's cleanup() when T is cleanable, then its
-	   destructor, then gives the memory back; the destructor is a failsafe doing the same
-	   silently. Holding a stateless allocator, as wide as a pointer. */
+	   destructor, then gives the memory back. Holding a stateless allocator, as wide as a
+	   pointer. */
 	template <typename T, ca::is_allocator A = ca::heap>
 	class unique final {
 
@@ -97,11 +97,6 @@ namespace ca {
 			: _object{ca::exchange(other._object, nullptr)}, _allocator{other._allocator} {
 			}
 
-			// Failsafe for a skipped cleanup(): destroys the object and frees, silently.
-			// ~unique(void) noexcept {
-			// 	this->_release();
-			// }
-
 			/* @DOC Takes ownership of object, built in memory of at least sizeof(T) bytes, aligned for
 			   T, from allocator or a copy of it. */
 			[[nodiscard]] static constexpr auto adopt(T* const object, const A& allocator) noexcept -> self {
@@ -138,8 +133,8 @@ namespace ca {
 
 			auto operator=(const self&) -> self& = delete;
 
-			/* @DOC Takes other's object and allocator; the previous object is released as by the
-			   destructor. Traps when T is cleanable and an object remains: cleanup() first. */
+			/* @DOC Takes other's object and allocator; the previous object is destroyed and
+			   its memory freed. Traps when T is cleanable and an object remains: cleanup() first. */
 			auto operator=(self&& other) noexcept -> self& {
 
 				if (this == &other)

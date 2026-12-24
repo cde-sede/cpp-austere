@@ -103,8 +103,7 @@ namespace ca {
 	   compare() when they have it, else by <; set and setdefault build the key from what they
 	   are given only when it is absent. Construction allocates nothing; set, setdefault, update
 	   and clone acquire memory and can fail, changing nothing. Insertions and removals move
-	   entries: positions and references do not survive them. Clean up with cleanup(); the
-	   destructor is a failsafe that frees silently. A stateful A has no default construction
+	   entries: positions and references do not survive them. Clean up with cleanup(). A stateful A has no default construction
 	   and moves with the entries. */
 	template <typename K, typename V, ca::is_allocator A = ca::heap>
 	class map final {
@@ -198,11 +197,6 @@ namespace ca {
 			: _root{ca::exchange(other._root, nullptr)}, _size{ca::exchange(other._size, 0U)}, _allocator{other._allocator} {
 			}
 
-			// Failsafe for a skipped cleanup(): destroys the entries and frees, silently.
-			// ~map(void) noexcept {
-			// 	this->_release();
-			// }
-
 			/* @DOC dict.fromkeys: each key of keys mapped to a copy of value; later duplicates
 			   change nothing. On failure the partial map is destroyed and that error returned. */
 			[[nodiscard]] static auto from_keys(const ca::borrowed_slice<const K> keys, const V& value) noexcept -> ca::result<self>
@@ -226,8 +220,8 @@ namespace ca {
 
 			auto operator=(const self&) -> self& = delete;
 
-			/* @DOC Takes other's entries and allocator; the previous entries are released as by the
-			   destructor. Traps when an entry is cleanable and entries remain: clear() or cleanup()
+			/* @DOC Takes other's entries and allocator; the previous entries are destroyed and
+			   freed. Traps when an entry is cleanable and entries remain: clear() or cleanup()
 			   first. */
 			auto operator=(self&& other) noexcept -> self& {
 

@@ -49,7 +49,7 @@
    Copy and move: the copy constructor is deleted; clone() is the explicit, fallible copy, in the
    same allocator (clone_in for another). Move construction and assignment take three pointers
    and the allocator, noexcept, no allocation. Not trivially
-   copyable (destructor failsafe): passed and returned through memory, so take it by reference
+   copyable (moving empties the source): passed and returned through memory, so take it by reference
    and return it by value (NRVO, result<dynamic_array>).
 
    Inlining: the fast paths (append, emplace, operator[], pop) are a handful of instructions.
@@ -143,7 +143,7 @@ namespace ca {
 
 	/* @DOC Contiguous, growable array of T in memory from A: Python's list. Construction allocates
 	   nothing; reserve, append, extend, emplace, insert, resize, shrink and clone acquire memory
-	   and can fail. Clean up with cleanup(); the destructor is a failsafe that frees silently.
+	   and can fail. Clean up with cleanup().
 	   operator[] traps out of range; get allows the doubt. The sequence methods (cut, find, compare, fill, reverse) come
 	   from ca::impl::slice_methods and return borrowed_slices into it; into_slice fixes the
 	   length. T may be incomplete until a member is used. A stateful A has no default
@@ -224,18 +224,13 @@ namespace ca {
 			  _allocator{other._allocator} {
 			}
 
-			// Failsafe for a skipped cleanup(): destroys the elements and frees, silently.
-			// ~dynamic_array(void) noexcept {
-			// 	this->_release();
-			// }
-
 
 			// -- assignment operators ---------------------------------------
 
 			auto operator=(const self&) -> self& = delete;
 
-			/* @DOC Takes other's contents and allocator; the previous contents are released as by the
-			   destructor. Traps when T is cleanable and elements remain: clear() or cleanup() first. */
+			/* @DOC Takes other's contents and allocator; the previous contents are destroyed
+			   and freed. Traps when T is cleanable and elements remain: clear() or cleanup() first. */
 			auto operator=(self&& other) noexcept -> self& {
 
 				if (this == &other)

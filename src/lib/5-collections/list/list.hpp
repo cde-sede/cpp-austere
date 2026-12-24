@@ -235,8 +235,7 @@ namespace ca {
 	   pointers and iterators to one stay valid until it is removed. append, prepend and insert
 	   at a held position in O(1), each acquiring a node and failing with nothing changed;
 	   splice moves another list's nodes in O(1); sort is a stable merge on the links.
-	   Construction allocates nothing. Clean up with cleanup(); the destructor is a failsafe that
-	   frees silently. first and last allow the doubt; dereferencing end() traps. A stateful A has
+	   Construction allocates nothing. Clean up with cleanup(). first and last allow the doubt; dereferencing end() traps. A stateful A has
 	   no default construction and moves with the elements. */
 	template <typename T, ca::is_allocator A = ca::heap>
 	class list final {
@@ -305,18 +304,13 @@ namespace ca {
 			  _allocator{other._allocator} {
 			}
 
-			// Failsafe for a skipped cleanup(): destroys the elements and frees, silently.
-			// ~list(void) noexcept {
-			// 	this->_release();
-			// }
-
 
 			// -- assignment operators ---------------------------------------
 
 			auto operator=(const self&) -> self& = delete;
 
-			/* @DOC Takes other's nodes and allocator; the previous contents are released as by the
-			   destructor. Traps when T is cleanable and elements remain: cleanup() first. */
+			/* @DOC Takes other's nodes and allocator; the previous contents are destroyed and
+			   freed. Traps when T is cleanable and elements remain: cleanup() first. */
 			auto operator=(self&& other) noexcept -> self& {
 
 				if (this == &other)

@@ -14,8 +14,13 @@ happens in one. An object goes through three steps, each reporting its own failu
 - Initialisation: constructors only initialize. They acquire nothing.
 - Cleanup: a type owning resources (memory, descriptors, mappings) is `ca::is_cleanable`: its
   `cleanup() -> result<void>` releases everything it owns and reports a failure, such as a close
-  or a flush that failed. Its destructor remains only as a failsafe that releases silently what a
-  skipped `cleanup()` left.
+  or a flush that failed. Nothing does it in its place: what a skipped `cleanup()` left leaks, and
+  bytes a writer still holds are lost.
+
+No type of ca does anything in its destructor: it could not report a failure, and a trap skips it.
+`ca::optional` and `ca::result` are the only exceptions. They hold their value in place, so their
+destructor runs the value's; it is trivial when the value's is. It does not call `cleanup()`: a
+`result<str>` still needs its string cleaned up.
 
 `make` and `make_in` are the acquisition step of every ca type, the names `ca::make` and
 `ca::make_in` call: `arena::make()`, `str::make(text)`, `slice<T>::make(view)`. When acquiring

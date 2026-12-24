@@ -46,7 +46,7 @@ namespace ca {
 		   over(fd) / adopt(file), or make / make_in(allocator, file, mode, capacity),
 		   ca::make_in<buffered_writer<>>(arena, ...). A writer itself:
 		   print and format_to write into it. Cleanup is cleanup() (flush, free, close: first
-		   error); the destructor is a failsafe doing the same silently. */
+		   error); skipping it loses pending bytes. */
 		template <ca::is_allocator A = ca::heap>
 		class buffered_writer final {
 
@@ -92,14 +92,6 @@ namespace ca {
 				buffered_writer(self&& other) noexcept
 				: _owned{ca::move(other._owned)}, _writer{ca::move(other._writer)}, _allocator{other._allocator} {
 				}
-
-				// Failsafe for a skipped cleanup(): flushes, frees and closes, ignoring errors.
-				// ~buffered_writer(void) noexcept {
-				//
-				// 	static_cast<void>(_writer.flush());
-				// 	self::_free(_allocator, _writer.buffer());
-				// 	static_cast<void>(_writer.set_buffer(ca::span<char>{}));
-				// }
 
 				/* @DOC Over fd, borrowed, with a capacity-byte buffer from allocator. */
 				[[nodiscard]] static auto make_in(const A& allocator, const int fd, const ca::io::buffering mode, const ca::usz capacity) noexcept

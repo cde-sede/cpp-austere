@@ -33,21 +33,6 @@ namespace ca {
 
 			constinit thread_local ca::io::writer* out_current = nullptr;
 
-			/* @DOC Flushes the exiting thread's out() at exit. */
-			struct out_exit_flush final {
-
-					using self = ca::io::impl::out_exit_flush;
-
-					constexpr out_exit_flush(void) noexcept {
-					}
-
-					~out_exit_flush(void) noexcept {
-						if (ca::io::impl::out_current != nullptr)
-							static_cast<void>(ca::io::impl::out_current->flush());
-					}
-
-			}; // struct out_exit_flush
-
 		} // namespace impl
 
 	} // namespace io
@@ -59,8 +44,20 @@ alignas(ca::io::writer) static constinit thread_local ca::byte out_slot[sizeof(c
 static constinit thread_local char out_buffer[out_capacity]{};
 static constinit ca::atomic<ca::u32> key_state{key_none}; // file-state: ignore
 static constinit ca::usz key_id = 0U; // file-state: ignore
-static constinit ca::io::impl::out_exit_flush exit_flush{}; // file-state: ignore
 
+extern "C" auto atexit(void (*function)(void)) noexcept -> int; // ns-leak: ignore
+
+
+static auto flush_at_exit(void) noexcept -> void {
+	if (ca::io::impl::out_current != nullptr)
+		static_cast<void>(ca::io::impl::out_current->flush());
+}
+
+/* Registered at load, so that it runs after every handler main registers and flushes what they
+   print. */
+[[gnu::constructor]] static auto register_exit(void) noexcept -> void {
+	static_cast<void>(::atexit(&flush_at_exit));
+}
 
 static auto flush_at_thread_exit(void* const writer) noexcept -> void {
 	static_cast<void>(static_cast<ca::io::writer*>(writer)->flush());

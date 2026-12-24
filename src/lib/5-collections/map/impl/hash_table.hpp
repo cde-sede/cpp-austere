@@ -143,11 +143,6 @@ namespace ca {
 				  _growth{ca::exchange(other._growth, 0U)}, _allocator{other._allocator} {
 				}
 
-				// Failsafe for a skipped cleanup(): destroys the slots and frees, silently.
-				// ~hash_table(void) noexcept {
-				// 	this->_release();
-				// }
-
 
 				// -- assignment operators -----------------------------------
 

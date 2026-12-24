@@ -44,7 +44,7 @@ namespace ca {
 		   resizable; over a borrowed descriptor (an int or a ca::fs::descriptor that outlives it)
 		   or an adopted one (moved in), closed by cleanup(). Build with over(fd) / adopt(file), or
 		   make / make_in(allocator, file, capacity), ca::make_in<buffered_reader<>>(arena, ...). Cleanup is cleanup() (free, close:
-		   the close error); the destructor is a failsafe doing the same silently. */
+		   the close error). */
 		template <ca::is_allocator A = ca::heap>
 		class buffered_reader final {
 
@@ -90,11 +90,6 @@ namespace ca {
 				buffered_reader(self&& other) noexcept
 				: _owned{ca::move(other._owned)}, _reader{ca::move(other._reader)}, _allocator{other._allocator} {
 				}
-
-				// Failsafe for a skipped cleanup(): frees and closes, ignoring errors.
-				// ~buffered_reader(void) noexcept {
-				// 	self::_free(_allocator, _reader.buffer());
-				// }
 
 				/* @DOC Over fd, borrowed, with a capacity-byte buffer (> 0) from allocator. */
 				[[nodiscard]] static auto make_in(const A& allocator, const int fd, const ca::usz capacity) noexcept -> ca::result<self> {

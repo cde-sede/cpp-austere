@@ -82,9 +82,6 @@ namespace ca {
 				: _mapping{other._mapping}, _control{ca::exchange(other._control, nullptr)} {
 				}
 
-				// Failsafe for a skipped cleanup(): would have to wait, nothing to do.
-				// ~thread(void) noexcept;
-
 				/* @DOC Starts entry(argument) in a new thread, which inherits the signal mask, with
 				   stack_size bytes of stack (rounded up to pages) above a guard page.
 				   errc::invalid_argument for a size below MINIMUM_STACK_SIZE or beyond the address

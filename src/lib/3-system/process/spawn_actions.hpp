@@ -77,9 +77,6 @@ namespace ca {
 					ca::copy_bytes(_storage, other._storage, sizeof(_storage));
 				}
 
-				// Failsafe for a skipped cleanup(): frees the list, ignoring errors.
-				// ~spawn_actions(void) noexcept;
-
 				/* @DOC An empty list, live. */
 				[[nodiscard]] static auto make(void) noexcept -> ca::result<self>;
 

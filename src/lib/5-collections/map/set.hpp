@@ -82,8 +82,7 @@ namespace ca {
 	   for str keys); add builds the key from what it is given only when absent. K is
 	   ca::hash-able and compares with == against its lookup type. Construction allocates
 	   nothing; add, update, the set algebra, reserve and clone acquire memory and can fail.
-	   Insertions may move every key: positions do not survive them. Clean up with cleanup(); the
-	   destructor is a failsafe that frees silently. */
+	   Insertions may move every key: positions do not survive them. Clean up with cleanup(). */
 	template <typename K, ca::is_allocator A = ca::heap>
 	class set final {
 
@@ -146,9 +145,6 @@ namespace ca {
 			: _table{ca::move(other._table)} {
 			}
 
-			// Failsafe for a skipped cleanup(): destroys the keys and frees, silently.
-			// ~set(void) noexcept = default;
-
 			/* @DOC The distinct keys of keys: set(iterable). On failure the partial set is
 			   destroyed and that error returned. */
 			[[nodiscard]] static auto make(const ca::borrowed_slice<const K> keys) noexcept -> ca::result<self>
@@ -168,8 +164,8 @@ namespace ca {
 
 			auto operator=(const self&) -> self& = delete;
 
-			/* @DOC Takes other's keys and allocator; the previous keys are released as by the
-			   destructor. Traps when K is cleanable and keys remain: clear() or cleanup() first. */
+			/* @DOC Takes other's keys and allocator; the previous keys are destroyed and
+			   freed. Traps when K is cleanable and keys remain: clear() or cleanup() first. */
 			auto operator=(self&& other) noexcept -> self& {
 
 				_table = ca::move(other._table);

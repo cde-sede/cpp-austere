@@ -63,8 +63,8 @@ namespace ca {
 	/* @DOC Growable sequence of bits packed in 64-bit words from A: std::vector<bool> with whole-word
 	   operations, boost::dynamic_bitset. The bit operations (test, set, flip, count, find_next,
 	   ones, &=, ...) come from ca::impl::bit_methods. append, resize, reserve and clone acquire
-	   memory and can fail, changing nothing then. Clean up with cleanup(); the destructor is a
-	   failsafe. Indexed access traps out of range; get allows the doubt. */
+	   memory and can fail, changing nothing then. Clean up with cleanup(). Indexed access traps
+	   out of range; get allows the doubt. */
 	template <ca::is_allocator A = ca::heap>
 	class dynamic_bit_array final : public ca::impl::bit_methods<ca::dynamic_bit_array<A>> {
 

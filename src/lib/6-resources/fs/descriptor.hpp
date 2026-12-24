@@ -90,8 +90,7 @@ namespace ca {
 		   `d |= fs::nonblock`, `d &= ~fs::append`. Each option knows its domain (open-time,
 		   FD_* or file status flags); set/clear/test issue only the fcntl calls their domains
 		   need and keep every unrelated bit. Contradictions (exclusive without create, truncate
-		   without writable, open-time options after open) fail to compile. Close with cleanup();
-		   the destructor is a failsafe that closes silently. */
+		   without writable, open-time options after open) fail to compile. Close with cleanup(). */
 		class descriptor final {
 
 
@@ -126,12 +125,6 @@ namespace ca {
 				constexpr descriptor(self&& other) noexcept
 				: _fd{ca::exchange(other._fd, -1)} {
 				}
-
-				// Failsafe for a skipped cleanup(): closes silently.
-				// ~descriptor(void) noexcept {
-				// 	if (_fd != -1)
-				// 		static_cast<void>(ca::sys::close(_fd));
-				// }
 
 				/* @DOC Opens path with options (readable when no access option is given); mode
 				   applies with create. errc::not_supported when an option is unavailable here. */

@@ -20,7 +20,7 @@ contracts.
 - Construction allocates nothing and cannot fail. Everything that acquires memory (`append`,
   `reserve`, `insert`, `clone`, ...) returns a `ca::result` the caller must look at.
 - `cleanup()` releases the memory and cleans up the elements that are themselves cleanable,
-  returning the first failure. The destructor is only a failsafe.
+  returning the first failure. The destructor releases nothing: a skipped `cleanup()` leaks.
 - No copy constructor where copying allocates: `clone()` returns a `result`.
 - `operator[]` traps out of range, in every build; `get(i)` returns an optional for an index that
   may be out of range. Removing functions (`pop`, `remove`) return optionals.

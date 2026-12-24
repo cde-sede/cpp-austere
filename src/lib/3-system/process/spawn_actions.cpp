@@ -40,11 +40,6 @@ static auto native(ca::byte* const storage) noexcept -> posix_spawn_file_actions
 	return ca::result<void>{};
 }
 
-// ca::sys::spawn_actions::~spawn_actions(void) noexcept {
-// 	if (_live)
-// 		static_cast<void>(this->cleanup());
-// }
-
 [[nodiscard]] auto ca::sys::spawn_actions::make(void) noexcept -> ca::result<self> {
 
 	self actions{};

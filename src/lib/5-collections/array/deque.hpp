@@ -196,9 +196,9 @@ namespace ca {
 	   collections.deque, Rust's VecDeque. append/prepend and pop/pop_front in O(1) at both ends,
 	   operator[] in O(1). Construction allocates nothing; reserve, append, prepend, extend,
 	   shrink and clone acquire memory and can fail, changing nothing then. Elements live in at
-	   most two contiguous runs (as_slices). Clean up with cleanup(); the destructor is a failsafe
-	   that frees silently. operator[] traps out of range; get allows the doubt. A stateful A has
-	   no default construction and moves with the elements. */
+	   most two contiguous runs (as_slices). Clean up with cleanup().
+	   operator[] traps out of range; get allows the doubt. A stateful A has no default
+	   construction and moves with the elements. */
 	template <typename T, ca::is_allocator A = ca::heap>
 	class deque final {
 
@@ -272,18 +272,13 @@ namespace ca {
 			  _capacity{ca::exchange(other._capacity, 0U)}, _allocator{other._allocator} {
 			}
 
-			// Failsafe for a skipped cleanup(): destroys the elements and frees, silently.
-			// ~deque(void) noexcept {
-			// 	this->_release();
-			// }
-
 
 			// -- assignment operators ---------------------------------------
 
 			auto operator=(const self&) -> self& = delete;
 
-			/* @DOC Takes other's contents and allocator; the previous contents are released as by the
-			   destructor. Traps when T is cleanable and elements remain: clear() or cleanup() first. */
+			/* @DOC Takes other's contents and allocator; the previous contents are destroyed
+			   and freed. Traps when T is cleanable and elements remain: clear() or cleanup() first. */
 			auto operator=(self&& other) noexcept -> self& {
 
 				if (this == &other)
