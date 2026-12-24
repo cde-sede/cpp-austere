@@ -5,7 +5,7 @@
    - Layout: the epoll and eventfd descriptors, counts, the timer heap root, the posted-task stack
      head and a batch of 64 epoll_event (12 bytes each on x86-64): 848 bytes on x86-64, in the
      object. Nothing is allocated: handlers carry their own links, 24 bytes in a watcher, 56 in
-     a timer, 24 in a task.
+     a timer, 32 in a task.
    - A round is one epoll_wait for up to 64 events, then each event's handler through one
      indirect call (the node's address is the epoll word, no lookup), then due timers, then
      posted tasks.
@@ -25,6 +25,7 @@
 #include "1-primitives/integers/i64.hpp"
 #include "1-primitives/integers/u32.hpp"
 #include "1-primitives/integers/usz.hpp"
+#include "2-vocabulary/executor/work.hpp"
 #include "2-vocabulary/result.hpp"
 #include "3-system/io/epoll_event.hpp"
 #include "6-resources/io/impl/task_node.hpp"
@@ -90,7 +91,7 @@ namespace ca {
 				ca::io::impl::watch_node* _current;
 				ca::usz _batch_size;
 				ca::usz _batch_at;
-				ca::atomic<ca::io::impl::task_node*> _posted;
+				ca::atomic<ca::work*> _posted;
 				ca::atomic<bool> _woken;
 				ca::atomic<bool> _stopped;
 				ca::sys::epoll_event _batch[BATCH];
@@ -188,11 +189,16 @@ namespace ca {
 				// -- threads ------------------------------------------------
 
 				/* @DOC Any thread: runs t on the reactor's thread, in the round after this call at the
-				   latest, waking the reactor if it waits. Posting t while posted does nothing: it
+				   latest, waking the reactor if it waits: a ca::io::task, or any ca::work, a reactor
+				   being an executor (ca::is_executor). Posting t while posted does nothing: it
 				   runs once. Tasks posted from one thread run in the order posted. t stays alive until
 				   it has run, and the reactor until every post returned. Fails only when the wakeup
 				   cannot be written (the eventfd error); t is posted then all the same. */
-				[[nodiscard]] auto post(ca::io::impl::task_node& t) noexcept -> ca::result<void>;
+				[[nodiscard]] auto post(ca::work& t) noexcept -> ca::result<void>;
+
+				[[nodiscard]] auto post(ca::io::impl::task_node& t) noexcept -> ca::result<void> {
+					return this->post(static_cast<ca::work&>(t));
+				}
 
 				/* @DOC Any thread: makes a waiting round end now. */
 				[[nodiscard]] auto wake(void) noexcept -> ca::result<void>;
@@ -220,7 +226,7 @@ namespace ca {
 
 				/* @DOC Closes both descriptors: not live after, even on failure. errc::busy, nothing
 				   closed, while descriptors are watched or timers scheduled; posted tasks that have
-				   not run never will. */
+				   not run never will, a ca::work_item among them gets on_canceled(). */
 				[[nodiscard]] auto cleanup(void) noexcept -> ca::result<void>;
 
 

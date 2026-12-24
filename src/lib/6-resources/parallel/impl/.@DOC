@@ -1,0 +1,13 @@
+`run_chunks` is all of `ca::parallel`: it calls a body, by pointer, for the chunks of [0, count), taken from
+one atomic counter by the calling thread and by helpers. A helper is a `ca::work` on the caller's stack,
+one for each pool thread that could be of use, 128 at most. When no chunk is left the caller withdraws
+the helpers no thread has begun, and waits on a latch for the others, which are in their last chunk:
+hence no waiting for a free thread, and no deadlock in nested calls.
+
+Each thread takes its chunks inside one context, with no recovery point around, as a job does. The
+failure of the lowest chunk is kept as a `trace::snapshot`, imported by the caller at the end.
+
+- `place`: the `pool_core` and the allocator of a pool or of `ca::threads::inlined`, and the concept
+  `ca::parallel::is_place`.
+- `elements`: a range or an array as a slice.
+- `invoke_chain`: the functions of `invoke`, each with room for what it returns.

@@ -9,7 +9,8 @@
 #include "3-system/thread/thread_key_create.hpp"
 #include "3-system/thread/thread_key_set.hpp"
 #include "3-system/thread/yield.hpp"
-#include "6-resources/thread/scope.hpp"
-#include "6-resources/thread/start.hpp"
+#include "6-resources/thread/fresh.hpp"
+#include "6-resources/thread/inlined.hpp"
+#include "6-resources/thread/worker.hpp"
 
 #endif // ca_include_thread_hpp

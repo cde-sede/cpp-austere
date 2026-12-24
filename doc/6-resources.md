@@ -8,7 +8,8 @@ Layer 6: objects backed by the operating system, and the services a program uses
 |---|---|
 | `fs/` | `fs::descriptor`: an owned file descriptor with typed, compile-time-checked flags |
 | `io/` | buffered `io::writer`, `io::reader`, `io::stream` over descriptors; `io::out()`, `io::err()`, `io::in()`; `io::reactor` and what runs on it: watchers, timers, tasks, `io::signal_watcher`, `io::file_watcher`, `io::async` coroutines |
-| `thread/` | `ca::thread<R>`, `ca::threads::start`, `ca::threads::scope`: threads whose results, errors and traps come back on join |
+| `thread/` | `ca::thread<R>`, `ca::threads::start`, `ca::threads::scope`: threads whose results, errors and traps come back on join; `ca::thread_pool`: the same for jobs on threads kept; `ca::worker<T>`: a thread that owns a value; stop tokens, launchers |
+| `parallel/` | `ca::parallel::for_each`, `for_range`, `reduce`, `invoke`: one computation on the threads of a pool |
 | `process/` | `process::command`, `process::child`: programs run as child processes, their streams, output and end |
 | `tls/` | `tls::openssl`: the host's libcrypto as the cryptography of `ca::tls` |
 | `print/` | `ca::print`, `ca::printf`, `ca::flush`, `ca::print_trace` |
@@ -1045,7 +1046,7 @@ The reactor allocates nothing: the handlers hold their links (24 to 56 bytes) an
 
 `interest` bits are `readable`, `writable` and `none`, level-triggered: a handler is called while its descriptor stays ready, so one read per call is enough. A buffered reader may hold more than the descriptor shows, though, so a handler parsing with `read_until` loops until `try_again`. `interest::edge` switches a watch to edge triggering (called on changes only: drain until `try_again`). The usual write path stays readable-only: write, `write_pending()`; on `try_again`, `clear_error()` and `change` to `readable | writable`; `on_writable` writes the rest and drops writable again. Errors and hangups go to `on_hangup` when Self has one, otherwise to its other handlers as readiness (the next read returns 0 or the error).
 
-`run()` loops until `stop()` or until nothing is left: no watch, no timer, no posted task. A round is one epoll_wait (its timeout the nearest timer deadline, in nanoseconds), the ready handlers, the due timers, then the posted tasks. One reactor per thread scales out: each thread runs its own, with listeners bound through `socket_option::reuse_port`, or one acceptor handing descriptors to the others in posted tasks. `post`, `wake` and `stop` are the only members other threads may call; `post` is one CAS and, at most once per round, an eventfd write.
+`run()` loops until `stop()` or until nothing is left: no watch, no timer, no posted task. A round is one epoll_wait (its timeout the nearest timer deadline, in nanoseconds), the ready handlers, the due timers, then the posted tasks. One reactor per thread scales out: each thread runs its own, with listeners bound through `socket_option::reuse_port`, or one acceptor handing descriptors to the others in posted tasks. `post`, `wake` and `stop` are the only members other threads may call; `post` is one CAS and, at most once per round, an eventfd write. `post` also takes any `ca::work`: a reactor is a `ca::is_executor`, as `ca::thread_pool` is.
 
 ```c++
 #include "ca/buffering.hpp"
@@ -1723,7 +1724,7 @@ Event loop over epoll: descriptors, timers and tasks posted from other threads, 
 
 Performance:
 
-- Layout: the epoll and eventfd descriptors, counts, the timer heap root, the posted-task stack head and a batch of 64 epoll_event (12 bytes each on x86-64): 848 bytes on x86-64, in the object. Nothing is allocated: handlers carry their own links, 24 bytes in a watcher, 56 in a timer, 24 in a task.
+- Layout: the epoll and eventfd descriptors, counts, the timer heap root, the posted-task stack head and a batch of 64 epoll_event (12 bytes each on x86-64): 848 bytes on x86-64, in the object. Nothing is allocated: handlers carry their own links, 24 bytes in a watcher, 56 in a timer, 32 in a task.
 - A round is one epoll_wait for up to 64 events, then each event's handler through one indirect call (the node's address is the epoll word, no lookup), then due timers, then posted tasks.
 - watch/change/unwatch: one epoll_ctl each; change skips it when the interest is the same. unwatch during a round also clears the node's later events in the batch (at most 63 words compared).
 - Timers: a pairing heap through the timers. schedule O(1), the earliest O(1), firing or cancelling O(log n) amortized. The nearest deadline is the epoll_pwait2 timeout, in nanoseconds: no timerfd, no syscall per timer.
@@ -1844,10 +1845,10 @@ Unschedules t; whether it was scheduled here.
 ### function `reactor::post`
 
 ```c++
-[[nodiscard]] auto post(ca::io::impl::task_node& t) noexcept -> ca::result<void>;
+[[nodiscard]] auto post(ca::work& t) noexcept -> ca::result<void>;
 ```
 
-Any thread: runs t on the reactor's thread, in the round after this call at the latest, waking the reactor if it waits. Posting t while posted does nothing: it runs once. Tasks posted from one thread run in the order posted. t stays alive until it has run, and the reactor until every post returned. Fails only when the wakeup cannot be written (the eventfd error); t is posted then all the same.
+Any thread: runs t on the reactor's thread, in the round after this call at the latest, waking the reactor if it waits: a ca::io::task, or any ca::work, a reactor being an executor (ca::is_executor). Posting t while posted does nothing: it runs once. Tasks posted from one thread run in the order posted. t stays alive until it has run, and the reactor until every post returned. Fails only when the wakeup cannot be written (the eventfd error); t is posted then all the same.
 
 ### function `reactor::wake`
 
@@ -1887,7 +1888,7 @@ One round: waits up to timeout nanoseconds (negative: forever, 0: no wait) for e
 [[nodiscard]] auto cleanup(void) noexcept -> ca::result<void>;
 ```
 
-Closes both descriptors: not live after, even on failure. errc::busy, nothing closed, while descriptors are watched or timers scheduled; posted tasks that have not run never will.
+Closes both descriptors: not live after, even on failure. errc::busy, nothing closed, while descriptors are watched or timers scheduled; posted tasks that have not run never will, a ca::work_item among them gets on_canceled().
 
 ## `io/reader.hpp`
 
@@ -2189,7 +2190,7 @@ template <typename Self>
 class task : public ca::io::impl::task_node;
 ```
 
-Base of work handed to a reactor from any thread, Self deriving from task\<Self>: reactor::post queues it and the reactor's thread calls Self's public on_posted(ca::io::reactor&), no longer posted by then, so it may be posted again. The way other threads reach a reactor's watchers and timers. A copy of a task is not posted; a posted one stays alive until it has run.
+Base of work handed to a reactor from any thread, Self deriving from task\<Self>: reactor::post queues it and the reactor's thread calls Self's public on_posted(ca::io::reactor&), no longer posted by then, so it may be posted again. The way other threads reach a reactor's watchers and timers. A copy of a task is not posted; a posted one stays alive until it has run. Work that does not need the reactor is a ca::work_item, which any executor takes.
 
 ## `io/this_reactor.hpp`
 
@@ -2417,7 +2418,7 @@ The parts of the reactor's handlers that the reactor itself touches, kept out of
 |---|---|---|
 | `watch_node` | dispatch function, owning reactor, descriptor, interest | `io::watcher<Self>`; its address is the epoll word |
 | `timer_node` | dispatch function, owning reactor, deadline, scheduling sequence, pairing-heap links (first child, next sibling, previous sibling or parent) | `io::timer<Self>` |
-| `task_node` | dispatch function, link in the posted stack, an atomic posted flag | `io::task<Self>` |
+| `task_node` | a `ca::work` (layer 2): dispatch function, links, an atomic posted flag; only a reactor takes it | `io::task<Self>` |
 | `signal_source` | a `watch_node`, its signalfd, the signals it blocked | `io::signal_watcher<Self>` |
 | `file_source` | a `watch_node`, its inotify descriptor | `io::file_watcher<Self>` |
 | `async_wait` | a `watch_node` and a `timer_node`, the coroutine to resume, the outcome | `io::ready`, `io::sleep_for`, `io::sleep_until`; lives in the awaiting frame |
@@ -2709,18 +2710,10 @@ What ca::io::sleep_for and sleep_until return, to await at once.
 ### class `impl::task_node`
 
 ```c++
-class task_node;
+class task_node : protected ca::work;
 ```
 
-What a reactor keeps of a ca::io::task: its link in the reactor's lock-free stack of posted tasks, whether it is in it, and how to call the task. A copy is not posted.
-
-### function `impl::task_node::is_posted`
-
-```c++
-[[nodiscard]] auto is_posted(void) const noexcept -> bool;
-```
-
-Whether it is posted and has not started running. Any thread may ask; the answer may be stale by the time it is used.
+The ca::work of a ca::io::task: work only a reactor runs, since it is given the reactor. The base is protected, so no other executor accepts one. A copy is not posted.
 
 ## `io/impl/timer_node.hpp`
 
@@ -2781,6 +2774,276 @@ The descriptor watched, -1 when not watched.
 ```
 
 The ca::io::interest bits it is watched for.
+
+## `parallel/`
+
+One computation shared between the threads of a pool: what to compute is said, not which thread does it.
+
+| Function | Does |
+|---|---|
+| `ca::parallel::for_each(pool, range, f)` | `f(element)` for every element |
+| `ca::parallel::for_range(pool, first, last, grain, f)` | `f(begin, end)` for parts of [first, last), grain indices at least |
+| `ca::parallel::reduce(pool, range, identity, fold, combine)` | one value from all the elements: `result<T>` |
+| `ca::parallel::invoke(pool, f, g, ...)` | different functions at once: a `result<ca::tuple<...>>` of what they return |
+
+```c++
+#include "ca/integers.hpp"
+#include "ca/parallel.hpp"
+#include "ca/thread_pool.hpp"
+
+auto main(void) -> int {
+	auto pool = ca::thread_pool<>::make(3U);
+	if (!pool)
+		return 1;
+
+	static int values[10000];
+	auto numbered = ca::parallel::for_range(*pool, 0U, 10000U, 1024U, [](const ca::usz begin, const ca::usz end) noexcept {
+		for (ca::usz i = begin; i < end; ++i)
+			values[i] = static_cast<int>(i);
+	});
+	auto doubled = ca::parallel::for_each(*pool, values, [](int& value) noexcept { value *= 2; });
+	if (!numbered || !doubled)
+		return 2;
+
+	auto sum = ca::parallel::reduce(*pool, values, ca::u64{0U},
+		[](const ca::u64 total, const int& value) noexcept { return total + static_cast<ca::u64>(value); },
+		[](const ca::u64 a, const ca::u64 b) noexcept { return a + b; });
+	if (!sum || *sum != 99990000U)
+		return 3;
+
+	auto both = ca::parallel::invoke(*pool,
+		[](void) noexcept { return values[1]; },
+		[](void) noexcept -> ca::result<char> { return 'c'; });
+	if (!both || both->get<0U>() != 2 || both->get<1U>() != 'c')
+		return 4;
+	return pool->cleanup() ? 0 : 5;
+}
+```
+
+The calling thread works too, and the call returns when everything is done, so the functions may borrow its variables. They run at the same time: what they write must not overlap.
+
+The pool is always an argument, there is none by default. `ca::threads::inlined` in its place runs everything in the calling thread.
+
+### Failures
+
+A function may return `result<void>` (or `result<T>` where it returns a T). The first failure, or trap, stops the handing out of parts; those under way finish, and the call fails with that error and its trace. When several fail, the earliest part's error wins.
+
+### Inside one another
+
+A call made by a job, or by a function of another call, uses the same pool without waiting for a free thread: what no thread has begun, the calling one does. That holds for a pool of one thread.
+
+### Grain
+
+Each thread takes the next part when it is done with one, so parts of uneven length balance. Without a grain there are up to eight parts per thread, however few the elements. A sleeping thread takes some microseconds to join in: for cheap elements, a grain worth about that much keeps small ranges in the calling thread.
+
+## `parallel/for_each.hpp`
+
+### function `for_each`
+
+```c++
+template <ca::parallel::is_place P, typename R, typename F>
+requires ca::impl::has_elements<ca::remove_reference<R>> && ca::is_invocable<F&, ca::impl::element_reference<ca::remove_reference<R>>>
+[[nodiscard]] auto for_each(P& place, R&& range, F&& body) noexcept -> ca::result<void>;
+```
+
+body(element) for each element of range, an array or anything contiguous (dynamic_array, slices, spans), by reference, in no order overall. body returns void or result\<void>; as for_range otherwise.
+
+## `parallel/for_range.hpp`
+
+Performance: the functions of ca::parallel cut their indices in chunks, at most eight for each thread taking part, that is the pool's threads, 128 at most, and the calling one. A thread takes the next chunk with one atomic addition, so uneven chunks balance; the elements of a chunk go through a plain loop the compiler inlines the function into. The calling thread posts one ca::work for each other thread, from its stack (5 KiB, nothing allocated; only reduce allocates, for its partial results), then works too: with busy threads it does everything itself, and a call inside another one waits for no thread that is not already working. A sleeping thread takes a few microseconds to join: work shorter than that is best kept in one chunk by its grain.
+
+### function `for_range`
+
+```c++
+template <ca::parallel::is_place P, typename F>
+requires ca::is_invocable<F&, ca::usz, ca::usz>
+[[nodiscard]] auto for_range(P& place, const ca::usz first, const ca::usz last, const ca::usz grain, F&& body) noexcept -> ca::result<void>;
+```
+
+body(begin, end) for consecutive parts of [first, last), each of grain indices at least but the final one, on the threads of place and the calling one; returns when all have ended. body is one object called by several threads at once, on parts that do not overlap, and returns void or result\<void>. A failure or a trap in it ends that part, lets the others under way finish and begins no more: the call fails with it, with the earliest part's when several failed, its trace the calling thread's. Nothing for an empty range. errc::invalid_argument when place is not live.
+
+### function `for_range`
+
+```c++
+template <ca::parallel::is_place P, typename F>
+requires ca::is_invocable<F&, ca::usz, ca::usz>
+[[nodiscard]] auto for_range(P& place, const ca::usz first, const ca::usz last, F&& body) noexcept -> ca::result<void>;
+```
+
+for_range with a grain of 1.
+
+## `parallel/invoke.hpp`
+
+### function `invoke`
+
+```c++
+template <ca::parallel::is_place P, typename... Fs>
+requires (sizeof...(Fs) != 0U) && (ca::is_invocable<Fs&> && ...)
+[[nodiscard]] auto invoke(P& place, Fs&&... functions) noexcept -> ca::result<ca::impl::invoke_value<Fs...>>;
+```
+
+Calls the functions, each once, on the threads of place and the calling one, the first given begun first; returns when all have ended. Functions returning a T or a result\<T> give a ca::tuple of the Ts, in the order given; functions all returning void or result\<void> give nothing. Failures and traps as in for_range: functions not begun by then are not called, and values returned by the others are cleaned up when cleanable. errc::invalid_argument when place is not live.
+
+## `parallel/reduce.hpp`
+
+### function `impl::accumulate`
+
+```c++
+template <typename T, typename F, typename Arg>
+[[nodiscard]] auto accumulate(T& total, F& step, Arg&& arg) noexcept -> ca::result<void>;
+```
+
+total = step(total, args...), step returning T or a result\<T>.
+
+### function `reduce`
+
+```c++
+template <ca::parallel::is_place P, typename R, typename I, typename F, typename C>
+requires ca::impl::has_elements<ca::remove_reference<R>>
+      && ca::is_invocable<F&, ca::decay<I>, ca::impl::element_reference<ca::remove_reference<R>>>
+      && ca::is_invocable<C&, ca::decay<I>, ca::decay<I>>
+[[nodiscard]] auto reduce(P& place, R&& range, const I& identity, F&& fold, C&& combine) noexcept -> ca::result<ca::decay<I>>;
+```
+
+The elements of range made one T, the type of identity: each part of range is folded, total = fold(total, element) from a copy of identity, on the threads of place and the calling one; then combine(total, total) joins the parts, in range's order, in the calling thread. For the result not to depend on where range is cut, combine is associative, not necessarily commutative, identity changes nothing, and combining folds is folding: true of integer sums, nearly of float ones, whose last digits change with the number of threads. fold is called by several threads at once. Both return T or result\<T>; failures and traps as in for_range, partial totals cleaned up then when cleanable. identity itself for an empty range. Allocates one block, from place's allocator, for the partial totals.
+
+## `parallel/impl/`
+
+`run_chunks` is all of `ca::parallel`: it calls a body, by pointer, for the chunks of [0, count), taken from one atomic counter by the calling thread and by helpers. A helper is a `ca::work` on the caller's stack, one for each pool thread that could be of use, 128 at most. When no chunk is left the caller withdraws the helpers no thread has begun, and waits on a latch for the others, which are in their last chunk: hence no waiting for a free thread, and no deadlock in nested calls.
+
+Each thread takes its chunks inside one context, with no recovery point around, as a job does. The failure of the lowest chunk is kept as a `trace::snapshot`, imported by the caller at the end.
+
+- `place`: the `pool_core` and the allocator of a pool or of `ca::threads::inlined`, and the concept `ca::parallel::is_place`.
+- `elements`: a range or an array as a slice.
+- `invoke_chain`: the functions of `invoke`, each with room for what it returns.
+
+## `parallel/impl/elements.hpp`
+
+### function `impl::elements`
+
+```c++
+template <ca::is_contiguous R>
+[[nodiscard]] constexpr auto elements(R& range) noexcept -> ca::borrowed_slice<ca::impl::element_of<R>>;
+```
+
+The elements of a contiguous range or of an array, for the length of a call.
+
+### alias `impl::element_reference`
+
+```c++
+template <ca::impl::has_elements R>
+using element_reference = decltype(*ca::impl::elements(ca::declval<R&>()).data());
+```
+
+A reference to an element of R, const when R only gives const access.
+
+## `parallel/impl/invoke_chain.hpp`
+
+### struct `impl::invoke_chain`
+
+```c++
+template <typename... Fs>
+struct invoke_chain;
+```
+
+The functions of ca::parallel::invoke and room for what each returns.
+
+### function `impl::invoke_chain::run`
+
+```c++
+[[nodiscard]] auto run(const ca::usz at) noexcept -> ca::result<void>;
+```
+
+Calls function number at, counted from this one.
+
+### function `impl::invoke_chain::drop`
+
+```c++
+auto drop(void) noexcept -> void;
+```
+
+Cleans up what was returned, when another function failed.
+
+### function `impl::invoke_chain::take`
+
+```c++
+template <typename Tuple, typename... Done>
+[[nodiscard]] auto take(Done&... done) noexcept -> Tuple;
+```
+
+The values as a Tuple, done those before this one's; every function has returned.
+
+## `parallel/impl/place.hpp`
+
+### struct `impl::place`
+
+```c++
+struct place final;
+```
+
+What ca::parallel needs of where it runs: a pool_core, and the allocator of what it keeps meanwhile.
+
+### namespace `parallel`
+
+```c++
+namespace parallel;
+```
+
+Working on one computation with several threads.
+
+### concept `is_place`
+
+```c++
+template <typename P>
+concept is_place = requires (P& place) {
+    ca::impl::place::core(place);
+};
+```
+
+Where ca::parallel runs: a ca::thread_pool, or ca::threads::inlined, the calling thread alone.
+
+## `parallel/impl/run_chunks.hpp`
+
+### struct `impl::chunk_body`
+
+```c++
+struct chunk_body final;
+```
+
+What run_chunks calls for each chunk: run(context, chunk, first, last), from several threads at once.
+
+### function `impl::chunk_body::of`
+
+```c++
+template <typename F>
+[[nodiscard]] static auto of(F& body) noexcept -> self;
+```
+
+body(chunk, first, last), returning result\<void>; body outlives this.
+
+### function `impl::chunk_size`
+
+```c++
+[[nodiscard]] auto chunk_size(const ca::impl::pool_core* pool, ca::usz count, ca::usz grain) noexcept -> ca::usz;
+```
+
+The size of the chunks count indices are cut in for the threads of pool and the calling one: grain at least, 1 for 0, and eight chunks for each of them at most.
+
+### function `impl::chunk_count`
+
+```c++
+[[nodiscard]] constexpr auto chunk_count(const ca::usz count, const ca::usz size) noexcept -> ca::usz;
+```
+
+How many chunks of size indices count gives, the last maybe shorter.
+
+### function `impl::run_chunks`
+
+```c++
+[[nodiscard]] auto run_chunks(ca::impl::pool_core* pool, ca::usz count, ca::usz size, ca::impl::chunk_body body) noexcept -> ca::result<void>;
+```
+
+Calls body for every chunk of [0, count), size indices each, the last maybe shorter, in the calling thread and the free ones of pool, each taking the next chunk until none is left. Returns when every call has. Each thread is a context: a failure or a trap ends the chunk, no other begins, and that of the lowest chunk is the result, its trace the calling thread's. Allocates nothing. errc::invalid_argument when pool is nullptr.
 
 ## `print/`
 
@@ -3478,7 +3741,7 @@ Starts it. Every descriptor opened on the way is close-on-exec and above 2, so p
 
 ## `thread/`
 
-Threads that return values and errors, and groups of them.
+Threads that return values and errors, groups of them, pools that reuse them, and threads that own a value. For one computation shared between threads, see `parallel/`.
 
 | Piece | Does |
 |---|---|
@@ -3551,22 +3814,527 @@ auto main(void) -> int {
 }
 ```
 
+### Pools
+
+`ca::thread_pool` keeps its threads and runs many functions on them. What a function returns comes back through a `ca::job<R>`, which is to a pool what `ca::thread<R>` is to a thread: results, errors and traps are reported the same way, and a trap leaves the pool's thread running.
+
+| Piece | Does |
+|---|---|
+| `ca::thread_pool<>::make(n)` | starts n threads, one per processor by default |
+| `pool.start(f)` | runs f() on one of them: `result<ca::job<R>>`, to `join`, `join_for`, `join_until`, `cleanup` |
+| `pool.scope(body)` | `body(ca::job_scope<>&)`; every job it started has ended when the call returns |
+| `pool.post(item)` | runs a `ca::work`, allocating nothing: the pool is a `ca::is_executor` |
+| `pool.withdraw(item)` | takes a posted `ca::work` back, if no thread has started it |
+| `pool.cancel()` | drops what still waits: those jobs fail with `errc::canceled` |
+| `pool.cleanup()` | runs what still waits, then ends the threads |
+
+```c++
+#include "ca/error.hpp"
+#include "ca/result.hpp"
+#include "ca/thread_pool.hpp"
+
+[[nodiscard]] static auto sum(ca::thread_pool<>& pool, const int first, const int last) noexcept -> ca::result<int> {
+	if (last - first < 100) {
+		int total = 0;
+		for (int i = first; i < last; ++i)
+			total += i;
+		return total;
+	}
+	const int middle = first + (last - first) / 2;
+	auto left = pool.start([&pool, first, middle](void) noexcept { return sum(pool, first, middle); });
+	if (!left)
+		return left.propagate();
+	auto right = sum(pool, middle, last);
+	auto joined = left->join();
+	if (!joined)
+		return joined;
+	if (!right)
+		return right;
+	return *joined + *right;
+}
+
+auto main(void) -> int {
+	auto pool = ca::thread_pool<>::make(2U);
+	if (!pool)
+		return 1;
+	auto total = sum(*pool, 0, 1000);
+	if (!total || *total != 499500)
+		return 2;
+
+	int squares[8]{};
+	auto filled = pool->scope([&squares](ca::job_scope<>& jobs) noexcept -> ca::result<void> {
+		for (int i = 0; i < 8; ++i) {
+			auto started = jobs.start([&squares, i](void) noexcept { squares[i] = i * i; });
+			if (!started)
+				return started;
+		}
+		return {};
+	});
+	if (!filled || squares[7] != 49)
+		return 3;
+	return pool->cleanup() ? 0 : 4;
+}
+```
+
+A job may join jobs of its own pool, even in a pool of one thread: when the job joined still waits, the joining thread runs it. It runs no other, so a thread never picks up unrelated work in the middle of a function. Two pools whose jobs join each other's have no such help and can wait for ever, as can a job waiting on a latch or a channel for one that has no thread to run on.
+
+`thread_local` variables belong to the pool's threads: a job finds them as the last one left them. That holds for `ca::io::out()`, so a job that prints calls `ca::flush()`, or its output waits for the pool's `cleanup()`.
+
+### Stopping early
+
+A function that takes a `ca::stop_token` gets one, in a thread as in a job, and ends when it reads `requested()`. `request_stop()` on the `ca::thread` or the `ca::job` sets it; nothing is interrupted, and a function without a token goes on. One asked to stop before its work is done returns `errc::canceled`.
+
+The functions of a scope share one token. `request_stop()` on the scope sets it, and so does a failure, of one of them or of the body, so the others need not finish work nobody will use. The scope then fails with that failure, not with the `errc::canceled` of the functions it stopped.
+
+```c++
+#include "ca/error.hpp"
+#include "ca/scope.hpp"
+#include "ca/start.hpp"
+#include "ca/sync.hpp"
+#include "ca/thread.hpp"
+#include "ca/time.hpp"
+
+[[nodiscard]] static auto poll(const ca::stop_token stop) noexcept -> ca::result<void> {
+	while (!stop.requested()) {
+		auto slept = ca::sys::sleep_for(1000000);
+		if (!slept)
+			return slept.propagate();
+	}
+	return ca::failure{ca::errc::canceled};
+}
+
+auto main(void) -> int {
+	auto watcher = ca::threads::start(&poll);
+	if (!watcher || !watcher->request_stop())
+		return 1;
+	auto ended = watcher->join();
+	if (ended || ended.error() != ca::errc::canceled)
+		return 2;
+
+	auto group = ca::threads::scope([](ca::thread_scope<>& threads) noexcept -> ca::result<void> {
+		auto first = threads.start(&poll);
+		if (!first)
+			return first;
+		return threads.start([](void) noexcept -> ca::result<void> { return ca::failure{ca::errc::no_entry}; });
+	});
+	return !group && group.error() == ca::errc::no_entry ? 0 : 3;
+}
+```
+
+### Launchers
+
+`ca::is_launcher` is what a pool and new threads have in common: `start(f)`, whose owner joins, and `scope(body)`. Code written against it leaves the choice to its caller, tests included:
+
+| Launcher | Runs each function |
+|---|---|
+| a `ca::thread_pool` | on one of its threads |
+| `ca::threads::fresh` | in a new thread |
+| `ca::threads::inlined` | in the calling thread, before `start` returns |
+
+```c++
+#include "ca/fresh.hpp"
+#include "ca/inlined.hpp"
+#include "ca/is_launcher.hpp"
+#include "ca/thread_pool.hpp"
+
+template <ca::is_launcher L>
+[[nodiscard]] static auto square_all(L& launcher, int (&values)[4]) noexcept -> ca::result<void> {
+	return launcher.scope([&values](auto& group) noexcept -> ca::result<void> {
+		for (int& value : values) {
+			auto started = group.start([&value](void) noexcept { value *= value; });
+			if (!started)
+				return started;
+		}
+		return {};
+	});
+}
+
+auto main(void) -> int {
+	int values[4] = {1, 2, 3, 4};
+	auto pool = ca::thread_pool<>::make(2U);
+	if (!pool || !square_all(*pool, values) || !square_all(ca::threads::fresh, values))
+		return 1;
+	if (!square_all(ca::threads::inlined, values) || !pool->cleanup())
+		return 2;
+	return values[1] == 256 && values[3] == 65536 ? 0 : 3;
+}
+```
+
+Functions that wait for each other need threads of their own: `inlined` never gets to the second one.
+
+### Workers
+
+`ca::worker<T>` is a thread and a T that only this thread touches: a connection, a cache, a library that must be called from one thread. `make(build)` builds the T in the thread, `start(f)` has the thread call `f(T&)`, in the order given, and gives a `ca::job` to join; `cleanup()` lets what waits run, then cleans up and destroys the T in its thread.
+
+```c++
+#include "ca/hashmap.hpp"
+#include "ca/result.hpp"
+#include "ca/worker.hpp"
+
+using counts = ca::hashmap<int, int>;
+
+auto main(void) -> int {
+	auto worker = ca::worker<counts>::make([](void) noexcept { return counts{}; });
+	if (!worker)
+		return 1;
+	auto adding = worker->start([](counts& c) noexcept -> ca::result<void> {
+		auto added = c.set(7, 1);
+		return added ? ca::result<void>{} : ca::result<void>{added.propagate()};
+	});
+	auto reading = worker->start([](counts& c) noexcept { return c.size(); });
+	if (!adding || !reading || !adding->join())
+		return 2;
+	auto size = reading->join();
+	if (!size || *size != 1U)
+		return 3;
+	return worker->cleanup() ? 0 : 4;
+}
+```
+
+A trap or an error ends the function, not the worker, which goes on with the T as it was left.
+
 ### Ownership
 
 An owner is joined or cleaned up: nothing else waits for the thread or frees its stack. `detach()` is not available, and using it does not compile. When a thread cannot be started, the function has already been moved from and destroyed: capture what needs `cleanup()` by reference.
 
 Threads work with libc (as pthreads) and without it (on raw clone); not on Windows yet, where starting one fails with `errc::not_supported`.
 
-## `thread/scope.hpp`
+## `thread/fresh.hpp`
 
-### function `impl::scope_access::join_untraced`
+### class `fresh_t`
 
 ```c++
-template <typename A>
-static auto join_untraced(ca::thread_scope<A>& scope) noexcept -> void;
+class fresh_t final;
 ```
 
-Joins the threads of scope, the calling thread's trace left alone.
+The type of ca::threads::fresh.
+
+### function `fresh_t::start`
+
+```c++
+template <typename F>
+requires ca::impl::is_task<ca::decay<F>>
+[[nodiscard]] auto start(F&& function) const noexcept -> ca::result<ca::impl::thread_running<F>>;
+```
+
+ca::threads::start(function).
+
+### function `fresh_t::scope`
+
+```c++
+template <typename F>
+requires ca::is_invocable<F&, ca::thread_scope<ca::heap>&>
+[[nodiscard]] auto scope(F&& body) const noexcept -> ca::result<void>;
+```
+
+ca::threads::scope(body).
+
+### variable `fresh`
+
+```c++
+inline constexpr ca::threads::fresh_t fresh;
+```
+
+The ca::is_launcher that starts a new thread for each function.
+
+## `thread/inlined.hpp`
+
+### class `inlined_t`
+
+```c++
+class inlined_t final;
+```
+
+The type of ca::threads::inlined.
+
+### function `inlined_t::start`
+
+```c++
+template <typename F>
+requires ca::impl::is_task<ca::decay<F>>
+[[nodiscard]] auto start(F&& function) const noexcept -> ca::result<ca::impl::job_running<F, ca::heap>>;
+```
+
+Runs function to its end, then returns its ca::job, finished. As in a pool, its traps and errors wait for the join, and ca::ask in it reaches no context of the caller. The allocation error, function not called then.
+
+### function `inlined_t::scope`
+
+```c++
+template <typename F>
+requires ca::is_invocable<F&, ca::job_scope<ca::heap>&>
+[[nodiscard]] auto scope(F&& body) const noexcept -> ca::result<void>;
+```
+
+ca::thread_pool::scope, each function run by the start that gives it.
+
+### variable `inlined`
+
+```c++
+inline constexpr ca::threads::inlined_t inlined;
+```
+
+The ca::is_launcher that starts no thread: each function runs at once in the calling one, in order. For tests, debugging, and work too small to share. Functions that wait for one another do not fit it. ca::parallel takes it too.
+
+## `thread/is_launcher.hpp`
+
+### concept `impl::is_launcher_group`
+
+```c++
+template <typename G>
+concept is_launcher_group = requires (G& group, void (&function)(void) noexcept) {
+    { group.start(function) } -> ca::is_same<ca::result<void>>;
+};
+```
+
+What the scope of a launcher hands to its body.
+
+### struct `impl::launcher_body`
+
+```c++
+struct launcher_body final;
+```
+
+A body for scope that takes any group.
+
+### concept `is_launcher`
+
+```c++
+template <typename L>
+concept is_launcher = requires (L& launcher, void (&function)(void) noexcept, ca::impl::launcher_body body) {
+    { (*launcher.start(function)).join() } -> ca::is_same<ca::result<void>>;
+    { launcher.scope(body) } -> ca::is_same<ca::result<void>>;
+};
+```
+
+Somewhere to run functions and get back what they return: start(f) gives a result\<owner>, whose join() is the result\<R> of f; scope(body) calls body(group), group.start(f) as often as it likes, and returns once all of them ended. A function taking an is_launcher leaves its caller to choose: a ca::thread_pool, ca::threads::fresh (a new thread each) or ca::threads::inlined (the calling thread). Take it as L&, and group as auto&.
+
+## `thread/job.hpp`
+
+### class `job`
+
+```c++
+template <typename R = void, ca::is_allocator A = ca::heap>
+class job final;
+```
+
+A function given to a ca::thread_pool and the R it will return, from pool.start(f): what ca::thread\<R> is to a thread. It is a context of its own: a trap in f ends f, not the pool's thread nor the program, and becomes the error join() returns. Move-only: join() or cleanup() before it goes, a live one dropped leaks its block.
+
+### alias `job::rebind`
+
+```c++
+template <ca::is_allocator B>
+using rebind = ca::job<R, B>;
+```
+
+The same job type over allocator B.
+
+### function `job::job`
+
+```c++
+job(void) noexcept requires ca::is_stateless_allocator<A>
+: _pool{nullptr}, _packet{nullptr}, _allocator{};
+```
+
+Not live: what moving, join() and cleanup() leave.
+
+### function `job::job`
+
+```c++
+explicit job(const A& allocator) noexcept
+: _pool{nullptr}, _packet{nullptr}, _allocator{allocator};
+```
+
+Not live, with allocator.
+
+### function `job::operator=`
+
+```c++
+auto operator=(self&& other) noexcept -> self&;
+```
+
+Takes other's job. Traps when this one is live: join() or cleanup() first.
+
+### function `job::is_live`
+
+```c++
+[[nodiscard]] auto is_live(void) const noexcept -> bool;
+```
+
+Whether it was started and not joined yet. It may have ended.
+
+### function `job::is_finished`
+
+```c++
+[[nodiscard]] auto is_finished(void) const noexcept -> bool;
+```
+
+Whether its function has ended, or was canceled, so that join() does not wait; true when not live.
+
+### function `job::request_stop`
+
+```c++
+auto request_stop(void) noexcept -> bool;
+```
+
+Asks its function to end early, through the ca::stop_token it takes; one that takes none goes on, and one still waiting runs, its token set. Does not wait: join() after. Whether this was the first request; false when not live.
+
+### function `job::join`
+
+```c++
+[[nodiscard]] auto join(void) noexcept -> ca::result<R>;
+```
+
+Waits for the function's end and returns what it returned, or the error it failed with, whose trace becomes the calling thread's (trace::import); errc::canceled when the pool dropped it (thread_pool::cancel). Called from a thread of the same pool while the job still waits for one, it runs it there: jobs may join the jobs they start, however few the threads. Not live after. errc::invalid_argument when not live.
+
+### function `job::join_until`
+
+```c++
+[[nodiscard]] auto join_until(const ca::i64 deadline) noexcept -> ca::result<R>;
+```
+
+join(), giving up with errc::timed_out at deadline (sys::now(clock::monotonic) nanoseconds): it is live then, to join again. Never runs the job itself.
+
+### function `job::join_for`
+
+```c++
+[[nodiscard]] auto join_for(const ca::i64 nanoseconds) noexcept -> ca::result<R>;
+```
+
+join_until nanoseconds from now.
+
+### function `job::cleanup`
+
+```c++
+[[nodiscard]] auto cleanup(void) noexcept -> ca::result<void>;
+```
+
+join(), dropping the result, cleaned up when it is cleanable; fails as join() or that cleanup. One not live succeeds.
+
+### function `job::_join`
+
+```c++
+[[nodiscard]] auto _join(const bool traced) noexcept -> ca::result<R>;
+```
+
+join(); traced false leaves the calling thread's trace alone, the error then carrying none. Once the job has ended the pool may be gone: only its address is used until the calling thread is known to be one of its own.
+
+### alias `impl::job_running`
+
+```c++
+template <typename F, typename A>
+using job_running = ca::job<ca::impl::thread_value<ca::decay<F>>, A>;
+```
+
+The job type of a function F over allocator A.
+
+### function `impl::job_access::start`
+
+```c++
+template <typename F, ca::is_allocator A>
+[[nodiscard]] static auto start(ca::impl::pool_core* const pool, const A& allocator, F&& function, ca::stop_source* const stop = nullptr) noexcept -> ca::result<ca::impl::job_running<F, A>>;
+```
+
+Puts function in a block from allocator and posts it to pool, its token of stop, a scope's, unless nullptr.
+
+### function `impl::job_access::prepare`
+
+```c++
+template <typename F, ca::is_allocator A>
+[[nodiscard]] static auto prepare(ca::impl::pool_core* const pool, const A& allocator, F&& function, ca::stop_source* const stop = nullptr) noexcept -> ca::result<ca::impl::job_running<F, A>>;
+```
+
+start without the post: work(job) is to be run or canceled before the join.
+
+### function `impl::job_access::drop`
+
+```c++
+template <typename R, typename A>
+static auto drop(ca::job<R, A>& job) noexcept -> void;
+```
+
+Frees a prepared job that was not posted, its function destroyed, not called.
+
+### function `impl::job_access::join`
+
+```c++
+template <typename R, typename A>
+[[nodiscard]] static auto join(ca::impl::pool_core* const pool, ca::impl::job_packet<R>* const shared, const A& allocator, const bool traced) noexcept -> ca::result<R>;
+```
+
+Joins the job release gave shared from.
+
+## `thread/job_scope.hpp`
+
+### class `job_scope`
+
+```c++
+template <ca::is_allocator A = ca::heap>
+class job_scope final;
+```
+
+A group of jobs of one ca::thread_pool joined together, as ca::thread_scope is of threads: what pool.scope(body) hands to body. Functions taking a ca::stop_token share one: request_stop() sets it, and so does the first failure. One thread at a time uses it. Neither copyable nor movable.
+
+### function `job_scope::size`
+
+```c++
+[[nodiscard]] auto size(void) const noexcept -> ca::usz;
+```
+
+Jobs started and not joined.
+
+### function `job_scope::stop_token`
+
+```c++
+[[nodiscard]] auto stop_token(void) const noexcept -> ca::stop_token;
+```
+
+The token its functions get.
+
+### function `job_scope::request_stop`
+
+```c++
+auto request_stop(void) noexcept -> bool;
+```
+
+Asks the functions taking a ca::stop_token, those started later included, to end early. Whether nothing had yet.
+
+### function `job_scope::start`
+
+```c++
+template <typename F>
+requires ca::impl::is_task<ca::decay<F>>
+[[nodiscard]] auto start(F&& function) noexcept -> ca::result<void>;
+```
+
+Gives function(), returning void or result\<void>, to the pool; see ca::thread_pool::start. On failure the scope is as before.
+
+### function `job_scope::join`
+
+```c++
+[[nodiscard]] auto join(void) noexcept -> ca::result<void>;
+```
+
+Waits for every job, even after one failed; fails with the error of the first started that failed, its trace now the calling thread's; with errc::canceled, what a function asked to stop returns, only when none failed otherwise. Empty after, no stop requested, ready for more jobs.
+
+## `thread/scope.hpp`
+
+### function `impl::scope_access::abandon`
+
+```c++
+template <typename S>
+static auto abandon(S& scope) noexcept -> void;
+```
+
+Asks the threads of scope, a ca::thread_scope, or the jobs of a ca::job_scope, to stop and joins them, the calling thread's trace left alone.
+
+### function `impl::scope_access::make`
+
+```c++
+template <typename S, typename... Args>
+[[nodiscard]] static auto make(const Args&... args) noexcept -> S;
+```
+
+The empty S, a ca::job_scope, of a pool.
 
 ### function `scope`
 
@@ -3576,7 +4344,7 @@ requires ca::is_invocable<F&, ca::thread_scope<>&>
 [[nodiscard]] auto scope(F&& body) noexcept -> ca::result<void>;
 ```
 
-body(ca::thread_scope<>&) in a context (ca::with), then a join of every thread it started, whatever ended it: nothing the threads use needs to outlive this call. body returns void or result\<void>. Fails with body's error, or the error of a trap in it, else with the first thread's failure. The threads may borrow what lives outside body, not body's own variables: those are gone while the join waits. A thread waiting for something body would have done waits for ever when body failed before.
+body(ca::thread_scope<>&) in a context (ca::with), then a join of every thread it started, whatever ended it: nothing the threads use needs to outlive this call. body returns void or result\<void>. Fails with body's error, or the error of a trap in it, else with the first thread's failure. The threads may borrow what lives outside body, not body's own variables: those are gone while the join waits. A failure, of body or of a thread, asks the threads taking a ca::stop_token to stop; one that takes none and waits for something body would have done waits for ever when body failed before.
 
 ### function `scope_in`
 
@@ -3611,17 +4379,17 @@ Starting threads: start and start_in for one ca::thread\<R>, scope and scope_in 
 
 ```c++
 template <typename F>
-requires ca::is_invocable<ca::decay<F>&>
+requires ca::impl::is_task<ca::decay<F>>
 [[nodiscard]] auto start(F&& function, const ca::usz stack_size = ca::sys::thread::DEFAULT_STACK_SIZE) noexcept -> ca::result<ca::impl::thread_running<F>>;
 ```
 
-Runs function() in a new thread; returns its owner, a ca::thread\<R> for a function returning R or result\<R>. function is copied or moved into the thread; what it captures by reference outlives the join. See ca::thread::make_in for failures.
+Runs function(), or function(ca::stop_token) for one taking a token, in a new thread; returns its owner, a ca::thread\<R> for a function returning R or result\<R>. function is copied or moved into the thread; what it captures by reference outlives the join. See ca::thread::make_in for failures.
 
 ### function `start_in`
 
 ```c++
 template <ca::is_allocator_source S, typename F>
-requires ca::is_invocable<ca::decay<F>&>
+requires ca::impl::is_task<ca::decay<F>>
 [[nodiscard]] auto start_in(S&& source, F&& function, const ca::usz stack_size = ca::sys::thread::DEFAULT_STACK_SIZE) noexcept -> ca::result<ca::impl::thread_running<F, ca::allocator_of<S>>>;
 ```
 
@@ -3671,17 +4439,17 @@ Not live, with allocator.
 
 ```c++
 template <typename F>
-requires ca::is_invocable<ca::decay<F>&>
+requires ca::impl::is_task<ca::decay<F>>
 [[nodiscard]] static auto make_in(const A& allocator, F&& function, const ca::usz stack_size = DEFAULT_STACK_SIZE) noexcept -> ca::result<self>;
 ```
 
-Starts function(), copied or moved into a block from allocator, in a new thread with stack_size bytes of stack. The block is freed by this side, never by the thread: allocator need not be thread-safe. On failure (the allocation, sys::thread::make) function has been destroyed: resources needing cleanup() are better captured by reference than moved in.
+Starts function(), or function(ca::stop_token) for one taking the token request_stop() sets, copied or moved into a block from allocator, in a new thread with stack_size bytes of stack. The block is freed by this side, never by the thread: allocator need not be thread-safe. On failure (the allocation, sys::thread::make) function has been destroyed: resources needing cleanup() are better captured by reference than moved in.
 
 ### function `thread::make`
 
 ```c++
 template <typename F>
-requires ca::is_stateless_allocator<A> && ca::is_invocable<ca::decay<F>&>
+requires ca::is_stateless_allocator<A> && ca::impl::is_task<ca::decay<F>>
 [[nodiscard]] static auto make(F&& function, const ca::usz stack_size = DEFAULT_STACK_SIZE) noexcept -> ca::result<self>;
 ```
 
@@ -3718,6 +4486,14 @@ Whether its function has ended, so that join() hardly waits; true when not live.
 ```
 
 The kernel's id of the thread, 0 once it has ended. A live one only.
+
+### function `thread::request_stop`
+
+```c++
+auto request_stop(void) noexcept -> bool;
+```
+
+Asks its function to end early, through the ca::stop_token it takes; one that takes none goes on. Does not wait: join() after. Whether this was the first request; false when not live.
 
 ### function `thread::join`
 
@@ -3760,6 +4536,15 @@ auto detach(void) noexcept -> void;
 
 Not available: a detached thread would have to free the stack it runs on. Using it does not compile.
 
+### function `thread::_make`
+
+```c++
+template <typename F>
+[[nodiscard]] static auto _make(const A& allocator, F&& function, const ca::usz stack_size, ca::stop_source* const stop) noexcept -> ca::result<self>;
+```
+
+make_in, the function's token of stop, a scope's, unless nullptr.
+
 ### function `thread::_join`
 
 ```c++
@@ -3767,6 +4552,173 @@ Not available: a detached thread would have to free the stack it runs on. Using 
 ```
 
 join(); traced false leaves the calling thread's trace alone, the error then carrying none.
+
+## `thread/thread_pool.hpp`
+
+Performance: a pool is one block (its queue, its lock, 24 bytes per thread) and its threads. start costs one allocation (the callable, room for the result and for a trace, written only when the job fails: about 1.7 KiB until the join), a push under the lock and a syscall only when a thread sleeps; post allocates nothing. All the threads share one queue: jobs of a few microseconds or more are what it is for, shorter ones spend their time on its lock and are better grouped. Join sleeps on the job's own word. An owner is 8 bytes on 64-bit targets, a ca::job 16.
+
+### class `thread_pool`
+
+```c++
+template <ca::is_allocator A = ca::heap>
+class thread_pool final;
+```
+
+Threads started once that run the functions given to them, in the order given, as many at a time as there are threads. start(f) returns a ca::job to join, scope(body) joins all that body started, post(item) takes a ca::work (ca::is_executor). Any thread may call these, the pool's own included. cleanup() runs what still waits, then ends the threads; cancel() first drops it. Move-only, the threads never notice; a live one dropped leaks them.
+
+### alias `thread_pool::rebind`
+
+```c++
+template <ca::is_allocator B>
+using rebind = ca::thread_pool<B>;
+```
+
+The same pool type over allocator B.
+
+### function `thread_pool::thread_pool`
+
+```c++
+thread_pool(void) noexcept requires ca::is_stateless_allocator<A>
+: _core{nullptr}, _allocator{};
+```
+
+Not live: what moving and cleanup() leave.
+
+### function `thread_pool::thread_pool`
+
+```c++
+explicit thread_pool(const A& allocator) noexcept
+: _core{nullptr}, _allocator{allocator};
+```
+
+Not live, with allocator.
+
+### function `thread_pool::make_in`
+
+```c++
+[[nodiscard]] static auto make_in(const A& allocator, const ca::usz threads = ca::sys::processor_count(), const ca::usz stack_size = DEFAULT_STACK_SIZE) noexcept -> ca::result<self>;
+```
+
+Starts threads threads, by default one per processor, each with stack_size bytes of stack; they inherit the signal mask. The pool's block and those of its jobs come from allocator, in the threads that call start and join, never in the one that runs the job: it needs to be thread-safe (ca::heap is) only when several do. errc::invalid_argument for 0 threads, else the allocation or sys::thread::make error, no thread left then.
+
+### function `thread_pool::make`
+
+```c++
+[[nodiscard]] static auto make(const ca::usz threads = ca::sys::processor_count(), const ca::usz stack_size = DEFAULT_STACK_SIZE) noexcept -> ca::result<self>
+requires ca::is_stateless_allocator<A>;
+```
+
+make_in over A{}.
+
+### function `thread_pool::operator=`
+
+```c++
+auto operator=(self&& other) noexcept -> self&;
+```
+
+Takes other's threads. Traps when this one is live: cleanup() first.
+
+### function `thread_pool::is_live`
+
+```c++
+[[nodiscard]] auto is_live(void) const noexcept -> bool;
+```
+
+Whether make() started it and cleanup() has not ended it.
+
+### function `thread_pool::size`
+
+```c++
+[[nodiscard]] auto size(void) const noexcept -> ca::usz;
+```
+
+Its threads; 0 when not live.
+
+### function `thread_pool::queued`
+
+```c++
+[[nodiscard]] auto queued(void) const noexcept -> ca::usz;
+```
+
+What waits for a thread now, jobs and posted works; stale once read.
+
+### function `thread_pool::start`
+
+```c++
+template <typename F>
+requires ca::impl::is_task<ca::decay<F>>
+[[nodiscard]] auto start(F&& function) noexcept -> ca::result<ca::impl::job_running<F, A>>;
+```
+
+Runs function(), or function(ca::stop_token) for one taking the token ca::job::request_stop sets, on one of the threads; returns its ca::job\<R> for a function returning R or result\<R>. function is copied or moved into the job and destroyed when it ended; what it captures by reference outlives the join. thread_local variables, ca::io::out()'s buffer among them, are the thread's: they stay from one job to the next, their destructors run at cleanup(). errc::invalid_argument when not live, or the allocation error.
+
+### function `thread_pool::scope`
+
+```c++
+template <typename F>
+requires ca::is_invocable<F&, ca::job_scope<A>&>
+[[nodiscard]] auto scope(F&& body) noexcept -> ca::result<void>;
+```
+
+body(ca::job_scope\<A>&) in a context (ca::with), then a join of every job it started, whatever ended it, as ca::threads::scope does for threads: the jobs may borrow what lives outside body, not body's own variables. body runs in the calling thread and returns void or result\<void>. Fails with body's error, or the error of a trap in it, else with the first failure among the jobs, in starting order.
+
+### function `thread_pool::post`
+
+```c++
+[[nodiscard]] auto post(ca::work& item) noexcept -> ca::result<void>;
+```
+
+Runs item on one of the threads, allocating nothing. A trap in it stops the program: it is no context, unlike a job. item stays alive until it has run. errc::invalid_argument when not live, item not posted then.
+
+### function `thread_pool::withdraw`
+
+```c++
+[[nodiscard]] auto withdraw(ca::work& item) noexcept -> bool;
+```
+
+Takes back item, posted to this pool or to nothing, when no thread has started it: true, and it will not run, on_canceled() not called either. False when it runs, has run, or was not posted.
+
+### function `thread_pool::cancel`
+
+```c++
+auto cancel(void) noexcept -> ca::usz;
+```
+
+Drops what waits for a thread, returning how many: a job then fails its join with errc::canceled, a work_item gets on_canceled(), both in the calling thread. What runs goes on.
+
+### function `thread_pool::cleanup`
+
+```c++
+[[nodiscard]] auto cleanup(void) noexcept -> ca::result<void>;
+```
+
+Lets the threads run what waits, what that starts included, then waits for their end and frees the pool: not live after. Jobs not joined yet stay joinable. No other thread is using the pool by then. errc::busy, nothing done, from one of its own threads, which cannot wait for itself. One not live succeeds.
+
+### function `thread_pool::_close`
+
+```c++
+[[nodiscard]] auto _close(ca::work* const last) noexcept -> ca::result<void>;
+```
+
+cleanup(), one of the threads running last, not posted, once nothing waits.
+
+### function `impl::pool_access::core`
+
+```c++
+template <typename A>
+[[nodiscard]] static auto core(const ca::thread_pool<A>& pool) noexcept -> ca::impl::pool_core*;
+```
+
+nullptr when pool is not live.
+
+### function `impl::pool_access::close`
+
+```c++
+template <typename A>
+[[nodiscard]] static auto close(ca::thread_pool<A>& pool, ca::work& last) noexcept -> ca::result<void>;
+```
+
+pool.cleanup(), last run in a thread of the pool when nothing else waits.
 
 ## `thread/thread_scope.hpp`
 
@@ -3779,6 +4731,15 @@ template <typename R, typename A>
 
 thread.join(); traced false leaves the calling thread's trace alone.
 
+### function `impl::thread_access::make`
+
+```c++
+template <typename R, typename A, typename F>
+[[nodiscard]] static auto make(const A& allocator, F&& function, const ca::usz stack_size, ca::stop_source& stop) noexcept -> ca::result<ca::thread<R, A>>;
+```
+
+ca::thread<R, A>::make_in, the function's token of stop.
+
 ### class `thread_scope`
 
 ```c++
@@ -3786,7 +4747,7 @@ template <ca::is_allocator A = ca::heap>
 class thread_scope final;
 ```
 
-A group of threads joined together. start(f) adds one, f returning void or result\<void>; join() waits for all of them and fails with the first failure, in starting order. ca::threads::scope(body) runs body over one and joins on every way out, a trap included; made by hand, its owner calls join() or cleanup(). One thread at a time uses it. Neither copyable nor movable.
+A group of threads joined together. start(f) adds one, f returning void or result\<void>; join() waits for all of them and fails with the first failure, in starting order. ca::threads::scope(body) runs body over one and joins on every way out, a trap included; made by hand, its owner calls join() or cleanup() before it goes. Functions taking a ca::stop_token share one: request_stop() sets it, and so does the first failure. One thread at a time uses it. Neither copyable nor movable.
 
 ### alias `thread_scope::rebind`
 
@@ -3801,7 +4762,7 @@ The same scope type over allocator B.
 
 ```c++
 thread_scope(void) noexcept requires ca::is_stateless_allocator<A>
-: _first{nullptr}, _last{nullptr}, _size{0U}, _allocator{};
+: _first{nullptr}, _last{nullptr}, _size{0U}, _stop{}, _allocator{};
 ```
 
 No thread.
@@ -3814,11 +4775,27 @@ No thread.
 
 Threads started and not joined.
 
+### function `thread_scope::stop_token`
+
+```c++
+[[nodiscard]] auto stop_token(void) const noexcept -> ca::stop_token;
+```
+
+The token its functions get.
+
+### function `thread_scope::request_stop`
+
+```c++
+auto request_stop(void) noexcept -> bool;
+```
+
+Asks the functions taking a ca::stop_token, those started later included, to end early. Whether nothing had yet.
+
 ### function `thread_scope::start`
 
 ```c++
 template <typename F>
-requires ca::is_invocable<ca::decay<F>&>
+requires ca::impl::is_task<ca::decay<F>>
 [[nodiscard]] auto start(F&& function, const ca::usz stack_size = ca::thread<void, A>::DEFAULT_STACK_SIZE) noexcept -> ca::result<void>;
 ```
 
@@ -3830,7 +4807,7 @@ Runs function(), returning void or result\<void>, in a new thread of the scope; 
 [[nodiscard]] auto join(void) noexcept -> ca::result<void>;
 ```
 
-Waits for every thread, even after one failed; fails with the error of the first started that failed, its trace now the calling thread's. Empty after, ready for more threads.
+Waits for every thread, even after one failed; fails with the error of the first started that failed, its trace now the calling thread's; with errc::canceled, what a function asked to stop returns, only when none failed otherwise. Empty after, no stop requested, ready for more threads.
 
 ### function `thread_scope::cleanup`
 
@@ -3840,9 +4817,315 @@ Waits for every thread, even after one failed; fails with the error of the first
 
 join().
 
+## `thread/worker.hpp`
+
+### class `worker`
+
+```c++
+template <typename T, ca::is_allocator A = ca::heap>
+class worker final;
+```
+
+A thread and the T only it touches: make(build) starts the thread and builds the T in it, start(f) has it call f(T&), one function at a time, in the order given, and cleanup() ends the T there too. So T needs no lock, and may be bound to its thread. Any thread may start. Functions share nothing else with the T: one keeping a reference to it breaks the rule. Costs what a ca::thread_pool of one thread does, and the T's own block. Move-only; a live one dropped leaks its thread.
+
+### alias `worker::rebind`
+
+```c++
+template <ca::is_allocator B>
+using rebind = ca::worker<T, B>;
+```
+
+The same worker type over allocator B.
+
+### function `worker::worker`
+
+```c++
+worker(void) noexcept requires ca::is_stateless_allocator<A>
+: _pool{}, _end{}, _value{nullptr}, _allocator{};
+```
+
+Not live: what moving and cleanup() leave.
+
+### function `worker::worker`
+
+```c++
+explicit worker(const A& allocator) noexcept
+: _pool{allocator}, _end{allocator}, _value{nullptr}, _allocator{allocator};
+```
+
+Not live, with allocator.
+
+### function `worker::make_in`
+
+```c++
+template <typename F>
+requires ca::is_invocable<ca::decay<F>&>
+[[nodiscard]] static auto make_in(const A& allocator, F&& build, const ca::usz stack_size = DEFAULT_STACK_SIZE) noexcept -> ca::result<self>;
+```
+
+Starts a thread with stack_size bytes of stack and waits for it to call build(), which returns the T or a result\<T>, moved into place. Blocks come from allocator, in the threads calling make_in, start, join and cleanup, never in the worker's. Fails with build's error, or the error of a trap in it, no thread left then; or with the allocation or thread error.
+
+### function `worker::make`
+
+```c++
+template <typename F>
+requires ca::is_stateless_allocator<A> && ca::is_invocable<ca::decay<F>&>
+[[nodiscard]] static auto make(F&& build, const ca::usz stack_size = DEFAULT_STACK_SIZE) noexcept -> ca::result<self>;
+```
+
+make_in over A{}.
+
+### function `worker::operator=`
+
+```c++
+auto operator=(self&& other) noexcept -> self&;
+```
+
+Takes other's thread. Traps when this one is live: cleanup() first.
+
+### function `worker::is_live`
+
+```c++
+[[nodiscard]] auto is_live(void) const noexcept -> bool;
+```
+
+Whether make() started it and cleanup() has not ended it.
+
+### function `worker::queued`
+
+```c++
+[[nodiscard]] auto queued(void) const noexcept -> ca::usz;
+```
+
+Functions waiting for the thread; stale once read.
+
+### function `worker::start`
+
+```c++
+template <typename F>
+requires ca::impl::is_worker_call<ca::decay<F>, T>
+[[nodiscard]] auto start(F&& function) noexcept -> ca::result<ca::impl::job_running<ca::impl::worker_call<ca::decay<F>, T>, A>>;
+```
+
+Has the thread call function(T&), or function(T&, ca::stop_token) for one taking a token; returns its ca::job\<R>, to join, as ca::thread_pool::start does. A failure or a trap ends the function, not the worker, the T as it left it. A function of the worker may start others, and join them: one not begun then runs inside the join, on the same T.
+
+### function `worker::cancel`
+
+```c++
+auto cancel(void) noexcept -> ca::usz;
+```
+
+Drops the functions still waiting, returning how many; see ca::thread_pool::cancel.
+
+### function `worker::cleanup`
+
+```c++
+[[nodiscard]] auto cleanup(void) noexcept -> ca::result<void>;
+```
+
+Lets the thread call what waits, then clean up, when it is cleanable, and destroy the T; waits for its end. Fails with the error of that cleanup. Not live after; no other thread is using the worker by then. errc::busy, nothing done, from the worker's own thread. One not live succeeds.
+
+### function `worker::_make`
+
+```c++
+template <typename F>
+[[nodiscard]] static auto _make(const A& allocator, ca::thread_pool<A>& pool, F&& build) noexcept -> ca::result<self>;
+```
+
+The worker over pool, moved from on success only.
+
 ## `thread/impl/`
 
-What `ca::thread<R>` shares with its owner: `thread_packet<R>`, the outcome, its trace and the latch that opens when both are written, and `thread_task<F, R>`, the packet with the callable, whose `run` is the thread's entry. One block from the owner's allocator, allocated and freed by the owner's side, so the allocator is never used from the new thread.
+What `ca::thread<R>` shares with its owner: `thread_packet<R>`, the outcome, its trace and the latch that opens when both are written, and `thread_task<F, R>`, the packet with the callable, whose `run` is the thread's entry. One block from the owner's allocator, allocated and freed by the owner's side (`take_outcome`), so the allocator is never used from the new thread.
+
+A pool's job is the same block with a `job_packet<R>` for packet: a `ca::work` the pool queues, whose dispatch calls `run`, or `refuse` when the job is canceled. `pool_core` is the part of the pool that knows no allocator: a `work_queue` under a mutex, the condition its threads sleep on, and the threads. A worker joining a job takes it out of the queue if it is still there (`help`) and runs it with no recovery point around, so its traps and asks never reach the contexts of the job that joins. `pool_core::here()` is a core without threads, which runs a work the same way in the thread that posts it: `ca::threads::inlined` is a pool over it.
+
+`is_task` is the rule for what a function is called with, nothing or a `ca::stop_token`; the packet points to the `ca::stop_source` behind that token, its own or its scope's. `worker_call.hpp` has the three functions of a `ca::worker`: building its T, calling a function with it, ending it. The last is a job prepared with the worker, so `cleanup()` allocates nothing, and run by `pool_core::close` after all others.
+
+## `thread/impl/is_task.hpp`
+
+### concept `impl::is_task`
+
+```c++
+template <typename F>
+concept is_task = ca::is_invocable<F&> || ca::is_invocable<F&, ca::stop_token>;
+```
+
+What a thread or a job runs: called with nothing, or, when it cannot be, with the ca::stop_token of what runs it.
+
+### alias `impl::task_result`
+
+```c++
+template <ca::impl::is_task F>
+using task_result = typename ca::impl::task_result_of<F>::type;
+```
+
+What F returns, called so.
+
+### function `impl::run_task`
+
+```c++
+template <ca::impl::is_task F>
+auto run_task(F& function, const ca::stop_token stop) noexcept -> ca::impl::task_result<F>;
+```
+
+Calls function as is_task says.
+
+## `thread/impl/job_packet.hpp`
+
+### struct `impl::job_packet`
+
+```c++
+template <typename R>
+struct job_packet : ca::work, ca::impl::thread_packet<R>;
+```
+
+What a ca::job\<R> shares with the pool: the work the pool queues, and a thread's packet. _sibling is the next job of its ca::job_scope.
+
+### function `impl::job_packet::dispatch`
+
+```c++
+template <typename Task>
+static auto dispatch(ca::work& item, void*, const bool canceled) noexcept -> void;
+```
+
+The dispatch function of a job whose block is a Task.
+
+### alias `impl::job_task`
+
+```c++
+template <typename F, typename R>
+using job_task = ca::impl::thread_task<F, R, ca::impl::job_packet<R>>;
+```
+
+The block of a job running F.
+
+## `thread/impl/pool_core.hpp`
+
+### class `impl::pool_core`
+
+```c++
+class pool_core final;
+```
+
+What the threads of a ca::thread_pool share, whatever its allocator: the queue, its lock, and the threads themselves, in the same block right after it.
+
+### function `impl::pool_core::pool_core`
+
+```c++
+constexpr explicit pool_core(const ca::usz capacity) noexcept
+: _mutex{}, _changed{}, _queue{}, _closing{false}, _size{0U}, _capacity{capacity}, _last{nullptr};
+```
+
+No thread yet; room for capacity of them follows this object.
+
+### function `impl::pool_core::here`
+
+```c++
+[[nodiscard]] static auto here(void) noexcept -> self&;
+```
+
+The one of no thread, capacity 0: post runs the work in the calling thread before it returns, as help does.
+
+### function `impl::pool_core::size`
+
+```c++
+[[nodiscard]] auto size(void) const noexcept -> ca::usz;
+```
+
+Threads.
+
+### function `impl::pool_core::block_overflows`
+
+```c++
+[[nodiscard]] static auto block_overflows(ca::usz& bytes, ca::usz threads) noexcept -> bool;
+```
+
+The bytes of a block for threads of them; true on overflow.
+
+### function `impl::pool_core::block_size`
+
+```c++
+[[nodiscard]] auto block_size(void) const noexcept -> ca::usz;
+```
+
+The bytes of this block.
+
+### function `impl::pool_core::is_worker_of`
+
+```c++
+[[nodiscard]] static auto is_worker_of(const self* pool) noexcept -> bool;
+```
+
+Whether the calling thread is one of pool's, which is compared only.
+
+### function `impl::pool_core::queued`
+
+```c++
+[[nodiscard]] auto queued(void) noexcept -> ca::usz;
+```
+
+Works waiting.
+
+### function `impl::pool_core::open`
+
+```c++
+[[nodiscard]] auto open(ca::usz stack_size) noexcept -> ca::result<void>;
+```
+
+Starts every thread; on failure those started have ended.
+
+### function `impl::pool_core::close`
+
+```c++
+[[nodiscard]] auto close(ca::work* last) noexcept -> ca::result<void>;
+```
+
+The threads end once the queue is empty, the one that finds it so first running last, not posted, when there is one; waits for them. The first join error.
+
+### function `impl::pool_core::help`
+
+```c++
+[[nodiscard]] auto help(ca::work& item) noexcept -> bool;
+```
+
+Runs item here when no thread has taken it yet; whether it did. The traps and asks of item stay out of the calling thread's contexts.
+
+### function `impl::pool_core::withdraw`
+
+```c++
+[[nodiscard]] auto withdraw(ca::work& item) noexcept -> bool;
+```
+
+Takes item back when no thread has taken it yet; whether it did.
+
+### function `impl::pool_core::cancel`
+
+```c++
+auto cancel(void) noexcept -> ca::usz;
+```
+
+Cancels the works waiting now; how many.
+
+## `thread/impl/take_outcome.hpp`
+
+### function `impl::free_packet`
+
+```c++
+template <typename Packet, ca::is_allocator A>
+auto free_packet(const A& allocator, Packet* const shared) noexcept -> void;
+```
+
+Frees the block of shared, a thread_packet or what derives from it, its function destroyed already.
+
+### function `impl::take_outcome`
+
+```c++
+template <typename R, typename Packet, ca::is_allocator A>
+[[nodiscard]] auto take_outcome(const A& allocator, Packet* const shared, const bool traced) noexcept -> ca::result<R>;
+```
+
+The outcome of shared, whose thread is done with it, and frees its block. A failure's trace becomes the calling thread's; traced false leaves that one alone, the error then carrying none.
 
 ## `thread/impl/thread_packet.hpp`
 
@@ -3853,7 +5136,15 @@ template <typename R>
 struct thread_packet;
 ```
 
-What a ca::thread\<R> and its owner share: the outcome and, when it failed, its trace, both written by the thread before _ended opens and read by the owner after; and the size and alignment of the whole block, a thread_task.
+What a ca::thread\<R> and its owner share: the outcome and, when it failed, its trace, both written by the thread before _ended opens and read by the owner after; the size and alignment of the whole block, a thread_task; and what asks the function to stop.
+
+### function `impl::thread_packet::share_stop`
+
+```c++
+auto share_stop(ca::stop_source* const shared) noexcept -> void;
+```
+
+Before the function starts: its token is of shared, the source of its scope, asked to stop when the function fails. nullptr leaves it its own.
 
 ## `thread/impl/thread_task.hpp`
 
@@ -3861,7 +5152,7 @@ What a ca::thread\<R> and its owner share: the outcome and, when it failed, its 
 
 ```c++
 template <typename F>
-using thread_value = typename ca::impl::thread_value_of<ca::invoke_result<F&>>::type;
+using thread_value = typename ca::impl::thread_value_of<ca::impl::task_result<F>>::type;
 ```
 
 The R of the ca::thread\<R> running F: what F returns, or the T of a result\<T>.
@@ -3869,11 +5160,83 @@ The R of the ca::thread\<R> running F: what F returns, or the T of a result\<T>.
 ### struct `impl::thread_task`
 
 ```c++
-template <typename F, typename R>
-struct thread_task final : ca::impl::thread_packet<R>;
+template <typename F, typename R, typename Packet = ca::impl::thread_packet<R>>
+struct thread_task final : Packet;
 ```
 
-The block of a thread running F: its packet and F. run, the thread's entry, calls F in the thread's root context, records the outcome, destroys F, then opens the latch.
+The block of a thread running F: its packet (Packet, a thread_packet\<R> or what derives from it, built from the block's size and alignment, then args) and F. run, the thread's entry, calls F in the thread's root context, records the outcome, destroys F, then opens the latch; a failure asks the packet's stop source first. refuse records error and does the rest without calling F.
+
+### function `impl::thread_task::_end`
+
+```c++
+auto _end(void) noexcept -> void;
+```
+
+The owner may free the block as soon as the latch opens.
+
+## `thread/impl/work_queue.hpp`
+
+### class `impl::work_queue`
+
+```c++
+class work_queue final;
+```
+
+Works in the order pushed, linked through themselves. Not synchronized.
+
+### function `impl::work_queue::push`
+
+```c++
+auto push(ca::work& item) noexcept -> void;
+```
+
+item is in no queue.
+
+### function `impl::work_queue::remove`
+
+```c++
+[[nodiscard]] auto remove(ca::work& item) noexcept -> bool;
+```
+
+Takes item out; false when it is not in the queue. item is in this queue or in none.
+
+## `thread/impl/worker_call.hpp`
+
+### struct `impl::worker_call`
+
+```c++
+template <typename F, typename T>
+struct worker_call final;
+```
+
+F called with the T of a ca::worker, as a job: is_task when F takes a T&, then a ca::stop_token or nothing.
+
+### concept `impl::is_worker_call`
+
+```c++
+template <typename F, typename T>
+concept is_worker_call = ca::is_invocable<F&, T&> || ca::is_invocable<F&, T&, ca::stop_token>;
+```
+
+Whether F can be given to a ca::worker\<T>.
+
+### struct `impl::worker_build`
+
+```c++
+template <typename Build, typename T>
+struct worker_build final;
+```
+
+Makes the T of a ca::worker in the storage at _value from what Build returns.
+
+### struct `impl::worker_end`
+
+```c++
+template <typename T>
+struct worker_end final;
+```
+
+Ends the T of a ca::worker: cleanup() when it has one, then its destructor.
 
 ## `tls/`
 

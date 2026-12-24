@@ -4,11 +4,13 @@ touches the system; these types own nothing beyond what they hold inline.
 | Area | Types |
 |---|---|
 | errors | `error`, `ok`, `failure`, `fail`, `result<T, E>` |
+| several values | `tuple<Ts...>`, read with `get<I>()` |
 | absence | `optional<T>`, `nullopt`, `realized<T>`, the `uncertain` protocol |
 | views | `span<T>` (memory), `borrowed_slice<T>` (sequences), `sv::` (text) |
 | flags | `option_set`, `is_option`, `inverted`: compile-time option algebra |
 | text | `ca::unicode`: decoding, validation, transcoding, character properties |
 | I/O contracts | `io::is_writer`, `io::is_reader` and their buffered forms |
+| executors | `is_executor`, `work`, `work_item<Self>`: where work is posted, and what is |
 
 ### Errors as values
 

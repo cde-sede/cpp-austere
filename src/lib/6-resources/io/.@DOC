@@ -171,7 +171,8 @@ round is one epoll_wait (its timeout the nearest timer deadline, in nanoseconds)
 handlers, the due timers, then the posted tasks. One reactor per thread scales out: each thread
 runs its own, with listeners bound through `socket_option::reuse_port`, or one acceptor handing
 descriptors to the others in posted tasks. `post`, `wake` and `stop` are the only members other
-threads may call; `post` is one CAS and, at most once per round, an eventfd write.
+threads may call; `post` is one CAS and, at most once per round, an eventfd write. `post` also takes
+any `ca::work`: a reactor is a `ca::is_executor`, as `ca::thread_pool` is.
 
 ```c++
 #include "ca/buffering.hpp"

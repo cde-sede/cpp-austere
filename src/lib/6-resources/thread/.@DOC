@@ -1,4 +1,5 @@
-Threads that return values and errors, and groups of them.
+Threads that return values and errors, groups of them, pools that reuse them, and threads that own
+a value. For one computation shared between threads, see `parallel/`.
 
 | Piece | Does |
 |---|---|
@@ -77,6 +78,201 @@ auto main(void) -> int {
 	return done && parts[0] + parts[1] + parts[2] + parts[3] == 14 ? 0 : 1;
 }
 ```
+
+### Pools
+
+`ca::thread_pool` keeps its threads and runs many functions on them. What a function returns comes
+back through a `ca::job<R>`, which is to a pool what `ca::thread<R>` is to a thread: results, errors
+and traps are reported the same way, and a trap leaves the pool's thread running.
+
+| Piece | Does |
+|---|---|
+| `ca::thread_pool<>::make(n)` | starts n threads, one per processor by default |
+| `pool.start(f)` | runs f() on one of them: `result<ca::job<R>>`, to `join`, `join_for`, `join_until`, `cleanup` |
+| `pool.scope(body)` | `body(ca::job_scope<>&)`; every job it started has ended when the call returns |
+| `pool.post(item)` | runs a `ca::work`, allocating nothing: the pool is a `ca::is_executor` |
+| `pool.withdraw(item)` | takes a posted `ca::work` back, if no thread has started it |
+| `pool.cancel()` | drops what still waits: those jobs fail with `errc::canceled` |
+| `pool.cleanup()` | runs what still waits, then ends the threads |
+
+```c++
+#include "ca/error.hpp"
+#include "ca/result.hpp"
+#include "ca/thread_pool.hpp"
+
+[[nodiscard]] static auto sum(ca::thread_pool<>& pool, const int first, const int last) noexcept -> ca::result<int> {
+	if (last - first < 100) {
+		int total = 0;
+		for (int i = first; i < last; ++i)
+			total += i;
+		return total;
+	}
+	const int middle = first + (last - first) / 2;
+	auto left = pool.start([&pool, first, middle](void) noexcept { return sum(pool, first, middle); });
+	if (!left)
+		return left.propagate();
+	auto right = sum(pool, middle, last);
+	auto joined = left->join();
+	if (!joined)
+		return joined;
+	if (!right)
+		return right;
+	return *joined + *right;
+}
+
+auto main(void) -> int {
+	auto pool = ca::thread_pool<>::make(2U);
+	if (!pool)
+		return 1;
+	auto total = sum(*pool, 0, 1000);
+	if (!total || *total != 499500)
+		return 2;
+
+	int squares[8]{};
+	auto filled = pool->scope([&squares](ca::job_scope<>& jobs) noexcept -> ca::result<void> {
+		for (int i = 0; i < 8; ++i) {
+			auto started = jobs.start([&squares, i](void) noexcept { squares[i] = i * i; });
+			if (!started)
+				return started;
+		}
+		return {};
+	});
+	if (!filled || squares[7] != 49)
+		return 3;
+	return pool->cleanup() ? 0 : 4;
+}
+```
+
+A job may join jobs of its own pool, even in a pool of one thread: when the job joined still waits,
+the joining thread runs it. It runs no other, so a thread never picks up unrelated work in the
+middle of a function. Two pools whose jobs join each other's have no such help and can wait for
+ever, as can a job waiting on a latch or a channel for one that has no thread to run on.
+
+`thread_local` variables belong to the pool's threads: a job finds them as the last one left them.
+That holds for `ca::io::out()`, so a job that prints calls `ca::flush()`, or its output waits for the
+pool's `cleanup()`.
+
+### Stopping early
+
+A function that takes a `ca::stop_token` gets one, in a thread as in a job, and ends when it reads
+`requested()`. `request_stop()` on the `ca::thread` or the `ca::job` sets it; nothing is
+interrupted, and a function without a token goes on. One asked to stop before its work is done
+returns `errc::canceled`.
+
+The functions of a scope share one token. `request_stop()` on the scope sets it, and so does a
+failure, of one of them or of the body, so the others need not finish work nobody will use. The
+scope then fails with that failure, not with the `errc::canceled` of the functions it stopped.
+
+```c++
+#include "ca/error.hpp"
+#include "ca/scope.hpp"
+#include "ca/start.hpp"
+#include "ca/sync.hpp"
+#include "ca/thread.hpp"
+#include "ca/time.hpp"
+
+[[nodiscard]] static auto poll(const ca::stop_token stop) noexcept -> ca::result<void> {
+	while (!stop.requested()) {
+		auto slept = ca::sys::sleep_for(1000000);
+		if (!slept)
+			return slept.propagate();
+	}
+	return ca::failure{ca::errc::canceled};
+}
+
+auto main(void) -> int {
+	auto watcher = ca::threads::start(&poll);
+	if (!watcher || !watcher->request_stop())
+		return 1;
+	auto ended = watcher->join();
+	if (ended || ended.error() != ca::errc::canceled)
+		return 2;
+
+	auto group = ca::threads::scope([](ca::thread_scope<>& threads) noexcept -> ca::result<void> {
+		auto first = threads.start(&poll);
+		if (!first)
+			return first;
+		return threads.start([](void) noexcept -> ca::result<void> { return ca::failure{ca::errc::no_entry}; });
+	});
+	return !group && group.error() == ca::errc::no_entry ? 0 : 3;
+}
+```
+
+### Launchers
+
+`ca::is_launcher` is what a pool and new threads have in common: `start(f)`, whose owner joins, and
+`scope(body)`. Code written against it leaves the choice to its caller, tests included:
+
+| Launcher | Runs each function |
+|---|---|
+| a `ca::thread_pool` | on one of its threads |
+| `ca::threads::fresh` | in a new thread |
+| `ca::threads::inlined` | in the calling thread, before `start` returns |
+
+```c++
+#include "ca/fresh.hpp"
+#include "ca/inlined.hpp"
+#include "ca/is_launcher.hpp"
+#include "ca/thread_pool.hpp"
+
+template <ca::is_launcher L>
+[[nodiscard]] static auto square_all(L& launcher, int (&values)[4]) noexcept -> ca::result<void> {
+	return launcher.scope([&values](auto& group) noexcept -> ca::result<void> {
+		for (int& value : values) {
+			auto started = group.start([&value](void) noexcept { value *= value; });
+			if (!started)
+				return started;
+		}
+		return {};
+	});
+}
+
+auto main(void) -> int {
+	int values[4] = {1, 2, 3, 4};
+	auto pool = ca::thread_pool<>::make(2U);
+	if (!pool || !square_all(*pool, values) || !square_all(ca::threads::fresh, values))
+		return 1;
+	if (!square_all(ca::threads::inlined, values) || !pool->cleanup())
+		return 2;
+	return values[1] == 256 && values[3] == 65536 ? 0 : 3;
+}
+```
+
+Functions that wait for each other need threads of their own: `inlined` never gets to the second one.
+
+### Workers
+
+`ca::worker<T>` is a thread and a T that only this thread touches: a connection, a cache, a library
+that must be called from one thread. `make(build)` builds the T in the thread, `start(f)` has the
+thread call `f(T&)`, in the order given, and gives a `ca::job` to join; `cleanup()` lets what waits
+run, then cleans up and destroys the T in its thread.
+
+```c++
+#include "ca/hashmap.hpp"
+#include "ca/result.hpp"
+#include "ca/worker.hpp"
+
+using counts = ca::hashmap<int, int>;
+
+auto main(void) -> int {
+	auto worker = ca::worker<counts>::make([](void) noexcept { return counts{}; });
+	if (!worker)
+		return 1;
+	auto adding = worker->start([](counts& c) noexcept -> ca::result<void> {
+		auto added = c.set(7, 1);
+		return added ? ca::result<void>{} : ca::result<void>{added.propagate()};
+	});
+	auto reading = worker->start([](counts& c) noexcept { return c.size(); });
+	if (!adding || !reading || !adding->join())
+		return 2;
+	auto size = reading->join();
+	if (!size || *size != 1U)
+		return 3;
+	return worker->cleanup() ? 0 : 4;
+}
+```
+
+A trap or an error ends the function, not the worker, which goes on with the T as it was left.
 
 ### Ownership
 

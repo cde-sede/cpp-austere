@@ -75,13 +75,13 @@ c++ -std=c++2c -nostdinc++ -fno-exceptions -fno-rtti -I src/lib prog.cpp -nostdl
 | Layer | Headers | Documented entities |
 |---|---|---|
 | [1-primitives](1-primitives.md) | 396 | 220/220 |
-| [2-vocabulary](2-vocabulary.md) | 67 | 20/20 |
-| [3-system](3-system.md) | 299 | 5/5 |
+| [2-vocabulary](2-vocabulary.md) | 72 | 24/24 |
+| [3-system](3-system.md) | 301 | 7/7 |
 | [4-lifecycle](4-lifecycle.md) | 50 | 72/72 |
 | [5-collections](5-collections.md) | 170 | 49/49 |
-| [6-resources](6-resources.md) | 67 | 6/6 |
+| [6-resources](6-resources.md) | 88 | 11/11 |
 | [7-services](7-services.md) | 30 | 0/0 |
-| [ca](ca.md) | 227 | 0/0 |
+| [ca](ca.md) | 241 | 0/0 |
 
 ## [1-primitives](1-primitives.md)
 
@@ -507,7 +507,12 @@ Layer 2: the value types every signature in ca is written with.
 - [`realized.hpp`](2-vocabulary.md#realizedhpp) - Always holds a T: what a checked uncertain container is.
 - [`result.hpp`](2-vocabulary.md#resulthpp) - A T, or an error E.
 - [`span.hpp`](2-vocabulary.md#spanhpp) - Memory holding size() T it does not own: buffers, I/O, mappings.
+- [`tuple.hpp`](2-vocabulary.md#tuplehpp) - One value of each of Ts, in place, read with get\<I>(): what a function returning several things o...
 - [`uncertain.hpp`](2-vocabulary.md#uncertainhpp) - CRTP base of containers that may lack their value (optional, result).
+- [`executor/is_executor.hpp`](2-vocabulary.md#executorisexecutorhpp) - Somewhere to run work: post(item), from any thread, has item run once, later, on a thread of the...
+- [`executor/work.hpp`](2-vocabulary.md#executorworkhpp) - Something an executor (ca::is_executor) can run: how to run it, whether it is posted, and the lin...
+- [`executor/work_item.hpp`](2-vocabulary.md#executorworkitemhpp) - Base of work any executor runs, Self deriving from work_item\<Self>: Self's public on_run() is cal...
+- [`executor/impl/work_access.hpp`](2-vocabulary.md#executorimplworkaccesshpp)
 - [`impl/access.hpp`](2-vocabulary.md#implaccesshpp)
 - [`impl/unit.hpp`](2-vocabulary.md#implunithpp)
 - [`impl/view_rules.hpp`](2-vocabulary.md#implviewruleshpp)
@@ -808,6 +813,8 @@ Layer 3: the boundary with the operating system.
 - [`sync/mutex.hpp`](3-system.md#syncmutexhpp) - Mutual exclusion in one 32-bit word: 0 unlocked, 1 locked, 2 locked with sleepers (Drepper's fute...
 - [`sync/once.hpp`](3-system.md#synconcehpp) - Runs a function once among every thread calling call: the first runs it, the others sleep until i...
 - [`sync/semaphore.hpp`](3-system.md#syncsemaphorehpp) - A counter of permits: acquire takes one, sleeping while there is none; release gives some back.
+- [`sync/stop_source.hpp`](3-system.md#syncstopsourcehpp) - Asks the functions holding its tokens to end early: a flag, any thread sets it.
+- [`sync/stop_token.hpp`](3-system.md#syncstoptokenhpp) - How a function learns that it is asked to end early: it reads requested() now and then, and retur...
 - [`syscall/argument.hpp`](3-system.md#syscallargumenthpp) - What a raw syscall takes in a register: an integer, an enum or a pointer.
 - [`syscall/auxiliary.hpp`](3-system.md#syscallauxiliaryhpp) - Value of entry type (elf::auxiliary_types) of the auxiliary vector the kernel handed the process.
 - [`syscall/invoke.hpp`](3-system.md#syscallinvokehpp) - Raw kernel entry points: invoke, plus one function per syscall of the target (number::* and a cal...
@@ -1138,6 +1145,14 @@ Layer 6: objects backed by the operating system, and the services a program uses
 - [`io/impl/task_node.hpp`](6-resources.md#ioimpltasknodehpp)
 - [`io/impl/timer_node.hpp`](6-resources.md#ioimpltimernodehpp)
 - [`io/impl/watch_node.hpp`](6-resources.md#ioimplwatchnodehpp)
+- [`parallel/for_each.hpp`](6-resources.md#parallelforeachhpp) - body(element) for each element of range, an array or anything contiguous (dynamic_array, slices,...
+- [`parallel/for_range.hpp`](6-resources.md#parallelforrangehpp) - Performance: the functions of ca::parallel cut their indices in chunks, at most eight for each th...
+- [`parallel/invoke.hpp`](6-resources.md#parallelinvokehpp) - Calls the functions, each once, on the threads of place and the calling one, the first given begu...
+- [`parallel/reduce.hpp`](6-resources.md#parallelreducehpp) - The elements of range made one T, the type of identity: each part of range is folded, total = fol...
+- [`parallel/impl/elements.hpp`](6-resources.md#parallelimplelementshpp)
+- [`parallel/impl/invoke_chain.hpp`](6-resources.md#parallelimplinvokechainhpp)
+- [`parallel/impl/place.hpp`](6-resources.md#parallelimplplacehpp) - Working on one computation with several threads.
+- [`parallel/impl/run_chunks.hpp`](6-resources.md#parallelimplrunchunkshpp)
 - [`print/flush.hpp`](6-resources.md#printflushhpp) - Writes out what print and printf buffered in this thread's stdout; the first error since the last...
 - [`print/print.hpp`](6-resources.md#printprinthpp) - Prints args, `{}` syntax (see format_string), checked at compile time: `ca::print("{} items in {}...
 - [`print/print_trace.hpp`](6-resources.md#printprinttracehpp) - Prints error and its thread trace (see ca::trace::record), then a newline: `ca::print_trace(r.err...
@@ -1150,12 +1165,25 @@ Layer 6: objects backed by the operating system, and the services a program uses
 - [`process/stdio.hpp`](6-resources.md#processstdiohpp) - Programs run as child processes: ca::process::command describes one, ca::process::child is one st...
 - [`process/impl/gather.hpp`](6-resources.md#processimplgatherhpp)
 - [`process/impl/launch.hpp`](6-resources.md#processimpllaunchhpp)
+- [`thread/fresh.hpp`](6-resources.md#threadfreshhpp) - The type of ca::threads::fresh.
+- [`thread/inlined.hpp`](6-resources.md#threadinlinedhpp) - The type of ca::threads::inlined.
+- [`thread/is_launcher.hpp`](6-resources.md#threadislauncherhpp) - Somewhere to run functions and get back what they return: start(f) gives a result\<owner>, whose j...
+- [`thread/job.hpp`](6-resources.md#threadjobhpp) - A function given to a ca::thread_pool and the R it will return, from pool.start(f): what ca::thre...
+- [`thread/job_scope.hpp`](6-resources.md#threadjobscopehpp) - A group of jobs of one ca::thread_pool joined together, as ca::thread_scope is of threads: what p...
 - [`thread/scope.hpp`](6-resources.md#threadscopehpp) - body(ca::thread_scope<>&) in a context (ca::with), then a join of every thread it started, whatev...
 - [`thread/start.hpp`](6-resources.md#threadstarthpp) - Starting threads: start and start_in for one ca::thread\<R>, scope and scope_in for threads that a...
 - [`thread/thread.hpp`](6-resources.md#threadthreadhpp) - Performance: starting a ca::thread costs one allocation (the callable, room for the result and a...
+- [`thread/thread_pool.hpp`](6-resources.md#threadthreadpoolhpp) - Performance: a pool is one block (its queue, its lock, 24 bytes per thread) and its threads.
 - [`thread/thread_scope.hpp`](6-resources.md#threadthreadscopehpp) - A group of threads joined together.
+- [`thread/worker.hpp`](6-resources.md#threadworkerhpp) - A thread and the T only it touches: make(build) starts the thread and builds the T in it, start(f...
+- [`thread/impl/is_task.hpp`](6-resources.md#threadimplistaskhpp)
+- [`thread/impl/job_packet.hpp`](6-resources.md#threadimpljobpackethpp)
+- [`thread/impl/pool_core.hpp`](6-resources.md#threadimplpoolcorehpp)
+- [`thread/impl/take_outcome.hpp`](6-resources.md#threadimpltakeoutcomehpp)
 - [`thread/impl/thread_packet.hpp`](6-resources.md#threadimplthreadpackethpp)
 - [`thread/impl/thread_task.hpp`](6-resources.md#threadimplthreadtaskhpp)
+- [`thread/impl/work_queue.hpp`](6-resources.md#threadimplworkqueuehpp)
+- [`thread/impl/worker_call.hpp`](6-resources.md#threadimplworkercallhpp)
 - [`tls/openssl.hpp`](6-resources.md#tlsopensslhpp) - The cryptography of ca::tls done by the host's libcrypto (OpenSSL 3), loaded when made: programs...
 - [`tls/impl/openssl_functions.hpp`](6-resources.md#tlsimplopensslfunctionshpp) - The functions of libcrypto used, OpenSSL 3's, by the names they have there in lower case.
 - [`trace/symbolizer.hpp`](6-resources.md#tracesymbolizerhpp) - The running executable's symbols and debug information, mapped from /proc/self/exe: lookup turns...
@@ -1258,6 +1286,7 @@ The include facade: what programs include.
 - [`exchange.hpp`](ca.md#exchangehpp) - `#include "ca/exchange.hpp"`: 7-services/http/exchange.hpp.
 - [`exchange_end.hpp`](ca.md#exchangeendhpp) - `#include "ca/exchange_end.hpp"`: 7-services/http/exchange_end.hpp.
 - [`exchange_id.hpp`](ca.md#exchangeidhpp) - `#include "ca/exchange_id.hpp"`: 7-services/http/exchange_id.hpp.
+- [`executor.hpp`](ca.md#executorhpp) - `#include "ca/executor.hpp"`: 2-vocabulary/executor/.
 - [`fail.hpp`](ca.md#failhpp) - `#include "ca/fail.hpp"`: 2-vocabulary/fail.hpp.
 - [`failure.hpp`](ca.md#failurehpp) - `#include "ca/failure.hpp"`: 2-vocabulary/failure.hpp.
 - [`fetch.hpp`](ca.md#fetchhpp) - `#include "ca/fetch.hpp"`: 7-services/http/fetch.hpp.
@@ -1267,6 +1296,8 @@ The include facade: what programs include.
 - [`file_watcher.hpp`](ca.md#filewatcherhpp) - `#include "ca/file_watcher.hpp"`: 6-resources/io/file_watcher.hpp.
 - [`floats.hpp`](ca.md#floatshpp) - `#include "ca/floats.hpp"`: 1-primitives/floats/.
 - [`flush.hpp`](ca.md#flushhpp) - `#include "ca/flush.hpp"`: 6-resources/print/flush.hpp.
+- [`for_each.hpp`](ca.md#foreachhpp) - `#include "ca/for_each.hpp"`: 6-resources/parallel/for_each.hpp.
+- [`for_range.hpp`](ca.md#forrangehpp) - `#include "ca/for_range.hpp"`: 6-resources/parallel/for_range.hpp.
 - [`foreign_binding.hpp`](ca.md#foreignbindinghpp) - `#include "ca/foreign_binding.hpp"`: 6-resources/dl/foreign_binding.hpp.
 - [`foreign_call.hpp`](ca.md#foreigncallhpp) - `#include "ca/foreign_call.hpp"`: 6-resources/dl/foreign_call.hpp.
 - [`foreign_callable.hpp`](ca.md#foreigncallablehpp) - `#include "ca/foreign_callable.hpp"`: 6-resources/dl/foreign_callable.hpp.
@@ -1276,6 +1307,7 @@ The include facade: what programs include.
 - [`format_append.hpp`](ca.md#formatappendhpp) - `#include "ca/format_append.hpp"`: 5-collections/format/format_append.hpp.
 - [`format_string.hpp`](ca.md#formatstringhpp) - `#include "ca/format_string.hpp"`: 5-collections/format/format_string.hpp.
 - [`format_to.hpp`](ca.md#formattohpp) - `#include "ca/format_to.hpp"`: 5-collections/format/format_to.hpp.
+- [`fresh.hpp`](ca.md#freshhpp) - `#include "ca/fresh.hpp"`: 6-resources/thread/fresh.hpp.
 - [`fs.hpp`](ca.md#fshpp) - `#include "ca/fs.hpp"`: 3-system/fs/, 5-collections/fs/, 6-resources/fs/.
 - [`group.hpp`](ca.md#grouphpp) - `#include "ca/group.hpp"`: 5-collections/tls/group.hpp.
 - [`h1_client_engine.hpp`](ca.md#h1clientenginehpp) - `#include "ca/h1_client_engine.hpp"`: 5-collections/http/h1_client_engine.hpp.
@@ -1291,10 +1323,12 @@ The include facade: what programs include.
 - [`in_place.hpp`](ca.md#inplacehpp) - `#include "ca/in_place.hpp"`: 2-vocabulary/in_place.hpp.
 - [`inline_array.hpp`](ca.md#inlinearrayhpp) - `#include "ca/inline_array.hpp"`: 5-collections/array/inline_array.hpp.
 - [`inline_str.hpp`](ca.md#inlinestrhpp) - `#include "ca/inline_str.hpp"`: 5-collections/string/inline_str.hpp.
+- [`inlined.hpp`](ca.md#inlinedhpp) - `#include "ca/inlined.hpp"`: 6-resources/thread/inlined.hpp.
 - [`integers.hpp`](ca.md#integershpp) - `#include "ca/integers.hpp"`: 1-primitives/integers/.
 - [`interest.hpp`](ca.md#interesthpp) - `#include "ca/interest.hpp"`: 6-resources/io/interest.hpp.
 - [`intrusive_list.hpp`](ca.md#intrusivelisthpp) - `#include "ca/intrusive_list.hpp"`: 5-collections/list/intrusive_list.hpp.
 - [`inverted.hpp`](ca.md#invertedhpp) - `#include "ca/inverted.hpp"`: 2-vocabulary/inverted.hpp.
+- [`invoke.hpp`](ca.md#invokehpp) - `#include "ca/invoke.hpp"`: 6-resources/parallel/invoke.hpp.
 - [`io.hpp`](ca.md#iohpp) - `#include "ca/io.hpp"`: 2-vocabulary/io/, 3-system/io/, 5-collections/io/, 6-resources/io/.
 - [`is_call_handler.hpp`](ca.md#iscallhandlerhpp) - `#include "ca/is_call_handler.hpp"`: 7-services/http/is_call_handler.hpp.
 - [`is_cleanable.hpp`](ca.md#iscleanablehpp) - `#include "ca/is_cleanable.hpp"`: 4-lifecycle/is_cleanable.hpp.
@@ -1303,12 +1337,15 @@ The include facade: what programs include.
 - [`is_displayable.hpp`](ca.md#isdisplayablehpp) - `#include "ca/is_displayable.hpp"`: 5-collections/format/is_displayable.hpp.
 - [`is_handler.hpp`](ca.md#ishandlerhpp) - `#include "ca/is_handler.hpp"`: 7-services/http/is_handler.hpp.
 - [`is_hashable.hpp`](ca.md#ishashablehpp) - `#include "ca/is_hashable.hpp"`: 5-collections/map/is_hashable.hpp.
+- [`is_launcher.hpp`](ca.md#islauncherhpp) - `#include "ca/is_launcher.hpp"`: 6-resources/thread/is_launcher.hpp.
 - [`is_map.hpp`](ca.md#ismaphpp) - `#include "ca/is_map.hpp"`: 5-collections/map/is_map.hpp.
 - [`is_option.hpp`](ca.md#isoptionhpp) - `#include "ca/is_option.hpp"`: 2-vocabulary/is_option.hpp.
 - [`is_realizable.hpp`](ca.md#isrealizablehpp) - `#include "ca/is_realizable.hpp"`: 2-vocabulary/is_realizable.hpp.
 - [`is_reply_function.hpp`](ca.md#isreplyfunctionhpp) - `#include "ca/is_reply_function.hpp"`: 7-services/http/is_reply_function.hpp.
 - [`is_simple_handler.hpp`](ca.md#issimplehandlerhpp) - `#include "ca/is_simple_handler.hpp"`: 7-services/http/is_simple_handler.hpp.
 - [`item.hpp`](ca.md#itemhpp) - `#include "ca/item.hpp"`: 5-collections/map/item.hpp.
+- [`job.hpp`](ca.md#jobhpp) - `#include "ca/job.hpp"`: 6-resources/thread/job.hpp.
+- [`job_scope.hpp`](ca.md#jobscopehpp) - `#include "ca/job_scope.hpp"`: 6-resources/thread/job_scope.hpp.
 - [`join.hpp`](ca.md#joinhpp) - `#include "ca/join.hpp"`: 5-collections/string/join.hpp.
 - [`library.hpp`](ca.md#libraryhpp) - `#include "ca/library.hpp"`: 6-resources/dl/library.hpp.
 - [`limits.hpp`](ca.md#limitshpp) - `#include "ca/limits.hpp"`: 1-primitives/limits.hpp.
@@ -1340,6 +1377,7 @@ The include facade: what programs include.
 - [`outcome.hpp`](ca.md#outcomehpp) - `#include "ca/outcome.hpp"`: 4-lifecycle/outcome.hpp.
 - [`outgoing_request.hpp`](ca.md#outgoingrequesthpp) - `#include "ca/outgoing_request.hpp"`: 7-services/http/outgoing_request.hpp.
 - [`output.hpp`](ca.md#outputhpp) - `#include "ca/output.hpp"`: 6-resources/process/output.hpp.
+- [`parallel.hpp`](ca.md#parallelhpp) - `#include "ca/parallel.hpp"`: 6-resources/parallel/.
 - [`path.hpp`](ca.md#pathhpp) - `#include "ca/path.hpp"`: 5-collections/fs/path.hpp.
 - [`perspective.hpp`](ca.md#perspectivehpp) - `#include "ca/perspective.hpp"`: 5-collections/matrix/perspective.hpp.
 - [`point.hpp`](ca.md#pointhpp) - `#include "ca/point.hpp"`: 5-collections/matrix/point.hpp.
@@ -1357,6 +1395,7 @@ The include facade: what programs include.
 - [`reader.hpp`](ca.md#readerhpp) - `#include "ca/reader.hpp"`: 6-resources/io/reader.hpp.
 - [`ready.hpp`](ca.md#readyhpp) - `#include "ca/ready.hpp"`: 6-resources/io/ready.hpp.
 - [`realized.hpp`](ca.md#realizedhpp) - `#include "ca/realized.hpp"`: 2-vocabulary/realized.hpp.
+- [`reduce.hpp`](ca.md#reducehpp) - `#include "ca/reduce.hpp"`: 6-resources/parallel/reduce.hpp.
 - [`refuse.hpp`](ca.md#refusehpp) - `#include "ca/refuse.hpp"`: 5-collections/http/refuse.hpp.
 - [`regex.hpp`](ca.md#regexhpp) - `#include "ca/regex.hpp"`: 5-collections/regex/.
 - [`regex_error.hpp`](ca.md#regexerrorhpp) - `#include "ca/regex_error.hpp"`: 5-collections/regex/regex_error.hpp.
@@ -1406,6 +1445,7 @@ The include facade: what programs include.
 - [`text_writer.hpp`](ca.md#textwriterhpp) - `#include "ca/text_writer.hpp"`: 5-collections/format/text_writer.hpp.
 - [`this_reactor.hpp`](ca.md#thisreactorhpp) - `#include "ca/this_reactor.hpp"`: 6-resources/io/this_reactor.hpp.
 - [`thread.hpp`](ca.md#threadhpp) - `#include "ca/thread.hpp"`: 3-system/thread/, 6-resources/thread/.
+- [`thread_pool.hpp`](ca.md#threadpoolhpp) - `#include "ca/thread_pool.hpp"`: 6-resources/thread/thread_pool.hpp.
 - [`thread_scope.hpp`](ca.md#threadscopehpp) - `#include "ca/thread_scope.hpp"`: 6-resources/thread/thread_scope.hpp.
 - [`time.hpp`](ca.md#timehpp) - `#include "ca/time.hpp"`: 3-system/time/.
 - [`timer.hpp`](ca.md#timerhpp) - `#include "ca/timer.hpp"`: 6-resources/io/timer.hpp.
@@ -1414,6 +1454,7 @@ The include facade: what programs include.
 - [`traits.hpp`](ca.md#traitshpp) - `#include "ca/traits.hpp"`: 1-primitives/traits/.
 - [`translation.hpp`](ca.md#translationhpp) - `#include "ca/translation.hpp"`: 5-collections/matrix/translation.hpp.
 - [`trapped.hpp`](ca.md#trappedhpp) - `#include "ca/trapped.hpp"`: 4-lifecycle/trapped.hpp.
+- [`tuple.hpp`](ca.md#tuplehpp) - `#include "ca/tuple.hpp"`: 2-vocabulary/tuple.hpp.
 - [`u16str.hpp`](ca.md#u16strhpp) - `#include "ca/u16str.hpp"`: 5-collections/string/u16str.hpp.
 - [`u32str.hpp`](ca.md#u32strhpp) - `#include "ca/u32str.hpp"`: 5-collections/string/u32str.hpp.
 - [`u8str.hpp`](ca.md#u8strhpp) - `#include "ca/u8str.hpp"`: 5-collections/string/u8str.hpp.
@@ -1426,5 +1467,6 @@ The include facade: what programs include.
 - [`version.hpp`](ca.md#versionhpp) - `#include "ca/version.hpp"`: 5-collections/http/version.hpp.
 - [`watcher.hpp`](ca.md#watcherhpp) - `#include "ca/watcher.hpp"`: 6-resources/io/watcher.hpp.
 - [`with.hpp`](ca.md#withhpp) - `#include "ca/with.hpp"`: 4-lifecycle/with.hpp.
+- [`worker.hpp`](ca.md#workerhpp) - `#include "ca/worker.hpp"`: 6-resources/thread/worker.hpp.
 - [`writer.hpp`](ca.md#writerhpp) - `#include "ca/writer.hpp"`: 6-resources/io/writer.hpp.
 - [`wstr.hpp`](ca.md#wstrhpp) - `#include "ca/wstr.hpp"`: 5-collections/string/wstr.hpp.
