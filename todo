@@ -1,0 +1,2 @@
+deduce __CHAR_BIT__
+test threadlocal with empty thread executor
