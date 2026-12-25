@@ -1,0 +1,2 @@
+__builtin_ia64_bsp
+__builtin_ia64_flushrs

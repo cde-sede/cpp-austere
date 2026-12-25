@@ -1,0 +1,2 @@
+__builtin_amdgcn_bitop3_b16
+__builtin_amdgcn_bitop3_b32

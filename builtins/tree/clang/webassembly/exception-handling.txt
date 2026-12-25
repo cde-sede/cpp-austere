@@ -1,0 +1,2 @@
+__builtin_wasm_rethrow
+__builtin_wasm_throw

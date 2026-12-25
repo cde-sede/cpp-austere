@@ -1,0 +1,3 @@
+__builtin_bpf_load_byte
+__builtin_bpf_load_half
+__builtin_bpf_load_word

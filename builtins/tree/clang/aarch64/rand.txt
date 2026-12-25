@@ -1,0 +1,2 @@
+__builtin_arm_rndr
+__builtin_arm_rndrrs

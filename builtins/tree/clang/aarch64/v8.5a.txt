@@ -1,0 +1,8 @@
+__builtin_arm_rint32x
+__builtin_arm_rint32xf
+__builtin_arm_rint32z
+__builtin_arm_rint32zf
+__builtin_arm_rint64x
+__builtin_arm_rint64xf
+__builtin_arm_rint64z
+__builtin_arm_rint64zf

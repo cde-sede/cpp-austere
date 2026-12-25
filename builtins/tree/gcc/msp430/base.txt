@@ -1,0 +1,3 @@
+__bic_SR_register_on_exit
+__bis_SR_register_on_exit
+__delay_cycles

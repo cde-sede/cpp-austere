@@ -1,0 +1,15 @@
+__bmma_m8n8k128_ld_a_b1
+__bmma_m8n8k128_ld_b_b1
+__bmma_m8n8k128_ld_c
+__bmma_m8n8k128_mma_xor_popc_b1
+__bmma_m8n8k128_st_c_i32
+__imma_m8n8k32_ld_a_s4
+__imma_m8n8k32_ld_a_u4
+__imma_m8n8k32_ld_b_s4
+__imma_m8n8k32_ld_b_u4
+__imma_m8n8k32_ld_c
+__imma_m8n8k32_mma_s4
+__imma_m8n8k32_mma_u4
+__imma_m8n8k32_st_c_i32
+__nvvm_ex2_approx_f16
+__nvvm_ex2_approx_f16x2

@@ -1,0 +1,4 @@
+__builtin_riscv_brev8_32
+__builtin_riscv_brev8_64
+__builtin_riscv_unzip_32
+__builtin_riscv_zip_32

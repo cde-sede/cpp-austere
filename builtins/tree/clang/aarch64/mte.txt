@@ -1,0 +1,7 @@
+__builtin_arm_addg
+__builtin_arm_gmi
+__builtin_arm_irg
+__builtin_arm_ldg
+__builtin_arm_mops_memset_tag
+__builtin_arm_stg
+__builtin_arm_subp

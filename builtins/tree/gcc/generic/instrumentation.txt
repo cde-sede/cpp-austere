@@ -1,0 +1,6 @@
+__builtin___hardcfr_check
+__builtin___strub_enter
+__builtin___strub_leave
+__builtin___strub_update
+__cyg_profile_func_enter
+__cyg_profile_func_exit

@@ -1,0 +1,2 @@
+__builtin_amdgcn_ballot_w32
+__builtin_amdgcn_inverse_ballot_w32

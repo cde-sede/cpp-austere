@@ -1,0 +1,14 @@
+__builtin_coro_align
+__builtin_coro_alloc
+__builtin_coro_begin
+__builtin_coro_destroy
+__builtin_coro_done
+__builtin_coro_end
+__builtin_coro_frame
+__builtin_coro_free
+__builtin_coro_id
+__builtin_coro_noop
+__builtin_coro_promise
+__builtin_coro_resume
+__builtin_coro_size
+__builtin_coro_suspend

@@ -1,0 +1,2 @@
+__builtin_ia32_vec_ext_v4di
+__builtin_ia32_vec_set_v4di

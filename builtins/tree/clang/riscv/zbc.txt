@@ -1,0 +1,6 @@
+__builtin_riscv_clmul_32
+__builtin_riscv_clmul_64
+__builtin_riscv_clmulh_32
+__builtin_riscv_clmulh_64
+__builtin_riscv_clmulr_32
+__builtin_riscv_clmulr_64

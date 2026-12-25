@@ -1,0 +1,4 @@
+__builtin_riscv_clz_64
+__builtin_riscv_ctz_64
+__builtin_riscv_orc_b_64
+__builtin_riscv_popcount_64

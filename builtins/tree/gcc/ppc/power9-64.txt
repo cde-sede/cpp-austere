@@ -1,0 +1,8 @@
+__builtin_altivec_stxvl
+__builtin_altivec_xst_len_r
+__builtin_scalar_byte_in_set
+__builtin_vsx_lxvl
+__builtin_vsx_scalar_extract_sig
+__builtin_vsx_scalar_insert_exp
+__builtin_vsx_scalar_insert_exp_dp
+__builtin_vsx_xl_len_r

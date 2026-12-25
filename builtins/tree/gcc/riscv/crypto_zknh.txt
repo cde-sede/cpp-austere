@@ -1,0 +1,4 @@
+__builtin_riscv_sha256sig0
+__builtin_riscv_sha256sig1
+__builtin_riscv_sha256sum0
+__builtin_riscv_sha256sum1

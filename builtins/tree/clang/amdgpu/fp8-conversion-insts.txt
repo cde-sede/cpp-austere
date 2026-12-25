@@ -1,0 +1,8 @@
+__builtin_amdgcn_cvt_f32_bf8
+__builtin_amdgcn_cvt_f32_fp8
+__builtin_amdgcn_cvt_pk_bf8_f32
+__builtin_amdgcn_cvt_pk_f32_bf8
+__builtin_amdgcn_cvt_pk_f32_fp8
+__builtin_amdgcn_cvt_pk_fp8_f32
+__builtin_amdgcn_cvt_sr_bf8_f32
+__builtin_amdgcn_cvt_sr_fp8_f32

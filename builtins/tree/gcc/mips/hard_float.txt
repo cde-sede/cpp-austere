@@ -1,0 +1,2 @@
+__builtin_mips_get_fcsr
+__builtin_mips_set_fcsr

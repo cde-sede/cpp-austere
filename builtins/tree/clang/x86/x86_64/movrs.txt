@@ -1,0 +1,16 @@
+__builtin_ia32_movrsdi
+__builtin_ia32_movrshi
+__builtin_ia32_movrsqi
+__builtin_ia32_movrssi
+__builtin_ia32_vmovrsb128
+__builtin_ia32_vmovrsb256
+__builtin_ia32_vmovrsb512
+__builtin_ia32_vmovrsd128
+__builtin_ia32_vmovrsd256
+__builtin_ia32_vmovrsd512
+__builtin_ia32_vmovrsq128
+__builtin_ia32_vmovrsq256
+__builtin_ia32_vmovrsq512
+__builtin_ia32_vmovrsw128
+__builtin_ia32_vmovrsw256
+__builtin_ia32_vmovrsw512

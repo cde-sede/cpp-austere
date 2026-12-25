@@ -1,0 +1,4 @@
+__builtin_ia32_vfmaddsubpd
+__builtin_ia32_vfmaddsubpd256
+__builtin_ia32_vfmaddsubps
+__builtin_ia32_vfmaddsubps256

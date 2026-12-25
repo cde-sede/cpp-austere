@@ -1,0 +1,2 @@
+__builtin_HEXAGON_M8_cvt_rs_hf
+__builtin_HEXAGON_M8_mxmem

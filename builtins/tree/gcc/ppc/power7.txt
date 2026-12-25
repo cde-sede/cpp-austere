@@ -1,0 +1,7 @@
+__builtin_addg6s
+__builtin_bpermd
+__builtin_cbcdtd
+__builtin_cdtbcd
+__builtin_divwe
+__builtin_divweu
+__builtin_ppc_speculation_barrier

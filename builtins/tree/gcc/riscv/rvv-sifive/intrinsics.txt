@@ -1,0 +1,7 @@
+__riscv_sf_vc
+__riscv_sf_vfnrclip_x_f_qf
+__riscv_sf_vfnrclip_xu_f_qf
+__riscv_sf_vqmacc
+__riscv_sf_vqmaccsu
+__riscv_sf_vqmaccu
+__riscv_sf_vqmaccus

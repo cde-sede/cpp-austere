@@ -1,0 +1,4 @@
+__builtin_divde
+__builtin_divdeu
+__builtin_divwe
+__builtin_divweu

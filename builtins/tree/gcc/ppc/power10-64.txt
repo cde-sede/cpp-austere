@@ -1,0 +1,5 @@
+__builtin_cfuged
+__builtin_cntlzdm
+__builtin_cnttzdm
+__builtin_pdepd
+__builtin_pextd

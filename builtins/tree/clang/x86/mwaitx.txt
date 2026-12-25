@@ -1,0 +1,2 @@
+__builtin_ia32_monitorx
+__builtin_ia32_mwaitx

@@ -1,0 +1,7 @@
+__builtin_riscv_aes32dsi
+__builtin_riscv_aes32dsmi
+__builtin_riscv_aes64ds
+__builtin_riscv_aes64dsm
+__builtin_riscv_aes64im
+__builtin_riscv_aes64ks1i
+__builtin_riscv_aes64ks2

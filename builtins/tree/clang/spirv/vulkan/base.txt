@@ -1,0 +1,6 @@
+__builtin_spirv_ddx
+__builtin_spirv_ddy
+__builtin_spirv_faceforward
+__builtin_spirv_fwidth
+__builtin_spirv_reflect
+__builtin_spirv_refract

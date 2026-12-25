@@ -1,0 +1,3 @@
+__builtin_amdgcn_wmma_f32_32x16x128_f4
+__builtin_amdgcn_wmma_scale16_f32_32x16x128_f4
+__builtin_amdgcn_wmma_scale_f32_32x16x128_f4

@@ -1,0 +1,2 @@
+__builtin_arm_gcspopm
+__builtin_arm_gcsss

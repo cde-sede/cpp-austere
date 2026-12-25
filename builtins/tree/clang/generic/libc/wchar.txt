@@ -1,0 +1,16 @@
+__builtin_wcschr
+__builtin_wcscmp
+__builtin_wcslen
+__builtin_wcsncmp
+__builtin_wmemchr
+__builtin_wmemcmp
+__builtin_wmemcpy
+__builtin_wmemmove
+wcschr
+wcscmp
+wcslen
+wcsncmp
+wmemchr
+wmemcmp
+wmemcpy
+wmemmove

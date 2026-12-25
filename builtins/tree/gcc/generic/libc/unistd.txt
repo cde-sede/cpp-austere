@@ -1,0 +1,14 @@
+__builtin_execl
+__builtin_execle
+__builtin_execlp
+__builtin_execv
+__builtin_execve
+__builtin_execvp
+__builtin_fork
+execl
+execle
+execlp
+execv
+execve
+execvp
+fork

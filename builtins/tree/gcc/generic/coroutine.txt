@@ -1,0 +1,8 @@
+__builtin_coro_destroy
+__builtin_coro_done
+__builtin_coro_promise
+__builtin_coro_resume
+coro_destroy
+coro_done
+coro_promise
+coro_resume

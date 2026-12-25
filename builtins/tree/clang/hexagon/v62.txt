@@ -1,0 +1,6 @@
+__builtin_HEXAGON_A6_vminub_RdP
+__builtin_HEXAGON_M6_vabsdiffb
+__builtin_HEXAGON_M6_vabsdiffub
+__builtin_HEXAGON_S6_vsplatrbp
+__builtin_HEXAGON_S6_vtrunehb_ppp
+__builtin_HEXAGON_S6_vtrunohb_ppp

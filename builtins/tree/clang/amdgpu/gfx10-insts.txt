@@ -1,0 +1,5 @@
+__builtin_amdgcn_mov_dpp8
+__builtin_amdgcn_permlane16
+__builtin_amdgcn_permlanex16
+__builtin_amdgcn_s_ttracedata_imm
+__builtin_amdgcn_s_wait_idle

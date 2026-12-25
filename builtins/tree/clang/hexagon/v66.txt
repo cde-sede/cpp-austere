@@ -1,0 +1,4 @@
+__builtin_HEXAGON_F2_dfadd
+__builtin_HEXAGON_F2_dfsub
+__builtin_HEXAGON_M2_mnaci
+__builtin_HEXAGON_S2_mask

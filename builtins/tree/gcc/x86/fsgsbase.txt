@@ -1,0 +1,8 @@
+__builtin_ia32_rdfsbase32
+__builtin_ia32_rdfsbase64
+__builtin_ia32_rdgsbase32
+__builtin_ia32_rdgsbase64
+__builtin_ia32_wrfsbase32
+__builtin_ia32_wrfsbase64
+__builtin_ia32_wrgsbase32
+__builtin_ia32_wrgsbase64

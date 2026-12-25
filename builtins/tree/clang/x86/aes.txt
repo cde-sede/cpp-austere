@@ -1,0 +1,6 @@
+__builtin_ia32_aesdec128
+__builtin_ia32_aesdeclast128
+__builtin_ia32_aesenc128
+__builtin_ia32_aesenclast128
+__builtin_ia32_aesimc128
+__builtin_ia32_aeskeygenassist128

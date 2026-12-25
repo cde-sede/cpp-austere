@@ -1,0 +1,3 @@
+__builtin_amdgcn_perm_pk16_b4_u4
+__builtin_amdgcn_perm_pk16_b6_u4
+__builtin_amdgcn_perm_pk16_b8_u4

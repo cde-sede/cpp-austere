@@ -1,0 +1,11 @@
+__builtin_ppc_bcdadd
+__builtin_ppc_bcdadd_p
+__builtin_ppc_bcdsub
+__builtin_ppc_bcdsub_p
+__builtin_ppc_icbt
+__builtin_ppc_lbarx
+__builtin_ppc_lharx
+__builtin_ppc_stbcx
+__builtin_ppc_sthcx
+__builtin_vsx_ldrmb
+__builtin_vsx_strmb

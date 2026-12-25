@@ -1,0 +1,6 @@
+__builtin_ia32_extrq
+__builtin_ia32_extrqi
+__builtin_ia32_insertq
+__builtin_ia32_insertqi
+__builtin_ia32_movntsd
+__builtin_ia32_movntss

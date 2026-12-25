@@ -1,0 +1,16 @@
+__builtin_vec_lvlx
+__builtin_vec_lvlxl
+__builtin_vec_lvrx
+__builtin_vec_lvrxl
+__builtin_vec_stvlx
+__builtin_vec_stvlxl
+__builtin_vec_stvrx
+__builtin_vec_stvrxl
+vec_lvlx
+vec_lvlxl
+vec_lvrx
+vec_lvrxl
+vec_stvlx
+vec_stvlxl
+vec_stvrx
+vec_stvrxl

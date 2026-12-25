@@ -1,0 +1,4 @@
+__builtin_bitrev
+__builtin_getid
+__builtin_getps
+__builtin_setps

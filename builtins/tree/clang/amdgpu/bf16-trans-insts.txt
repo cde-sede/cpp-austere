@@ -1,0 +1,8 @@
+__builtin_amdgcn_cos_bf16
+__builtin_amdgcn_exp2_bf16
+__builtin_amdgcn_log_bf16
+__builtin_amdgcn_rcp_bf16
+__builtin_amdgcn_rsq_bf16
+__builtin_amdgcn_sin_bf16
+__builtin_amdgcn_sqrt_bf16
+__builtin_amdgcn_tanh_bf16

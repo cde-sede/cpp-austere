@@ -1,0 +1,3 @@
+__builtin_umulsidi3
+__builtin_xtensa_get_fsr
+__builtin_xtensa_set_fsr

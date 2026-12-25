@@ -1,0 +1,4 @@
+__builtin_riscv_xperm4_32
+__builtin_riscv_xperm4_64
+__builtin_riscv_xperm8_32
+__builtin_riscv_xperm8_64

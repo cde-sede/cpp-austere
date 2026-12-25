@@ -1,0 +1,2 @@
+__builtin_arc_ffs
+__builtin_arc_fls

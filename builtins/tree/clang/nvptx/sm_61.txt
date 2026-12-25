@@ -1,0 +1,12 @@
+__nvvm_idp2a_hi_s_s
+__nvvm_idp2a_hi_s_u
+__nvvm_idp2a_hi_u_s
+__nvvm_idp2a_hi_u_u
+__nvvm_idp2a_lo_s_s
+__nvvm_idp2a_lo_s_u
+__nvvm_idp2a_lo_u_s
+__nvvm_idp2a_lo_u_u
+__nvvm_idp4a_s_s
+__nvvm_idp4a_s_u
+__nvvm_idp4a_u_s
+__nvvm_idp4a_u_u

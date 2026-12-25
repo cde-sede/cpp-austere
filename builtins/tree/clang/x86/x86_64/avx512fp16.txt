@@ -1,0 +1,6 @@
+__builtin_ia32_vcvtsh2si64
+__builtin_ia32_vcvtsh2usi64
+__builtin_ia32_vcvtsi642sh
+__builtin_ia32_vcvttsh2si64
+__builtin_ia32_vcvttsh2usi64
+__builtin_ia32_vcvtusi642sh

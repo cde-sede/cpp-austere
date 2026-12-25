@@ -1,0 +1,8 @@
+__builtin_s390_vsld
+__builtin_s390_vsrd
+__builtin_s390_vstrsb
+__builtin_s390_vstrsf
+__builtin_s390_vstrsh
+__builtin_s390_vstrszb
+__builtin_s390_vstrszf
+__builtin_s390_vstrszh

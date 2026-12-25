@@ -1,0 +1,14 @@
+__builtin_bcmp
+__builtin_bcopy
+__builtin_bzero
+__builtin_index
+__builtin_rindex
+__builtin_strcasecmp
+__builtin_strncasecmp
+bcmp
+bcopy
+bzero
+index
+rindex
+strcasecmp
+strncasecmp

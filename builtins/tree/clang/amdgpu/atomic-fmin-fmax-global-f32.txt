@@ -1,0 +1,2 @@
+__builtin_amdgcn_raw_ptr_buffer_atomic_fmax_f32
+__builtin_amdgcn_raw_ptr_buffer_atomic_fmin_f32

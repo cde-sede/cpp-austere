@@ -1,0 +1,4 @@
+__builtin_ia32_xrstors
+__builtin_ia32_xrstors64
+__builtin_ia32_xsaves
+__builtin_ia32_xsaves64

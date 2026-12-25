@@ -1,0 +1,5 @@
+__builtin_amdgcn_ds_gws_barrier
+__builtin_amdgcn_ds_gws_init
+__builtin_amdgcn_ds_gws_sema_br
+__builtin_amdgcn_ds_gws_sema_p
+__builtin_amdgcn_ds_gws_sema_v

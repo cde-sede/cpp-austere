@@ -1,0 +1,2 @@
+__builtin_loongarch_lddir_w
+__builtin_loongarch_ldpte_w

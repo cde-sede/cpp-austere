@@ -1,0 +1,3 @@
+__builtin_riscv_mips_ehb
+__builtin_riscv_mips_ihb
+__builtin_riscv_mips_pause

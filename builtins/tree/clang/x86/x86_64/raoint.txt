@@ -1,0 +1,4 @@
+__builtin_ia32_aadd64
+__builtin_ia32_aand64
+__builtin_ia32_aor64
+__builtin_ia32_axor64

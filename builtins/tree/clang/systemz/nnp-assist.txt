@@ -1,0 +1,5 @@
+__builtin_s390_vcfn
+__builtin_s390_vclfnhs
+__builtin_s390_vclfnls
+__builtin_s390_vcnf
+__builtin_s390_vcrnfs

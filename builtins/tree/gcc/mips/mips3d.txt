@@ -1,0 +1,16 @@
+__builtin_mips_addr_ps
+__builtin_mips_cvt_ps_pw
+__builtin_mips_cvt_pw_ps
+__builtin_mips_mulr_ps
+__builtin_mips_recip1_d
+__builtin_mips_recip1_ps
+__builtin_mips_recip1_s
+__builtin_mips_recip2_d
+__builtin_mips_recip2_ps
+__builtin_mips_recip2_s
+__builtin_mips_rsqrt1_d
+__builtin_mips_rsqrt1_ps
+__builtin_mips_rsqrt1_s
+__builtin_mips_rsqrt2_d
+__builtin_mips_rsqrt2_ps
+__builtin_mips_rsqrt2_s

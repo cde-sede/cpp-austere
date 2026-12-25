@@ -1,0 +1,2 @@
+__builtin_riscv_xperm4
+__builtin_riscv_xperm8

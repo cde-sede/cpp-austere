@@ -1,0 +1,9 @@
+__builtin_neon_vsm3partw1q_u32
+__builtin_neon_vsm3partw2q_u32
+__builtin_neon_vsm3ss1q_u32
+__builtin_neon_vsm3tt1aq_u32
+__builtin_neon_vsm3tt1bq_u32
+__builtin_neon_vsm3tt2aq_u32
+__builtin_neon_vsm3tt2bq_u32
+__builtin_neon_vsm4ekeyq_u32
+__builtin_neon_vsm4eq_u32

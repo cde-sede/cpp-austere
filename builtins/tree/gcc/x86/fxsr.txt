@@ -1,0 +1,4 @@
+__builtin_ia32_fxrstor
+__builtin_ia32_fxrstor64
+__builtin_ia32_fxsave
+__builtin_ia32_fxsave64

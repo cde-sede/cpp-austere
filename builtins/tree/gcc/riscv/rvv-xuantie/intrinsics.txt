@@ -1,0 +1,16 @@
+__riscv_th_xt_vaba
+__riscv_th_xt_vabau
+__riscv_th_xt_vabd
+__riscv_th_xt_vabdu
+__riscv_th_xt_vabsmax
+__riscv_th_xt_vcrcfoldn
+__riscv_th_xt_vcrcfoldr
+__riscv_th_xt_vfabd
+__riscv_th_xt_vfabd_frm
+__riscv_th_xt_vgmulxor
+__riscv_th_xt_vile
+__riscv_th_xt_vilo
+__riscv_th_xt_vwaba
+__riscv_th_xt_vwabau
+__riscv_th_xt_vwabd
+__riscv_th_xt_vwabdu

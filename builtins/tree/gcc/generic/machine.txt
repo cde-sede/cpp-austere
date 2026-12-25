@@ -1,0 +1,3 @@
+__builtin_extend_pointer
+__builtin_set_thread_pointer
+__builtin_thread_pointer

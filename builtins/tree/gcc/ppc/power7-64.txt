@@ -1,0 +1,2 @@
+__builtin_divde
+__builtin_divdeu

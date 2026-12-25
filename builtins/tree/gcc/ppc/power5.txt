@@ -1,0 +1,4 @@
+__builtin_recipdiv
+__builtin_recipdivf
+__builtin_rsqrt
+__builtin_rsqrtf

@@ -1,0 +1,6 @@
+__builtin_ia32_vpmadd52huq128
+__builtin_ia32_vpmadd52huq256
+__builtin_ia32_vpmadd52huq512
+__builtin_ia32_vpmadd52luq128
+__builtin_ia32_vpmadd52luq256
+__builtin_ia32_vpmadd52luq512

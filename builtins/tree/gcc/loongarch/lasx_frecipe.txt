@@ -1,0 +1,4 @@
+__builtin_lasx_xvfrecipe_d
+__builtin_lasx_xvfrecipe_s
+__builtin_lasx_xvfrsqrte_d
+__builtin_lasx_xvfrsqrte_s

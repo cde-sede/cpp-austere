@@ -1,0 +1,3 @@
+__builtin_ia32_vgf2p8affineinvqb_v16qi
+__builtin_ia32_vgf2p8affineqb_v16qi
+__builtin_ia32_vgf2p8mulb_v16qi

@@ -1,0 +1,9 @@
+__builtin_ia32_addsubpd
+__builtin_ia32_addsubps
+__builtin_ia32_haddpd
+__builtin_ia32_haddps
+__builtin_ia32_hsubpd
+__builtin_ia32_hsubps
+__builtin_ia32_lddqu
+__builtin_ia32_monitor
+__builtin_ia32_mwait

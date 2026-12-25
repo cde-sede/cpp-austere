@@ -1,0 +1,4 @@
+__builtin_clzs
+__builtin_ia32_lzcnt_u16
+__builtin_ia32_lzcnt_u32
+__builtin_ia32_lzcnt_u64

@@ -1,0 +1,8 @@
+__builtin_arm_crc32b
+__builtin_arm_crc32cb
+__builtin_arm_crc32cd
+__builtin_arm_crc32ch
+__builtin_arm_crc32cw
+__builtin_arm_crc32d
+__builtin_arm_crc32h
+__builtin_arm_crc32w

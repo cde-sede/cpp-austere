@@ -1,0 +1,2 @@
+__builtin_amdgcn_sdot2
+__builtin_amdgcn_udot2

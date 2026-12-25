@@ -1,0 +1,7 @@
+__builtin_ia32_sha1msg1
+__builtin_ia32_sha1msg2
+__builtin_ia32_sha1nexte
+__builtin_ia32_sha1rnds4
+__builtin_ia32_sha256msg1
+__builtin_ia32_sha256msg2
+__builtin_ia32_sha256rnds2

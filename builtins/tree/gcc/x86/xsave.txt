@@ -1,0 +1,6 @@
+__builtin_ia32_xgetbv
+__builtin_ia32_xrstor
+__builtin_ia32_xrstor64
+__builtin_ia32_xsave
+__builtin_ia32_xsave64
+__builtin_ia32_xsetbv

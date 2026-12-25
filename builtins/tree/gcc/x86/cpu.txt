@@ -1,0 +1,3 @@
+__builtin_cpu_init
+__builtin_cpu_is
+__builtin_cpu_supports

@@ -1,0 +1,13 @@
+__builtin_nvptx_bar_red_and
+__builtin_nvptx_bar_red_or
+__builtin_nvptx_bar_red_popc
+__builtin_nvptx_brev
+__builtin_nvptx_brevll
+__builtin_nvptx_cmp_swap
+__builtin_nvptx_cmp_swapll
+__builtin_nvptx_membar_cta
+__builtin_nvptx_membar_gl
+__builtin_nvptx_shuffle
+__builtin_nvptx_shufflell
+__builtin_nvptx_vector_addr
+__builtin_nvptx_worker_addr

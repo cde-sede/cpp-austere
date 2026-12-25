@@ -1,0 +1,2 @@
+__builtin_riscv_ntl_load
+__builtin_riscv_ntl_store

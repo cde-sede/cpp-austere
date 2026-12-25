@@ -1,0 +1,4 @@
+__nvvm_f2tf32_rn_relu_satfinite
+__nvvm_f2tf32_rn_satfinite
+__nvvm_f2tf32_rz_relu_satfinite
+__nvvm_f2tf32_rz_satfinite

@@ -1,0 +1,3 @@
+__builtin_wasm_memory_atomic_notify
+__builtin_wasm_memory_atomic_wait32
+__builtin_wasm_memory_atomic_wait64

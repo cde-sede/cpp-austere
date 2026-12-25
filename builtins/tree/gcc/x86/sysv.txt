@@ -1,0 +1,3 @@
+__builtin_sysv_va_copy
+__builtin_sysv_va_end
+__builtin_sysv_va_start

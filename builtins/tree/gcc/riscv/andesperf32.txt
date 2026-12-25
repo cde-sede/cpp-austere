@@ -1,0 +1,4 @@
+__builtin_riscv_nds_ffb_32
+__builtin_riscv_nds_ffmism_32
+__builtin_riscv_nds_ffzmism_32
+__builtin_riscv_nds_flmism_32

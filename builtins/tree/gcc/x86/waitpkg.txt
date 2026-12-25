@@ -1,0 +1,3 @@
+__builtin_ia32_tpause
+__builtin_ia32_umonitor
+__builtin_ia32_umwait

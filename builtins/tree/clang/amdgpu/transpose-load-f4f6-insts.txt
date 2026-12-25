@@ -1,0 +1,4 @@
+__builtin_amdgcn_ds_load_tr4_b64_v2i32
+__builtin_amdgcn_ds_load_tr6_b96_v3i32
+__builtin_amdgcn_global_load_tr4_b64_v2i32
+__builtin_amdgcn_global_load_tr6_b96_v3i32

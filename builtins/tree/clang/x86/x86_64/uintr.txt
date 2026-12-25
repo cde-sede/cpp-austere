@@ -1,0 +1,4 @@
+__builtin_ia32_clui
+__builtin_ia32_senduipi
+__builtin_ia32_stui
+__builtin_ia32_testui

@@ -1,0 +1,4 @@
+__builtin_amdgcn_dot4_f32_bf8_bf8
+__builtin_amdgcn_dot4_f32_bf8_fp8
+__builtin_amdgcn_dot4_f32_fp8_bf8
+__builtin_amdgcn_dot4_f32_fp8_fp8

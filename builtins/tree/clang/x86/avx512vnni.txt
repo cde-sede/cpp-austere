@@ -1,0 +1,4 @@
+__builtin_ia32_vpdpbusd512
+__builtin_ia32_vpdpbusds512
+__builtin_ia32_vpdpwssd512
+__builtin_ia32_vpdpwssds512

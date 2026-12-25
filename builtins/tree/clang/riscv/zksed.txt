@@ -1,0 +1,2 @@
+__builtin_riscv_sm4ed
+__builtin_riscv_sm4ks

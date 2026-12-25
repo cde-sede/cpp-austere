@@ -1,0 +1,8 @@
+__builtin_HEXAGON_F2_dfmax
+__builtin_HEXAGON_F2_dfmin
+__builtin_HEXAGON_F2_dfmpyfix
+__builtin_HEXAGON_F2_dfmpyhh
+__builtin_HEXAGON_F2_dfmpylh
+__builtin_HEXAGON_F2_dfmpyll
+__builtin_HEXAGON_M7_vdmpy
+__builtin_HEXAGON_M7_vdmpy_acc

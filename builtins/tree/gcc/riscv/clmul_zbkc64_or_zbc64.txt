@@ -1,0 +1,2 @@
+__builtin_riscv_clmul_64
+__builtin_riscv_clmulh_64

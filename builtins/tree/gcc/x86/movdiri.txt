@@ -1,0 +1,2 @@
+__builtin_ia32_directstoreu_u32
+__builtin_ia32_directstoreu_u64

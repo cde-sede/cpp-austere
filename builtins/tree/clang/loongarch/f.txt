@@ -1,0 +1,4 @@
+__builtin_loongarch_frecipe_s
+__builtin_loongarch_frsqrte_s
+__builtin_loongarch_movfcsr2gr
+__builtin_loongarch_movgr2fcsr

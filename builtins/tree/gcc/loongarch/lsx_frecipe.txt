@@ -1,0 +1,4 @@
+__builtin_lsx_vfrecipe_d
+__builtin_lsx_vfrecipe_s
+__builtin_lsx_vfrsqrte_d
+__builtin_lsx_vfrsqrte_s

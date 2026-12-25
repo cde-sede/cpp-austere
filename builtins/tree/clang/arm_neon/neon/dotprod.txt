@@ -1,0 +1,4 @@
+__builtin_neon_vdot_s32
+__builtin_neon_vdot_u32
+__builtin_neon_vdotq_s32
+__builtin_neon_vdotq_u32

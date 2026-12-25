@@ -1,0 +1,9 @@
+__builtin_wasm_ref_is_null_extern
+__builtin_wasm_ref_null_extern
+__builtin_wasm_ref_null_func
+__builtin_wasm_table_copy
+__builtin_wasm_table_fill
+__builtin_wasm_table_get
+__builtin_wasm_table_grow
+__builtin_wasm_table_set
+__builtin_wasm_table_size

@@ -1,0 +1,3 @@
+__builtin_ia32_vsha512msg1
+__builtin_ia32_vsha512msg2
+__builtin_ia32_vsha512rnds2

@@ -1,0 +1,9 @@
+__builtin_mips_dpa_w_ph
+__builtin_mips_dpaqx_s_w_ph
+__builtin_mips_dpaqx_sa_w_ph
+__builtin_mips_dpax_w_ph
+__builtin_mips_dps_w_ph
+__builtin_mips_dpsqx_s_w_ph
+__builtin_mips_dpsqx_sa_w_ph
+__builtin_mips_dpsx_w_ph
+__builtin_mips_mulsa_w_ph

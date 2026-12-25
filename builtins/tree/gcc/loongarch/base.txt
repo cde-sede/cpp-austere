@@ -1,0 +1,4 @@
+__loongarch_arch
+__loongarch_tune
+__loongarch_version_major
+__loongarch_version_minor

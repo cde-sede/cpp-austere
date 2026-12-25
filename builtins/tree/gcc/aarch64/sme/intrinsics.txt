@@ -1,0 +1,16 @@
+arm_has_sme
+arm_in_streaming_mode
+svamax
+svamin
+svcntsb
+svcntsd
+svcntsh
+svcntsw
+svldr_zt
+svluti2_lane_zt
+svluti4_lane_zt
+svluti4_zt
+svstr_zt
+svwrite_lane_zt
+svwrite_zt
+svzero_zt

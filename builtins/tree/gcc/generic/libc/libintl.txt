@@ -1,0 +1,6 @@
+__builtin_dcgettext
+__builtin_dgettext
+__builtin_gettext
+dcgettext
+dgettext
+gettext

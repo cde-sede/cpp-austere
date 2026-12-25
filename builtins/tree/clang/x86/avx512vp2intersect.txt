@@ -1,0 +1,6 @@
+__builtin_ia32_vp2intersect_d_128
+__builtin_ia32_vp2intersect_d_256
+__builtin_ia32_vp2intersect_d_512
+__builtin_ia32_vp2intersect_q_128
+__builtin_ia32_vp2intersect_q_256
+__builtin_ia32_vp2intersect_q_512

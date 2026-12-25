@@ -1,0 +1,3 @@
+__builtin_copysignq
+__builtin_fabsq
+__builtin_infq

@@ -1,0 +1,3 @@
+__builtin_arc_clri
+__builtin_arc_kflag
+__builtin_arc_seti

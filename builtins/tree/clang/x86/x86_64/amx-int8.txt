@@ -1,0 +1,8 @@
+__builtin_ia32_tdpbssd
+__builtin_ia32_tdpbssd_internal
+__builtin_ia32_tdpbsud
+__builtin_ia32_tdpbsud_internal
+__builtin_ia32_tdpbusd
+__builtin_ia32_tdpbusd_internal
+__builtin_ia32_tdpbuud
+__builtin_ia32_tdpbuud_internal

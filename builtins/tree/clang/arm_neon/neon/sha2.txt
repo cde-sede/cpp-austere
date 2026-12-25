@@ -1,0 +1,10 @@
+__builtin_neon_vsha1cq_u32
+__builtin_neon_vsha1h_u32
+__builtin_neon_vsha1mq_u32
+__builtin_neon_vsha1pq_u32
+__builtin_neon_vsha1su0q_u32
+__builtin_neon_vsha1su1q_u32
+__builtin_neon_vsha256h2q_u32
+__builtin_neon_vsha256hq_u32
+__builtin_neon_vsha256su0q_u32
+__builtin_neon_vsha256su1q_u32

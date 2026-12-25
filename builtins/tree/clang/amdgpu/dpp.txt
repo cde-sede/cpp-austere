@@ -1,0 +1,2 @@
+__builtin_amdgcn_mov_dpp
+__builtin_amdgcn_update_dpp

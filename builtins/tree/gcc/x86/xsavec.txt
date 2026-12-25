@@ -1,0 +1,2 @@
+__builtin_ia32_xsavec
+__builtin_ia32_xsavec64

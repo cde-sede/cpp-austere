@@ -1,0 +1,4 @@
+__builtin_ia32_bmacor16x16x16_v16hi
+__builtin_ia32_bmacor16x16x16_v32hi
+__builtin_ia32_bmacxor16x16x16_v16hi
+__builtin_ia32_bmacxor16x16x16_v32hi

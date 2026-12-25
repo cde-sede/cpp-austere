@@ -1,0 +1,4 @@
+__builtin_ia32_vsm4key4128
+__builtin_ia32_vsm4key4256
+__builtin_ia32_vsm4rnds4128
+__builtin_ia32_vsm4rnds4256

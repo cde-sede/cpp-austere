@@ -1,0 +1,4 @@
+__builtin_ia32_aesdecwide128kl_u8
+__builtin_ia32_aesdecwide256kl_u8
+__builtin_ia32_aesencwide128kl_u8
+__builtin_ia32_aesencwide256kl_u8

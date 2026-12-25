@@ -1,0 +1,15 @@
+_BitScanForward64
+_BitScanReverse64
+__builtin_ia32_addcarryx_u64
+__builtin_ia32_lzcnt_u64
+__builtin_ia32_readeflags_u64
+__builtin_ia32_subborrow_u64
+__builtin_ia32_tzcnt_u64
+__builtin_ia32_writeeflags_u64
+__faststorefence
+__mulh
+__shiftleft128
+__shiftright128
+__umulh
+_mul128
+_umul128

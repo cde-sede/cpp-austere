@@ -1,0 +1,12 @@
+__builtin_ia32_clrssbsy
+__builtin_ia32_incsspd
+__builtin_ia32_incsspq
+__builtin_ia32_rdsspd
+__builtin_ia32_rdsspq
+__builtin_ia32_rstorssp
+__builtin_ia32_saveprevssp
+__builtin_ia32_setssbsy
+__builtin_ia32_wrssd
+__builtin_ia32_wrssq
+__builtin_ia32_wrussd
+__builtin_ia32_wrussq

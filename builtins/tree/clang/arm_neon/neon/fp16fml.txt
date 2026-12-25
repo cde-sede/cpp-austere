@@ -1,0 +1,8 @@
+__builtin_neon_vfmlal_high_f16
+__builtin_neon_vfmlal_low_f16
+__builtin_neon_vfmlalq_high_f16
+__builtin_neon_vfmlalq_low_f16
+__builtin_neon_vfmlsl_high_f16
+__builtin_neon_vfmlsl_low_f16
+__builtin_neon_vfmlslq_high_f16
+__builtin_neon_vfmlslq_low_f16

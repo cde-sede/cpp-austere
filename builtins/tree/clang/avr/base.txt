@@ -1,0 +1,6 @@
+__builtin_avr_cli
+__builtin_avr_nop
+__builtin_avr_sei
+__builtin_avr_sleep
+__builtin_avr_swap
+__builtin_avr_wdr

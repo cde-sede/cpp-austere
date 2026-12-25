@@ -1,0 +1,4 @@
+__builtin_spirv_generic_cast_to_ptr_explicit
+__builtin_spirv_global_offset
+__builtin_spirv_global_size
+__builtin_spirv_subgroup_max_size

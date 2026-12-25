@@ -1,0 +1,3 @@
+__builtin_amdgcn_cvt_f32_fp8_e5m3
+__builtin_amdgcn_cvt_pk_fp8_f32_e5m3
+__builtin_amdgcn_cvt_sr_fp8_f32_e5m3

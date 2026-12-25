@@ -1,0 +1,4 @@
+__builtin_riscv_pack
+__builtin_riscv_packh
+__builtin_riscv_unzip
+__builtin_riscv_zip

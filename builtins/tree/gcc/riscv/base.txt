@@ -1,0 +1,10 @@
+__riscv_arch_test
+__riscv_flen
+__riscv_misaligned_avoid
+__riscv_misaligned_fast
+__riscv_misaligned_slow
+__riscv_th_v_intrinsic
+__riscv_v_elen
+__riscv_v_elen_fp
+__riscv_v_intrinsic
+__riscv_xlen

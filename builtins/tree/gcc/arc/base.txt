@@ -1,0 +1,13 @@
+__builtin_arc_aligned
+__builtin_arc_brk
+__builtin_arc_core_read
+__builtin_arc_core_write
+__builtin_arc_flag
+__builtin_arc_lr
+__builtin_arc_nop
+__builtin_arc_simd_begin
+__builtin_arc_simd_end
+__builtin_arc_sleep
+__builtin_arc_sr
+__builtin_arc_swi
+__builtin_arc_sync

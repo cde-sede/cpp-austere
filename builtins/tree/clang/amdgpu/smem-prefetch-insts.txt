@@ -1,0 +1,3 @@
+__builtin_amdgcn_s_buffer_prefetch_data
+__builtin_amdgcn_s_prefetch_data
+__builtin_amdgcn_s_prefetch_inst

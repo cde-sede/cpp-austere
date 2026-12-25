@@ -1,0 +1,2 @@
+__builtin_riscv_brev8_64
+__builtin_riscv_packw

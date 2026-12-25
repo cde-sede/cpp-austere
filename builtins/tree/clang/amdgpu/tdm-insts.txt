@@ -1,0 +1,2 @@
+__builtin_amdgcn_tensor_load_to_lds
+__builtin_amdgcn_tensor_store_from_lds

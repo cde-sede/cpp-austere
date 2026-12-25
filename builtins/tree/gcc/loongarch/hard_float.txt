@@ -1,0 +1,2 @@
+__builtin_loongarch_movfcsr2gr
+__builtin_loongarch_movgr2fcsr

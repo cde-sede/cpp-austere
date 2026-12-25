@@ -1,0 +1,4 @@
+__builtin_extend_pointer
+__builtin_readcyclecounter
+__builtin_readsteadycounter
+__builtin_thread_pointer

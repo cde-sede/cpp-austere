@@ -1,0 +1,12 @@
+__riscv_nds_vd4dots
+__riscv_nds_vd4dotsu
+__riscv_nds_vd4dotu
+__riscv_nds_vfncvt_bf16
+__riscv_nds_vfncvt_bf16_frm
+__riscv_nds_vfpmadb
+__riscv_nds_vfpmadb_frm
+__riscv_nds_vfpmadt
+__riscv_nds_vfpmadt_frm
+__riscv_nds_vfwcvt_s
+__riscv_nds_vln8
+__riscv_nds_vlnu8

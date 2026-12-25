@@ -1,0 +1,3 @@
+__builtin_arc_rtie
+__builtin_arc_trap_s
+__builtin_arc_unimp_s

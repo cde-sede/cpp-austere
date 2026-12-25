@@ -1,0 +1,10 @@
+__builtin_convertvector
+__builtin_masked_compress_store
+__builtin_masked_expand_load
+__builtin_masked_gather
+__builtin_masked_load
+__builtin_masked_scatter
+__builtin_masked_store
+__builtin_nontemporal_load
+__builtin_nontemporal_store
+__builtin_shufflevector

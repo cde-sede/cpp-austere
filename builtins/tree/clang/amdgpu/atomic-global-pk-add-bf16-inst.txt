@@ -1,0 +1,1 @@
+__builtin_amdgcn_global_atomic_fadd_v2bf16

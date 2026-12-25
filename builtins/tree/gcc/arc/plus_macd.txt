@@ -1,0 +1,4 @@
+__builtin_arc_vmac2h
+__builtin_arc_vmac2hu
+__builtin_arc_vmpy2h
+__builtin_arc_vmpy2hu

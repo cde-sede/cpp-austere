@@ -1,0 +1,12 @@
+__builtin_darn
+__builtin_darn_32
+__builtin_darn_raw
+__builtin_dtstsfi_eq_dd
+__builtin_dtstsfi_eq_td
+__builtin_dtstsfi_gt_dd
+__builtin_dtstsfi_gt_td
+__builtin_dtstsfi_lt_dd
+__builtin_dtstsfi_lt_td
+__builtin_dtstsfi_ov_dd
+__builtin_dtstsfi_ov_td
+__builtin_vsx_scalar_extract_exp

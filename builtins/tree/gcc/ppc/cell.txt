@@ -1,0 +1,8 @@
+__builtin_altivec_lvlx
+__builtin_altivec_lvlxl
+__builtin_altivec_lvrx
+__builtin_altivec_lvrxl
+__builtin_altivec_stvlx
+__builtin_altivec_stvlxl
+__builtin_altivec_stvrx
+__builtin_altivec_stvrxl

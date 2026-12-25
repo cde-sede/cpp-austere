@@ -1,0 +1,6 @@
+__builtin_mipsr6_class_d
+__builtin_mipsr6_class_s
+__builtin_mipsr6_max_a_d
+__builtin_mipsr6_max_a_s
+__builtin_mipsr6_min_a_d
+__builtin_mipsr6_min_a_s

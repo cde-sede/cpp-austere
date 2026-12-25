@@ -1,0 +1,4 @@
+__builtin_ia32_vcvtph2ps
+__builtin_ia32_vcvtph2ps256
+__builtin_ia32_vcvtps2ph
+__builtin_ia32_vcvtps2ph256

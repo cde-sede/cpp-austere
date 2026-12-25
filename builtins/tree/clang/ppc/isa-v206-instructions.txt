@@ -1,0 +1,8 @@
+__builtin_addg6s
+__builtin_cbcdtd
+__builtin_cdtbcd
+__builtin_ppc_addg6s
+__builtin_ppc_cbcdtd
+__builtin_ppc_cdtbcd
+__builtin_ppc_load8r
+__builtin_ppc_store8r

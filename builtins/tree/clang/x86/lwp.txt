@@ -1,0 +1,4 @@
+__builtin_ia32_llwpcb
+__builtin_ia32_lwpins32
+__builtin_ia32_lwpval32
+__builtin_ia32_slwpcb

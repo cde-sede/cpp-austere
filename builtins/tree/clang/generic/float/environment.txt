@@ -1,0 +1,7 @@
+__arithmetic_fence
+__builtin_canonicalize
+__builtin_canonicalizef
+__builtin_canonicalizef16
+__builtin_canonicalizel
+__builtin_flt_rounds
+__builtin_set_flt_rounds

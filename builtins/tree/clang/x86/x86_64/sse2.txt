@@ -1,0 +1,3 @@
+__builtin_ia32_cvtsd2si64
+__builtin_ia32_cvttsd2si64
+__builtin_ia32_movnti64

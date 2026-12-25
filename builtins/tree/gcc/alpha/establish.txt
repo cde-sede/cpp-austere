@@ -1,0 +1,1 @@
+__builtin_establish_vms_condition_handler

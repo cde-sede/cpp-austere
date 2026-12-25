@@ -1,0 +1,17 @@
+__builtin_s390_vcefb
+__builtin_s390_vcelfb
+__builtin_s390_vcfeb
+__builtin_s390_vclfeb
+__builtin_s390_vec_float
+__builtin_s390_vec_search_string_cc
+__builtin_s390_vec_search_string_until_zero_cc
+__builtin_s390_vec_sldb
+__builtin_s390_vec_srdb
+__builtin_s390_vsld
+__builtin_s390_vsrd
+__builtin_s390_vstrsb
+__builtin_s390_vstrsf
+__builtin_s390_vstrsh
+__builtin_s390_vstrszb
+__builtin_s390_vstrszf
+__builtin_s390_vstrszh

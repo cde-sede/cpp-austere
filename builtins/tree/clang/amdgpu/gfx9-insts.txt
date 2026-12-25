@@ -1,0 +1,2 @@
+__builtin_amdgcn_fmed3h
+__builtin_amdgcn_s_bitreplicate

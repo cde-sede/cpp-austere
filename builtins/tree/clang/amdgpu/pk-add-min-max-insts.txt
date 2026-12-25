@@ -1,0 +1,4 @@
+__builtin_amdgcn_pk_add_max_i16
+__builtin_amdgcn_pk_add_max_u16
+__builtin_amdgcn_pk_add_min_i16
+__builtin_amdgcn_pk_add_min_u16

@@ -1,0 +1,3 @@
+svdup_neonq
+svget_neonq
+svset_neonq

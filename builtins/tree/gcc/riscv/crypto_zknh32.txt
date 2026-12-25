@@ -1,0 +1,6 @@
+__builtin_riscv_sha512sig0h
+__builtin_riscv_sha512sig0l
+__builtin_riscv_sha512sig1h
+__builtin_riscv_sha512sig1l
+__builtin_riscv_sha512sum0r
+__builtin_riscv_sha512sum1r

@@ -1,0 +1,6 @@
+__builtin_ia32_bzhi_di
+__builtin_ia32_bzhi_si
+__builtin_ia32_pdep_di
+__builtin_ia32_pdep_si
+__builtin_ia32_pext_di
+__builtin_ia32_pext_si

@@ -1,0 +1,3 @@
+__builtin_ia32_vsm3msg1
+__builtin_ia32_vsm3msg2
+__builtin_ia32_vsm3rnds2

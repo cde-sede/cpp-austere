@@ -1,0 +1,6 @@
+__builtin_arc_dmach
+__builtin_arc_dmachu
+__builtin_arc_dmpyh
+__builtin_arc_dmpyhu
+__builtin_arc_vaddsub2h
+__builtin_arc_vsubadd2h

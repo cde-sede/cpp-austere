@@ -1,0 +1,2 @@
+__builtin_amdgcn_ashr_pk_i8_i32
+__builtin_amdgcn_ashr_pk_u8_i32

@@ -1,0 +1,2 @@
+__builtin_amdgcn_cvt_pknorm_i16
+__builtin_amdgcn_cvt_pknorm_u16

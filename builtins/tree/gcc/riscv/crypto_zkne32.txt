@@ -1,0 +1,2 @@
+__builtin_riscv_aes32esi
+__builtin_riscv_aes32esmi

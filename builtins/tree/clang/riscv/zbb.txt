@@ -1,0 +1,6 @@
+__builtin_riscv_clz_32
+__builtin_riscv_clz_64
+__builtin_riscv_ctz_32
+__builtin_riscv_ctz_64
+__builtin_riscv_orc_b_32
+__builtin_riscv_orc_b_64

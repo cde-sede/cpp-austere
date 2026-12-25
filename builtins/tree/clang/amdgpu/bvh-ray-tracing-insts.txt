@@ -1,0 +1,4 @@
+__builtin_amdgcn_image_bvh_intersect_ray
+__builtin_amdgcn_image_bvh_intersect_ray_h
+__builtin_amdgcn_image_bvh_intersect_ray_l
+__builtin_amdgcn_image_bvh_intersect_ray_lh

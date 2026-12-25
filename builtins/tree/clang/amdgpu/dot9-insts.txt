@@ -1,0 +1,2 @@
+__builtin_amdgcn_fdot2_bf16_bf16
+__builtin_amdgcn_fdot2_f16_f16

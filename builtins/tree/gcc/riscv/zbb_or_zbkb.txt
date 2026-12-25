@@ -1,0 +1,2 @@
+__builtin_riscv_rol_32
+__builtin_riscv_ror_32

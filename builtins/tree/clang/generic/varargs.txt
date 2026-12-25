@@ -1,0 +1,15 @@
+__builtin_c23_va_start
+__builtin_ms_va_copy
+__builtin_ms_va_end
+__builtin_ms_va_start
+__builtin_stdarg_start
+__builtin_va_arg
+__builtin_va_copy
+__builtin_va_end
+__builtin_va_start
+__builtin_zos_va_copy
+__builtin_zos_va_end
+__builtin_zos_va_start
+va_copy
+va_end
+va_start

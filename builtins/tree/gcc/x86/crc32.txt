@@ -1,0 +1,4 @@
+__builtin_ia32_crc32di
+__builtin_ia32_crc32hi
+__builtin_ia32_crc32qi
+__builtin_ia32_crc32si

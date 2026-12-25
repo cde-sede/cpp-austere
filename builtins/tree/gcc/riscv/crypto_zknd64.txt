@@ -1,0 +1,3 @@
+__builtin_riscv_aes64ds
+__builtin_riscv_aes64dsm
+__builtin_riscv_aes64im

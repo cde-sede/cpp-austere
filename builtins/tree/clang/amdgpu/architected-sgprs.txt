@@ -1,0 +1,2 @@
+__builtin_amdgcn_dispatch_index
+__builtin_amdgcn_wave_id

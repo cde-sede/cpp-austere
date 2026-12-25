@@ -1,0 +1,5 @@
+__builtin_wasm_memory_copy
+__builtin_wasm_memory_fill
+__builtin_wasm_tls_align
+__builtin_wasm_tls_base
+__builtin_wasm_tls_size

@@ -1,0 +1,5 @@
+__builtin_neon_vaesdq_u8
+__builtin_neon_vaeseq_u8
+__builtin_neon_vaesimcq_u8
+__builtin_neon_vaesmcq_u8
+__builtin_neon_vmull_p64

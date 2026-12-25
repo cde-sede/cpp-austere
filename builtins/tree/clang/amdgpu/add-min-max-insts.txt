@@ -1,0 +1,4 @@
+__builtin_amdgcn_add_max_i32
+__builtin_amdgcn_add_max_u32
+__builtin_amdgcn_add_min_i32
+__builtin_amdgcn_add_min_u32

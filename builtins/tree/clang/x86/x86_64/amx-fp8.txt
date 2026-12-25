@@ -1,0 +1,8 @@
+__builtin_ia32_tdpbf8ps
+__builtin_ia32_tdpbf8ps_internal
+__builtin_ia32_tdpbhf8ps
+__builtin_ia32_tdpbhf8ps_internal
+__builtin_ia32_tdphbf8ps
+__builtin_ia32_tdphbf8ps_internal
+__builtin_ia32_tdphf8ps
+__builtin_ia32_tdphf8ps_internal

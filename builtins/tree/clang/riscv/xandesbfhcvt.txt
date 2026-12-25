@@ -1,0 +1,2 @@
+__builtin_riscv_nds_fcvt_bf16_s
+__builtin_riscv_nds_fcvt_s_bf16

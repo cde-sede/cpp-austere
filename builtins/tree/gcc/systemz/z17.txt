@@ -1,0 +1,2 @@
+__builtin_s390_bdepg
+__builtin_s390_bextg

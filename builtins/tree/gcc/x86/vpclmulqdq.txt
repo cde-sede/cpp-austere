@@ -1,0 +1,3 @@
+__builtin_ia32_vpclmulqdq_v2di
+__builtin_ia32_vpclmulqdq_v4di
+__builtin_ia32_vpclmulqdq_v8di

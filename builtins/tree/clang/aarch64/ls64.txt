@@ -1,0 +1,4 @@
+__builtin_arm_ld64b
+__builtin_arm_st64b
+__builtin_arm_st64bv
+__builtin_arm_st64bv0

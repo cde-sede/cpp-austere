@@ -1,0 +1,13 @@
+__builtin_ia32_palignr128
+__builtin_ia32_phaddd128
+__builtin_ia32_phaddsw128
+__builtin_ia32_phaddw128
+__builtin_ia32_phsubd128
+__builtin_ia32_phsubsw128
+__builtin_ia32_phsubw128
+__builtin_ia32_pmaddubsw128
+__builtin_ia32_pmulhrsw128
+__builtin_ia32_pshufb128
+__builtin_ia32_psignb128
+__builtin_ia32_psignd128
+__builtin_ia32_psignw128

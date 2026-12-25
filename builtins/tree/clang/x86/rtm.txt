@@ -1,0 +1,4 @@
+__builtin_ia32_xabort
+__builtin_ia32_xbegin
+__builtin_ia32_xend
+__builtin_ia32_xtest

@@ -1,0 +1,2 @@
+__builtin_amdgcn_cvt_scalef32_pk32_bf6_f32
+__builtin_amdgcn_cvt_scalef32_pk32_fp6_f32

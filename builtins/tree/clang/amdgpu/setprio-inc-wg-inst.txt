@@ -1,0 +1,1 @@
+__builtin_amdgcn_s_setprio_inc_wg
