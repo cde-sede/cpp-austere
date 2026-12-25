@@ -239,16 +239,16 @@ static auto address(const void* const pointer) noexcept -> ca::usz {
 template <ca::usz N>
 [[gnu::always_inline]] static inline auto move_loop(char*& to, const char*& from, char* const stop) noexcept -> void {
 
-	using vector = ca::simd::vec<char, N>;
+	using chunk = ca::simd::vec<char, N>;
 	for (; to < stop; to += 4U * N, from += 4U * N) {
-		const vector v0 = load<vector>(from);
-		const vector v1 = load<vector>(from + N);
-		const vector v2 = load<vector>(from + 2U * N);
-		const vector v3 = load<vector>(from + 3U * N);
-		store_aligned<vector>(to, v0);
-		store_aligned<vector>(to + N, v1);
-		store_aligned<vector>(to + 2U * N, v2);
-		store_aligned<vector>(to + 3U * N, v3);
+		const chunk v0 = load<chunk>(from);
+		const chunk v1 = load<chunk>(from + N);
+		const chunk v2 = load<chunk>(from + 2U * N);
+		const chunk v3 = load<chunk>(from + 3U * N);
+		store_aligned<chunk>(to, v0);
+		store_aligned<chunk>(to + N, v1);
+		store_aligned<chunk>(to + 2U * N, v2);
+		store_aligned<chunk>(to + 3U * N, v3);
 		bump(to, from);
 	}
 }
@@ -256,18 +256,18 @@ template <ca::usz N>
 template <ca::usz N>
 [[gnu::always_inline]] static inline auto load_block(const char* const from) noexcept -> ca::impl::byte_block<N> {
 
-	using vector = ca::simd::vec<char, N>;
-	return {load<vector>(from), load<vector>(from + N), load<vector>(from + 2U * N), load<vector>(from + 3U * N)};
+	using chunk = ca::simd::vec<char, N>;
+	return {load<chunk>(from), load<chunk>(from + N), load<chunk>(from + 2U * N), load<chunk>(from + 3U * N)};
 }
 
 template <ca::usz N>
 [[gnu::always_inline]] static inline auto store_block(char* const to, const ca::impl::byte_block<N>& block) noexcept -> void {
 
-	using vector = ca::simd::vec<char, N>;
-	store_aligned<vector>(to, block._v0);
-	store_aligned<vector>(to + N, block._v1);
-	store_aligned<vector>(to + 2U * N, block._v2);
-	store_aligned<vector>(to + 3U * N, block._v3);
+	using chunk = ca::simd::vec<char, N>;
+	store_aligned<chunk>(to, block._v0);
+	store_aligned<chunk>(to + N, block._v1);
+	store_aligned<chunk>(to + 2U * N, block._v2);
+	store_aligned<chunk>(to + 3U * N, block._v3);
 }
 
 /* move_loop with every load issued two blocks before the store that could share its address
@@ -322,14 +322,14 @@ template <ca::usz N>
 template <ca::usz N, bool AHEAD>
 [[gnu::always_inline]] static inline auto move_forward(char* to, const char* from, const ca::usz count) noexcept -> void {
 
-	using vector = ca::simd::vec<char, N>;
+	using chunk = ca::simd::vec<char, N>;
 	char* const start = to;
 	char* const end = to + count;
-	const vector head = load<vector>(from);
-	const vector t0 = load<vector>(from + count - 4U * N);
-	const vector t1 = load<vector>(from + count - 3U * N);
-	const vector t2 = load<vector>(from + count - 2U * N);
-	const vector t3 = load<vector>(from + count - N);
+	const chunk head = load<chunk>(from);
+	const chunk t0 = load<chunk>(from + count - 4U * N);
+	const chunk t1 = load<chunk>(from + count - 3U * N);
+	const chunk t2 = load<chunk>(from + count - 2U * N);
+	const chunk t3 = load<chunk>(from + count - N);
 	const ca::usz skip = N - (address(to) & (N - 1U));
 	to += skip;
 	from += skip;
@@ -337,78 +337,78 @@ template <ca::usz N, bool AHEAD>
 		move_loop_ahead<N>(to, from, end - 4U * N);
 	else
 		move_loop<N>(to, from, end - 4U * N);
-	store<vector>(end - 4U * N, t0);
-	store<vector>(end - 3U * N, t1);
-	store<vector>(end - 2U * N, t2);
-	store<vector>(end - N, t3);
-	store<vector>(start, head);
+	store<chunk>(end - 4U * N, t0);
+	store<chunk>(end - 3U * N, t1);
+	store<chunk>(end - 2U * N, t2);
+	store<chunk>(end - N, t3);
+	store<chunk>(start, head);
 }
 
 template <ca::usz N>
 [[gnu::always_inline]] static inline auto move_backward(char* const to, const char* const from, const ca::usz count) noexcept -> void {
 
-	using vector = ca::simd::vec<char, N>;
-	const vector tail = load<vector>(from + count - N);
-	const vector h0 = load<vector>(from);
-	const vector h1 = load<vector>(from + N);
-	const vector h2 = load<vector>(from + 2U * N);
-	const vector h3 = load<vector>(from + 3U * N);
+	using chunk = ca::simd::vec<char, N>;
+	const chunk tail = load<chunk>(from + count - N);
+	const chunk h0 = load<chunk>(from);
+	const chunk h1 = load<chunk>(from + N);
+	const chunk h2 = load<chunk>(from + 2U * N);
+	const chunk h3 = load<chunk>(from + 3U * N);
 	char* at = to + count - 1U - ((address(to + count) - 1U) & (N - 1U));
 	const char* source = from + (at - to);
 	while (at > to + 4U * N) {
 		at -= 4U * N;
 		source -= 4U * N;
-		const vector v0 = load<vector>(source);
-		const vector v1 = load<vector>(source + N);
-		const vector v2 = load<vector>(source + 2U * N);
-		const vector v3 = load<vector>(source + 3U * N);
-		store_aligned<vector>(at, v0);
-		store_aligned<vector>(at + N, v1);
-		store_aligned<vector>(at + 2U * N, v2);
-		store_aligned<vector>(at + 3U * N, v3);
+		const chunk v0 = load<chunk>(source);
+		const chunk v1 = load<chunk>(source + N);
+		const chunk v2 = load<chunk>(source + 2U * N);
+		const chunk v3 = load<chunk>(source + 3U * N);
+		store_aligned<chunk>(at, v0);
+		store_aligned<chunk>(at + N, v1);
+		store_aligned<chunk>(at + 2U * N, v2);
+		store_aligned<chunk>(at + 3U * N, v3);
 		bump(at, source);
 	}
-	store<vector>(to, h0);
-	store<vector>(to + N, h1);
-	store<vector>(to + 2U * N, h2);
-	store<vector>(to + 3U * N, h3);
-	store<vector>(to + count - N, tail);
+	store<chunk>(to, h0);
+	store<chunk>(to + N, h1);
+	store<chunk>(to + 2U * N, h2);
+	store<chunk>(to + 3U * N, h3);
+	store<chunk>(to + count - N, tail);
 }
 
 template <ca::usz N>
 [[gnu::always_inline]] static inline auto move_repeat(char* to, const char* from, ca::usz count) noexcept -> void {
 
-	using vector = ca::simd::vec<char, N>;
+	using chunk = ca::simd::vec<char, N>;
 	char* const start = to;
-	const vector h0 = load<vector>(from);
-	const vector h1 = load<vector>(from + N);
-	const vector h2 = load<vector>(from + 2U * N);
-	const vector h3 = load<vector>(from + 3U * N);
+	const chunk h0 = load<chunk>(from);
+	const chunk h1 = load<chunk>(from + N);
+	const chunk h2 = load<chunk>(from + 2U * N);
+	const chunk h3 = load<chunk>(from + 3U * N);
 	const ca::usz skip = 64U - (address(to) & 63U);
 	to += skip;
 	from += skip;
 	count -= skip;
 	asm volatile("rep movsb" : "+D"(to), "+S"(from), "+c"(count) : : "memory");
-	store<vector>(start, h0);
-	store<vector>(start + N, h1);
-	store<vector>(start + 2U * N, h2);
-	store<vector>(start + 3U * N, h3);
+	store<chunk>(start, h0);
+	store<chunk>(start + N, h1);
+	store<chunk>(start + 2U * N, h2);
+	store<chunk>(start + 3U * N, h3);
 }
 
 template <ca::usz N>
 [[gnu::always_inline]] static inline auto move_stream(char* to, const char* from, const ca::usz count) noexcept -> void {
 
-	using vector = ca::simd::vec<char, N>;
+	using chunk = ca::simd::vec<char, N>;
 	char* const start = to;
 	char* const end = to + count;
-	const vector h0 = load<vector>(from);
-	const vector h1 = load<vector>(from + N);
-	const vector h2 = load<vector>(from + 2U * N);
-	const vector h3 = load<vector>(from + 3U * N);
-	const vector t0 = load<vector>(from + count - 4U * N);
-	const vector t1 = load<vector>(from + count - 3U * N);
-	const vector t2 = load<vector>(from + count - 2U * N);
-	const vector t3 = load<vector>(from + count - N);
+	const chunk h0 = load<chunk>(from);
+	const chunk h1 = load<chunk>(from + N);
+	const chunk h2 = load<chunk>(from + 2U * N);
+	const chunk h3 = load<chunk>(from + 3U * N);
+	const chunk t0 = load<chunk>(from + count - 4U * N);
+	const chunk t1 = load<chunk>(from + count - 3U * N);
+	const chunk t2 = load<chunk>(from + count - 2U * N);
+	const chunk t3 = load<chunk>(from + count - N);
 	const ca::usz skip = 64U - (address(to) & 63U);
 	to += skip;
 	from += skip;
@@ -426,14 +426,14 @@ template <ca::usz N>
 	}
 	asm volatile("sfence" ::: "memory");
 	move_loop<N>(to, from, end - 4U * N);
-	store<vector>(end - 4U * N, t0);
-	store<vector>(end - 3U * N, t1);
-	store<vector>(end - 2U * N, t2);
-	store<vector>(end - N, t3);
-	store<vector>(start, h0);
-	store<vector>(start + N, h1);
-	store<vector>(start + 2U * N, h2);
-	store<vector>(start + 3U * N, h3);
+	store<chunk>(end - 4U * N, t0);
+	store<chunk>(end - 3U * N, t1);
+	store<chunk>(end - 2U * N, t2);
+	store<chunk>(end - N, t3);
+	store<chunk>(start, h0);
+	store<chunk>(start + N, h1);
+	store<chunk>(start + 2U * N, h2);
+	store<chunk>(start + 3U * N, h3);
 }
 
 template <ca::usz N>
@@ -469,7 +469,7 @@ template <ca::usz N>
 template <ca::usz N>
 [[gnu::always_inline]] static inline auto move_any(void* const target, const void* const source, const ca::usz count) noexcept -> void {
 
-	using vector = ca::simd::vec<char, N>;
+	using chunk = ca::simd::vec<char, N>;
 	char* const to = static_cast<char*>(target);
 	const char* const from = static_cast<const char*>(source);
 	if (count < N) [[unlikely]] {
@@ -477,15 +477,15 @@ template <ca::usz N>
 		return;
 	}
 	if (count <= 2U * N) [[likely]] {
-		ca::impl::move_two<vector>(to, from, count);
+		ca::impl::move_two<chunk>(to, from, count);
 		return;
 	}
 	if (count <= 4U * N) {
-		ca::impl::move_four<vector>(to, from, count);
+		ca::impl::move_four<chunk>(to, from, count);
 		return;
 	}
 	if (count <= 8U * N) {
-		ca::impl::move_eight<vector>(to, from, count);
+		ca::impl::move_eight<chunk>(to, from, count);
 		return;
 	}
 	move_large<N>(to, from, count);

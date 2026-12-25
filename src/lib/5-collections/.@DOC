@@ -7,6 +7,7 @@ contracts.
 | `string/` | `str` and `basic_str<C, A>`, `inline_str`, `join` |
 | `map/` | `hashmap`, `map` (B-tree), `set`, `item`, `ca::hash` |
 | `list/` | `list`, `intrusive_list` |
+| `matrix/` | `matrix<T, R, C>`, `vector<T, N>` (the vector), `transform::`: rotation, look_at, perspective, ... |
 | `format/` | `format`, `format_to`, `printf_to`, `format_string`: `{}` and `%` checked at compile time |
 | `io/` | in-memory readers and writers, `ring_buffer`, `spsc_ring_buffer`, `read_line`, `read_to_end` |
 | `concurrent/` | `spsc_queue`, `mpmc_queue`, `channel`: queues shared between threads |

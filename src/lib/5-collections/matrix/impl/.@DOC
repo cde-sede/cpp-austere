@@ -1,0 +1,4 @@
+The elimination loops of `ca::matrix`, over plain column-major arrays: `eliminate` and
+`substitute` (determinant and solve, by rows) and `invert` (inverse, by columns, which
+vectorizes). Both pick the largest pivot left, so a zero on the diagonal is no obstacle and
+rounding errors stay small.

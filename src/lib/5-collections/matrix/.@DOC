@@ -1,0 +1,105 @@
+Small matrices and vectors, their size in the type, their numbers in the object: no allocation,
+nothing to clean up, copied like an int.
+
+`ca::matrix<T, R, C>` has R rows and C columns of any number type but bool. The vector is
+`ca::vector<T, N>`, a matrix of one column, so there is one set of operators and `m * v` is the
+matrix product like any other. (It is not `std::vector`: the growable array is `dynamic_array`.)
+Shapes that do not fit do not compile.
+
+Values are written row by row, as on paper, and stored column after column, as GLSL, Metal and
+BLAS read them: upload `data()` as it is. A fourth argument stores them row after row instead,
+as C arrays, numpy and HLSL's `row_major` have them: `ca::matrix<T, R, C,
+ca::matrix_order::row_major>`. Only the layout changes: indices, the way values are written and
+results are the same. `*` and `solve` take operands of either order, and a matrix of either order
+times a `vector` is a `vector`; for the rest, convert explicitly, `row_major_type{m}`.
+
+| Group | Members |
+|---|---|
+| building | zeros by default, values row by row, `identity()`, `filled(x)` |
+| elements | `m[r, c]`, `v[i]` (trap out of range), `get(r, c)` (optional), `row(r)`, `column(c)`, `data()` |
+| arithmetic | `+ - *` between matrices, `*` and `/` by a number, `hadamard`, `==`, `isclose` |
+| square | `transposed` (any shape), `trace`, `determinant`, `inverse`, `solve` |
+| columns and rows | `dot`, `cross` (3 only), `length`, `normalized` |
+
+What may have no answer is an optional: `inverse()` and `solve(b)` of a singular matrix,
+`normalized()` of zero. determinant, inverse, solve and the lengths need a floating T. Rounded
+results are compared with `isclose`, not `==`.
+
+```c++
+#include "ca/format.hpp"
+#include "ca/matrix.hpp"
+#include "ca/str.hpp"
+
+auto main(void) -> int {
+	const ca::matrix<double, 2, 2> a{
+		2, 1,
+		1, 3
+	};
+	const ca::vector<double, 2> b{3, 5};
+	const auto x = a.solve(b);
+	if (!x || !(a * *x).isclose(b))
+		return 1;
+	const auto inverse = a.inverse();
+	if (!inverse || !(a * *inverse).isclose(a.identity()))
+		return 2;
+	if (ca::matrix<double, 2, 2>{1, 2, 2, 4}.inverse())
+		return 3;
+	auto text = ca::format("{} {}", a, b);
+	if (!text || *text != ca::sv::str{"[[2, 1], [1, 3]] [3, 5]"})
+		return 4;
+	return text->cleanup() ? 0 : 5;
+}
+```
+
+```c++
+#include "ca/matrix.hpp"
+
+using by_columns = ca::matrix<int, 2, 2>;
+using by_rows    = ca::matrix<int, 2, 2, ca::matrix_order::row_major>;
+
+constexpr by_columns a{1, 2, 3, 4};
+constexpr by_rows b{1, 2, 3, 4};
+
+static_assert(a[0, 1] == 2 && b[0, 1] == 2 && a.data()[1] == 3 && b.data()[1] == 2);
+static_assert(by_rows{a} == b && b * a == b * b && b * ca::vector<int, 2>{1, 1} == ca::vector<int, 2>{3, 7});
+```
+
+### Transforms
+
+`ca::transform` builds the 4 by 4 matrices of 3D graphics, right-handed, for column vectors:
+`projection * view * model * p`, the rightmost applied first.
+
+- `translation(offset)`, `scaling(factors)`, `rotation(axis, radians)`.
+- `look_at(eye, target, up)`: the view matrix; the camera looks down -z.
+- `perspective(field, aspect, near, far)`, `orthographic(left, right, bottom, top, near, far)`:
+  for Direct3D, Metal and WebGPU (y up, depth from 0 to 1) unless told otherwise:
+  `perspective<ca::transform::clip_space::opengl>(...)` has depth from -1 to 1,
+  `clip_space::vulkan` y down.
+- `point(m, p)` and `direction(m, d)` apply one to a column of 3: a point moves and is divided by
+  its fourth coordinate, a direction only turns and scales.
+
+They are column-major; `ca::matrix<T, 4, 4, ca::matrix_order::row_major>{m}` stores one the other
+way.
+
+Those that can be given nonsense (an axis of zero, a target at the eye, near above far) return
+an optional.
+
+```c++
+#include "ca/math.hpp"
+#include "ca/matrix.hpp"
+
+using vec3 = ca::vector<double, 3>;
+
+auto main(void) -> int {
+	const auto turn = ca::transform::rotation(vec3{0, 0, 1}, ca::math::radians(90.0));
+	const auto view = ca::transform::look_at(vec3{0, 0, 5}, vec3{}, vec3{0, 1, 0});
+	const auto lens = ca::transform::perspective(ca::math::radians(60.0), 16.0 / 9.0, 0.1, 100.0);
+	if (!turn || !view || !lens)
+		return 1;
+	const auto model = ca::transform::translation(vec3{0, 0, 1}) * *turn;
+	if (!ca::transform::point(model, vec3{1, 0, 0}).isclose(vec3{0, 1, 1}))
+		return 2;
+	const vec3 seen = ca::transform::point(*lens * *view * model, vec3{});
+	return seen[0] == 0.0 && seen[2] > 0.0 && seen[2] < 1.0 ? 0 : 3;
+}
+```

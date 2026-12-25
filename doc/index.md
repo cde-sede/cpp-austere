@@ -74,14 +74,14 @@ c++ -std=c++2c -nostdinc++ -fno-exceptions -fno-rtti -I src/lib prog.cpp -nostdl
 
 | Layer | Headers | Documented entities |
 |---|---|---|
-| [1-primitives](1-primitives.md) | 371 | 219/219 |
+| [1-primitives](1-primitives.md) | 396 | 220/220 |
 | [2-vocabulary](2-vocabulary.md) | 72 | 24/24 |
 | [3-system](3-system.md) | 301 | 7/7 |
 | [4-lifecycle](4-lifecycle.md) | 50 | 72/72 |
-| [5-collections](5-collections.md) | 156 | 47/47 |
+| [5-collections](5-collections.md) | 170 | 49/49 |
 | [6-resources](6-resources.md) | 88 | 11/11 |
 | [7-services](7-services.md) | 30 | 0/0 |
-| [ca](ca.md) | 229 | 0/0 |
+| [ca](ca.md) | 241 | 0/0 |
 
 ## [1-primitives](1-primitives.md)
 
@@ -185,9 +185,12 @@ Layer 1: what the language and the compiler give, wrapped once.
 - [`math/cbrt.hpp`](1-primitives.md#mathcbrthpp) - The cube root, exact for cubes.
 - [`math/ceil.hpp`](1-primitives.md#mathceilhpp) - The least integer not below x.
 - [`math/compoundn.hpp`](1-primitives.md#mathcompoundnhpp) - (1 + x)^n, n an integer, x >= -1.
+- [`math/copysign.hpp`](1-primitives.md#mathcopysignhpp) - The magnitude of x with the sign bit of y, zeros and NaNs included.
 - [`math/cos.hpp`](1-primitives.md#mathcoshpp) - The cosine of x radians.
 - [`math/cosh.hpp`](1-primitives.md#mathcoshhpp) - The hyperbolic cosine.
 - [`math/cospi.hpp`](1-primitives.md#mathcospihpp) - cos(pi x).
+- [`math/degrees.hpp`](1-primitives.md#mathdegreeshpp) - An angle in radians, in degrees.
+- [`math/e.hpp`](1-primitives.md#mathehpp) - The base of the natural logarithm.
 - [`math/erf.hpp`](1-primitives.md#matherfhpp) - The error function, 2 / sqrt(pi) times the integral of e^(-t^2) from 0 to x.
 - [`math/erfc.hpp`](1-primitives.md#matherfchpp) - The complementary error function 1 - erf x, accurate where it is tiny (it underflows past x = 27...
 - [`math/exp.hpp`](1-primitives.md#mathexphpp) - e^x.
@@ -196,17 +199,25 @@ Layer 1: what the language and the compiler give, wrapped once.
 - [`math/exp2.hpp`](1-primitives.md#mathexp2hpp) - 2^x.
 - [`math/exp2m1.hpp`](1-primitives.md#mathexp2m1hpp) - 2^x - 1.
 - [`math/expm1.hpp`](1-primitives.md#mathexpm1hpp) - e^x - 1, exact to the last bit near 0 too.
+- [`math/fabs.hpp`](1-primitives.md#mathfabshpp) - The magnitude of x: its sign bit cleared, that of a NaN too.
 - [`math/fdim.hpp`](1-primitives.md#mathfdimhpp) - x - y when x is above y, else +0.
 - [`math/floor.hpp`](1-primitives.md#mathfloorhpp) - The largest integer not above x.
 - [`math/fma.hpp`](1-primitives.md#mathfmahpp) - x y + z rounded once: the FMA instruction when the processor has one, exact integer arithmetic ot...
 - [`math/fmax.hpp`](1-primitives.md#mathfmaxhpp) - The larger of x and y; NaN only when both are.
+- [`math/fmaximum.hpp`](1-primitives.md#mathfmaximumhpp) - The greater of x and y as IEEE 754-2019 orders them: NaN when either is, +0 above -0.
+- [`math/fmaximum_num.hpp`](1-primitives.md#mathfmaximumnumhpp) - The greater of x and y, a NaN giving way to a number: NaN only when both are; +0 above -0.
 - [`math/fmin.hpp`](1-primitives.md#mathfminhpp) - The smaller of x and y; NaN only when both are.
+- [`math/fminimum.hpp`](1-primitives.md#mathfminimumhpp) - The lesser of x and y as IEEE 754-2019 orders them: NaN when either is, -0 below +0.
+- [`math/fminimum_num.hpp`](1-primitives.md#mathfminimumnumhpp) - The lesser of x and y, a NaN giving way to a number: NaN only when both are; -0 below +0.
 - [`math/fmod.hpp`](1-primitives.md#mathfmodhpp) - x - n y, n the quotient x / y truncated: exact.
 - [`math/fp_category.hpp`](1-primitives.md#mathfpcategoryhpp) - What ca::math::fpclassify answers, in the order and values of glibc's FP_*.
 - [`math/fpclassify.hpp`](1-primitives.md#mathfpclassifyhpp) - The category of x: NaN, infinite, zero, subnormal or normal.
+- [`math/fract.hpp`](1-primitives.md#mathfracthpp) - x - floor(x), always in [0, 1): what rounds up to 1 (a tiny negative x) is the number below it.
 - [`math/frexp.hpp`](1-primitives.md#mathfrexphpp) - x as m 2^e, |m| in [1/2, 1) (m = x for 0, infinities and NaN); e in exponent.
 - [`math/hypot.hpp`](1-primitives.md#mathhypothpp) - sqrt(x^2 + y^2), without overflow or underflow on the way.
 - [`math/ilogb.hpp`](1-primitives.md#mathilogbhpp) - The exponent of x as an int; INT_MIN at 0 and NaN, INT_MAX at the infinities.
+- [`math/inverse_lerp.hpp`](1-primitives.md#mathinverselerphpp) - Where x lies between a and b: 0 at a, 1 at b, the t for which lerp(a, b, t) is x.
+- [`math/isclose.hpp`](1-primitives.md#mathisclosehpp) - Whether a and b differ by at most relative times the larger magnitude, or by at most absolute: Py...
 - [`math/isfinite.hpp`](1-primitives.md#mathisfinitehpp) - True when x is neither infinite nor a NaN.
 - [`math/isgreater.hpp`](1-primitives.md#mathisgreaterhpp) - x > y, without raising invalid for a quiet NaN; false when unordered.
 - [`math/isgreaterequal.hpp`](1-primitives.md#mathisgreaterequalhpp) - x >= y, without raising invalid for a quiet NaN; false when unordered.
@@ -221,7 +232,10 @@ Layer 1: what the language and the compiler give, wrapped once.
 - [`math/isunordered.hpp`](1-primitives.md#mathisunorderedhpp) - True when x or y is a NaN, so that no order holds between them.
 - [`math/iszero.hpp`](1-primitives.md#mathiszerohpp) - True when x is +0 or -0.
 - [`math/ldexp.hpp`](1-primitives.md#mathldexphpp) - x 2^n, rounded once (only a subnormal result rounds).
+- [`math/lerp.hpp`](1-primitives.md#mathlerphpp) - a + t (b - a): a at t = 0, b at t = 1, both exactly, and beyond them for t outside [0, 1].
 - [`math/lgamma.hpp`](1-primitives.md#mathlgammahpp) - ln |gamma x|, +inf at the poles (0 and the negative integers); with sign, the sign of gamma x too...
+- [`math/ln10.hpp`](1-primitives.md#mathln10hpp) - The natural logarithm of 10.
+- [`math/ln2.hpp`](1-primitives.md#mathln2hpp) - The natural logarithm of 2.
 - [`math/log.hpp`](1-primitives.md#mathloghpp) - The natural logarithm; -inf at 0, NaN below.
 - [`math/log10.hpp`](1-primitives.md#mathlog10hpp) - The base 10 logarithm.
 - [`math/log10p1.hpp`](1-primitives.md#mathlog10p1hpp) - log10(1 + x).
@@ -234,10 +248,15 @@ Layer 1: what the language and the compiler give, wrapped once.
 - [`math/modf.hpp`](1-primitives.md#mathmodfhpp) - The fraction of x, signed as x; its integer part in whole.
 - [`math/nearbyint.hpp`](1-primitives.md#mathnearbyinthpp) - The integer x rounds to in the current rounding mode, the floating-point flags untouched.
 - [`math/nextafter.hpp`](1-primitives.md#mathnextafterhpp) - The neighbor of x toward y; y when they are equal.
+- [`math/nextdown.hpp`](1-primitives.md#mathnextdownhpp) - The greatest value below x; +0 below the smallest positive number, -inf at -inf.
+- [`math/nextup.hpp`](1-primitives.md#mathnextuphpp) - The least value above x; -0 above the largest negative number, +inf at +inf.
+- [`math/pi.hpp`](1-primitives.md#mathpihpp) - The circumference of a circle over its diameter.
 - [`math/pow.hpp`](1-primitives.md#mathpowhpp) - x^y, as C defines it for every x and y.
 - [`math/pown.hpp`](1-primitives.md#mathpownhpp) - x^n, n an integer.
 - [`math/powr.hpp`](1-primitives.md#mathpowrhpp) - e^(y ln x): x^y for x >= 0 only, NaN otherwise.
+- [`math/radians.hpp`](1-primitives.md#mathradianshpp) - An angle in degrees, in radians.
 - [`math/remainder.hpp`](1-primitives.md#mathremainderhpp) - x - n y, n the quotient x / y rounded to the nearest integer, ties to even: exact.
+- [`math/remap.hpp`](1-primitives.md#mathremaphpp) - x carried from the range [a, b] to [c, d]: c at a, d at b, not clamped.
 - [`math/remquo.hpp`](1-primitives.md#mathremquohpp) - remainder, and in quotient the sign of x / y and its 3 low bits.
 - [`math/rint.hpp`](1-primitives.md#mathrinthpp) - The integer x rounds to in the current rounding mode, inexact raised when it is not x.
 - [`math/rootn.hpp`](1-primitives.md#mathrootnhpp) - x^(1/n), n an integer, the real root of a negative x for odd n.
@@ -246,16 +265,21 @@ Layer 1: what the language and the compiler give, wrapped once.
 - [`math/rsqrt.hpp`](1-primitives.md#mathrsqrthpp) - 1 / sqrt(x).
 - [`math/scalbln.hpp`](1-primitives.md#mathscalblnhpp) - x 2^n, n a long, as ldexp.
 - [`math/scalbn.hpp`](1-primitives.md#mathscalbnhpp) - x 2^n, as ldexp.
+- [`math/sign.hpp`](1-primitives.md#mathsignhpp) - -1, 0 or 1 as x is negative, zero or positive; a zero keeps its sign and a NaN stays one.
 - [`math/signbit.hpp`](1-primitives.md#mathsignbithpp) - True when the sign bit of x is set: negative numbers, -0, -inf, NaNs so made.
 - [`math/sin.hpp`](1-primitives.md#mathsinhpp) - The sine of x radians, any x (exact reduction by pi / 2).
 - [`math/sinh.hpp`](1-primitives.md#mathsinhhpp) - The hyperbolic sine.
 - [`math/sinpi.hpp`](1-primitives.md#mathsinpihpp) - sin(pi x): x in half-turns, exact at the multiples of 1/2.
+- [`math/smoothstep.hpp`](1-primitives.md#mathsmoothstephpp) - 0 below a, 1 above b, 3 t^2 - 2 t^3 between, flat at both ends.
 - [`math/sqrt.hpp`](1-primitives.md#mathsqrthpp) - The square root, correctly rounded; NaN below zero, -0 at -0.
+- [`math/sqrt2.hpp`](1-primitives.md#mathsqrt2hpp) - The square root of 2.
 - [`math/tan.hpp`](1-primitives.md#mathtanhpp) - The tangent of x radians.
 - [`math/tanh.hpp`](1-primitives.md#mathtanhhpp) - The hyperbolic tangent.
 - [`math/tanpi.hpp`](1-primitives.md#mathtanpihpp) - tan(pi x); +-inf at the odd multiples of 1/2.
+- [`math/tau.hpp`](1-primitives.md#mathtauhpp) - One turn in radians, 2 pi.
 - [`math/tgamma.hpp`](1-primitives.md#mathtgammahpp) - The gamma function, (x - 1)!
 - [`math/trunc.hpp`](1-primitives.md#mathtrunchpp) - x without its fraction: the integer toward zero.
+- [`math/wrap.hpp`](1-primitives.md#mathwraphpp) - x moved by whole widths of [low, high) into it: wrap(angle, -pi, pi), wrap(-1, 0, 360) is 359.
 - [`math/impl/ball.hpp`](1-primitives.md#mathimplballhpp) - Ball arithmetic: the engine of the correctly rounded math.
 - [`math/impl/elementary.hpp`](1-primitives.md#mathimplelementaryhpp) - The elementary functions on balls, at n limbs, from which every correctly rounded function is bui...
 - [`math/impl/exact.hpp`](1-primitives.md#mathimplexacthpp) - The functions of libm whose result IEEE 754 fixes to the bit: what ca::math::floor, ca::math::sqr...
@@ -296,6 +320,7 @@ Layer 1: what the language and the compiler give, wrapped once.
 - [`memory/impl/move_paths.hpp`](1-primitives.md#memoryimplmovepathshpp)
 - [`numeric/add_overflow.hpp`](1-primitives.md#numericaddoverflowhpp) - out = a + b + cs...; true on overflow (out then holds the wrapped value).
 - [`numeric/align_up.hpp`](1-primitives.md#numericalignuphpp) - Rounds value up to a multiple of alignment, a power of two.
+- [`numeric/clamp.hpp`](1-primitives.md#numericclamphpp) - x brought into [low, high]: low when less, high when greater, else x (a NaN stays).
 - [`numeric/max.hpp`](1-primitives.md#numericmaxhpp) - The greater of a and b; a when equal.
 - [`numeric/min.hpp`](1-primitives.md#numericminhpp) - The lesser of a and b; a when equal.
 - [`numeric/mul_overflow.hpp`](1-primitives.md#numericmuloverflowhpp) - out = a * b * cs...; true on overflow (out then holds the wrapped value).
@@ -1003,6 +1028,20 @@ Layer 5: the owning data structures, and formatting, which only needs them and t
 - [`map/impl/range.hpp`](5-collections.md#mapimplrangehpp)
 - [`map/impl/swar_group.hpp`](5-collections.md#mapimplswargrouphpp)
 - [`map/impl/vector_group.hpp`](5-collections.md#mapimplvectorgrouphpp)
+- [`matrix/clip_space.hpp`](5-collections.md#matrixclipspacehpp) - What a graphics API expects of a projection, x to the right in all: direct3d (Metal and WebGPU to...
+- [`matrix/direction.hpp`](5-collections.md#matrixdirectionhpp) - The direction d (its fourth coordinate 0) through m: turned and scaled, never moved.
+- [`matrix/look_at.hpp`](5-collections.md#matrixlookathpp) - The view matrix of a camera at eye facing target: it looks down -z, x to its right, y up (right-h...
+- [`matrix/matrix.hpp`](5-collections.md#matrixmatrixhpp) - Performance of ca::matrix<T, R, C, Order>.
+- [`matrix/matrix_order.hpp`](5-collections.md#matrixmatrixorderhpp) - How ca::matrix lays its elements in memory: columns one after the other (GLSL, Metal, BLAS, Fortr...
+- [`matrix/orthographic.hpp`](5-collections.md#matrixorthographichpp) - The parallel projection of the box from (left, bottom, -near) to (right, top, -far) onto x and y...
+- [`matrix/perspective.hpp`](5-collections.md#matrixperspectivehpp) - The projection of a camera looking down -z: field is the vertical angle of view in radians, aspec...
+- [`matrix/point.hpp`](5-collections.md#matrixpointhpp) - The point p (its fourth coordinate 1) through m, divided by the fourth coordinate that comes out:...
+- [`matrix/rotation.hpp`](5-collections.md#matrixrotationhpp) - The 4 by 4 matrix turning by angle radians around axis, of any length, counterclockwise when it p...
+- [`matrix/scaling.hpp`](5-collections.md#matrixscalinghpp) - The 4 by 4 matrix multiplying each axis by its factor.
+- [`matrix/translation.hpp`](5-collections.md#matrixtranslationhpp) - The 4 by 4 matrix moving points by offset; directions stay as they are.
+- [`matrix/vector.hpp`](5-collections.md#matrixvectorhpp) - The vector of linear algebra: N numbers in a matrix of one column, so a matrix applies to it by `...
+- [`matrix/impl/eliminate.hpp`](5-collections.md#matriximpleliminatehpp)
+- [`matrix/impl/invert.hpp`](5-collections.md#matriximplinverthpp)
 - [`regex/basic_regex.hpp`](5-collections.md#regexbasicregexhpp) - Performance of ca::basic_regex\<A>.
 - [`regex/regex.hpp`](5-collections.md#regexregexhpp) - A compiled regular expression from the heap: Python's re.Pattern (see basic_regex).
 - [`regex/regex_error.hpp`](5-collections.md#regexregexerrorhpp) - Why a pattern does not compile and where: kind, the offset of the code unit it was found at, and...
@@ -1216,6 +1255,7 @@ The include facade: what programs include.
 - [`cipher.hpp`](ca.md#cipherhpp) - `#include "ca/cipher.hpp"`: 5-collections/tls/cipher.hpp.
 - [`client.hpp`](ca.md#clienthpp) - `#include "ca/client.hpp"`: 7-services/http/client.hpp.
 - [`client_options.hpp`](ca.md#clientoptionshpp) - `#include "ca/client_options.hpp"`: 7-services/http/client_options.hpp.
+- [`clip_space.hpp`](ca.md#clipspacehpp) - `#include "ca/clip_space.hpp"`: 5-collections/matrix/clip_space.hpp.
 - [`collect.hpp`](ca.md#collecthpp) - `#include "ca/collect.hpp"`: 5-collections/array/collect.hpp.
 - [`command.hpp`](ca.md#commandhpp) - `#include "ca/command.hpp"`: 6-resources/process/command.hpp.
 - [`concurrent.hpp`](ca.md#concurrenthpp) - `#include "ca/concurrent.hpp"`: 5-collections/concurrent/.
@@ -1232,6 +1272,7 @@ The include facade: what programs include.
 - [`debug.hpp`](ca.md#debughpp) - `#include "ca/debug.hpp"`: 1-primitives/debug/.
 - [`deque.hpp`](ca.md#dequehpp) - `#include "ca/deque.hpp"`: 5-collections/array/deque.hpp.
 - [`descriptor.hpp`](ca.md#descriptorhpp) - `#include "ca/descriptor.hpp"`: 6-resources/fs/descriptor.hpp.
+- [`direction.hpp`](ca.md#directionhpp) - `#include "ca/direction.hpp"`: 5-collections/matrix/direction.hpp.
 - [`dl.hpp`](ca.md#dlhpp) - `#include "ca/dl.hpp"`: 6-resources/dl/.
 - [`dynamic_array.hpp`](ca.md#dynamicarrayhpp) - `#include "ca/dynamic_array.hpp"`: 5-collections/array/dynamic_array.hpp.
 - [`dynamic_bit_array.hpp`](ca.md#dynamicbitarrayhpp) - `#include "ca/dynamic_bit_array.hpp"`: 5-collections/array/dynamic_bit_array.hpp.
@@ -1311,12 +1352,15 @@ The include facade: what programs include.
 - [`list.hpp`](ca.md#listhpp) - `#include "ca/list.hpp"`: 5-collections/list/.
 - [`list_link.hpp`](ca.md#listlinkhpp) - `#include "ca/list_link.hpp"`: 5-collections/list/list_link.hpp.
 - [`located_format_string.hpp`](ca.md#locatedformatstringhpp) - `#include "ca/located_format_string.hpp"`: 5-collections/format/located_format_string.hpp.
+- [`look_at.hpp`](ca.md#lookathpp) - `#include "ca/look_at.hpp"`: 5-collections/matrix/look_at.hpp.
 - [`machine.hpp`](ca.md#machinehpp) - `#include "ca/machine.hpp"`: 3-system/machine/.
 - [`make.hpp`](ca.md#makehpp) - `#include "ca/make.hpp"`: 4-lifecycle/make.hpp.
 - [`make_in.hpp`](ca.md#makeinhpp) - `#include "ca/make_in.hpp"`: 4-lifecycle/make_in.hpp.
 - [`make_simple.hpp`](ca.md#makesimplehpp) - `#include "ca/make_simple.hpp"`: 7-services/http/make_simple.hpp.
 - [`map.hpp`](ca.md#maphpp) - `#include "ca/map.hpp"`: 5-collections/map/.
 - [`math.hpp`](ca.md#mathhpp) - `#include "ca/math.hpp"`: 1-primitives/math/.
+- [`matrix.hpp`](ca.md#matrixhpp) - `#include "ca/matrix.hpp"`: 5-collections/matrix/.
+- [`matrix_order.hpp`](ca.md#matrixorderhpp) - `#include "ca/matrix_order.hpp"`: 5-collections/matrix/matrix_order.hpp.
 - [`memory.hpp`](ca.md#memoryhpp) - `#include "ca/memory.hpp"`: 1-primitives/memory/, 3-system/memory/, 4-lifecycle/memory/.
 - [`memory_reader.hpp`](ca.md#memoryreaderhpp) - `#include "ca/memory_reader.hpp"`: 5-collections/io/memory_reader.hpp.
 - [`memory_writer.hpp`](ca.md#memorywriterhpp) - `#include "ca/memory_writer.hpp"`: 5-collections/io/memory_writer.hpp.
@@ -1328,12 +1372,15 @@ The include facade: what programs include.
 - [`openssl.hpp`](ca.md#opensslhpp) - `#include "ca/openssl.hpp"`: 6-resources/tls/openssl.hpp.
 - [`option_set.hpp`](ca.md#optionsethpp) - `#include "ca/option_set.hpp"`: 2-vocabulary/option_set.hpp.
 - [`optional.hpp`](ca.md#optionalhpp) - `#include "ca/optional.hpp"`: 2-vocabulary/optional.hpp.
+- [`orthographic.hpp`](ca.md#orthographichpp) - `#include "ca/orthographic.hpp"`: 5-collections/matrix/orthographic.hpp.
 - [`out.hpp`](ca.md#outhpp) - `#include "ca/out.hpp"`: 6-resources/io/out.hpp.
 - [`outcome.hpp`](ca.md#outcomehpp) - `#include "ca/outcome.hpp"`: 4-lifecycle/outcome.hpp.
 - [`outgoing_request.hpp`](ca.md#outgoingrequesthpp) - `#include "ca/outgoing_request.hpp"`: 7-services/http/outgoing_request.hpp.
 - [`output.hpp`](ca.md#outputhpp) - `#include "ca/output.hpp"`: 6-resources/process/output.hpp.
 - [`parallel.hpp`](ca.md#parallelhpp) - `#include "ca/parallel.hpp"`: 6-resources/parallel/.
 - [`path.hpp`](ca.md#pathhpp) - `#include "ca/path.hpp"`: 5-collections/fs/path.hpp.
+- [`perspective.hpp`](ca.md#perspectivehpp) - `#include "ca/perspective.hpp"`: 5-collections/matrix/perspective.hpp.
+- [`point.hpp`](ca.md#pointhpp) - `#include "ca/point.hpp"`: 5-collections/matrix/point.hpp.
 - [`print.hpp`](ca.md#printhpp) - `#include "ca/print.hpp"`: 6-resources/print/.
 - [`print_trace.hpp`](ca.md#printtracehpp) - `#include "ca/print_trace.hpp"`: 6-resources/print/print_trace.hpp.
 - [`printf.hpp`](ca.md#printfhpp) - `#include "ca/printf.hpp"`: 6-resources/print/printf.hpp.
@@ -1364,6 +1411,8 @@ The include facade: what programs include.
 - [`response_event_kind.hpp`](ca.md#responseeventkindhpp) - `#include "ca/response_event_kind.hpp"`: 5-collections/http/response_event_kind.hpp.
 - [`result.hpp`](ca.md#resulthpp) - `#include "ca/result.hpp"`: 2-vocabulary/result.hpp.
 - [`ring_buffer.hpp`](ca.md#ringbufferhpp) - `#include "ca/ring_buffer.hpp"`: 5-collections/io/ring_buffer.hpp.
+- [`rotation.hpp`](ca.md#rotationhpp) - `#include "ca/rotation.hpp"`: 5-collections/matrix/rotation.hpp.
+- [`scaling.hpp`](ca.md#scalinghpp) - `#include "ca/scaling.hpp"`: 5-collections/matrix/scaling.hpp.
 - [`scope.hpp`](ca.md#scopehpp) - `#include "ca/scope.hpp"`: 6-resources/thread/scope.hpp.
 - [`serve.hpp`](ca.md#servehpp) - `#include "ca/serve.hpp"`: 7-services/http/serve.hpp.
 - [`server.hpp`](ca.md#serverhpp) - `#include "ca/server.hpp"`: 7-services/http/server.hpp.
@@ -1403,6 +1452,7 @@ The include facade: what programs include.
 - [`tls.hpp`](ca.md#tlshpp) - `#include "ca/tls.hpp"`: 5-collections/tls/, 6-resources/tls/.
 - [`trace.hpp`](ca.md#tracehpp) - `#include "ca/trace.hpp"`: 3-system/trace/, 5-collections/trace/, 6-resources/trace/.
 - [`traits.hpp`](ca.md#traitshpp) - `#include "ca/traits.hpp"`: 1-primitives/traits/.
+- [`translation.hpp`](ca.md#translationhpp) - `#include "ca/translation.hpp"`: 5-collections/matrix/translation.hpp.
 - [`trapped.hpp`](ca.md#trappedhpp) - `#include "ca/trapped.hpp"`: 4-lifecycle/trapped.hpp.
 - [`tuple.hpp`](ca.md#tuplehpp) - `#include "ca/tuple.hpp"`: 2-vocabulary/tuple.hpp.
 - [`u16str.hpp`](ca.md#u16strhpp) - `#include "ca/u16str.hpp"`: 5-collections/string/u16str.hpp.
@@ -1413,6 +1463,7 @@ The include facade: what programs include.
 - [`unique.hpp`](ca.md#uniquehpp) - `#include "ca/unique.hpp"`: 4-lifecycle/unique.hpp.
 - [`utility.hpp`](ca.md#utilityhpp) - `#include "ca/utility.hpp"`: 1-primitives/utility/.
 - [`varargs.hpp`](ca.md#varargshpp) - `#include "ca/varargs.hpp"`: 1-primitives/varargs/.
+- [`vector.hpp`](ca.md#vectorhpp) - `#include "ca/vector.hpp"`: 5-collections/matrix/vector.hpp.
 - [`version.hpp`](ca.md#versionhpp) - `#include "ca/version.hpp"`: 5-collections/http/version.hpp.
 - [`watcher.hpp`](ca.md#watcherhpp) - `#include "ca/watcher.hpp"`: 6-resources/io/watcher.hpp.
 - [`with.hpp`](ca.md#withhpp) - `#include "ca/with.hpp"`: 4-lifecycle/with.hpp.

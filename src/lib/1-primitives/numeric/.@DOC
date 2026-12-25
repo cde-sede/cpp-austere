@@ -39,7 +39,8 @@ static_assert([] {
 `align_up(value, alignment)` rounds value up to a multiple of a power of two, in place, and
 returns true on overflow, leaving value unchanged. `ca::min` and `ca::max` return a reference
 to the lesser or greater argument, the first when they are equal; both arguments have the same
-type, so `ca::min(n, 4U)` needs n to be unsigned.
+type, so `ca::min(n, 4U)` needs n to be unsigned. `ca::clamp(x, low, high)` brings x into a range, by
+reference too.
 
 ```c++
 #include "ca/integers.hpp"
@@ -51,4 +52,5 @@ static_assert([] {
 }());
 
 static_assert(ca::max(3, 7) == 7 && ca::min(ca::usz{3U}, ca::usz{7U}) == 3U);
+static_assert(ca::clamp(12, 0, 9) == 9 && ca::clamp(4, 0, 9) == 4);
 ```
