@@ -114,7 +114,7 @@ auto ca::math::impl::mul_signed(const ca::math::impl::ball& a, const ca::i64 k, 
 	if (k == 0)
 		return ca::math::impl::zero();
 	if (k < 0)
-		return ca::math::impl::neg(ca::math::impl::mul_integer(a, static_cast<ca::u64>(-k), n));
+		return ca::math::impl::neg(ca::math::impl::mul_integer(a, ca::u64{0U} - static_cast<ca::u64>(k), n));
 	return ca::math::impl::mul_integer(a, static_cast<ca::u64>(k), n);
 }
 

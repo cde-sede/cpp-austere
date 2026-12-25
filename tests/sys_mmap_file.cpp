@@ -3,7 +3,7 @@
 #include "3-system/error/errc.hpp"
 #include "3-system/file/close.hpp"
 #include "3-system/file/ftruncate.hpp"
-#include "3-system/file/open.hpp"
+#include "3-system/file/mkstemp.hpp"
 #include "3-system/file/pread.hpp"
 #include "3-system/file/unlink.hpp"
 #include "3-system/fs/options.hpp"
@@ -16,9 +16,8 @@
 #include "3-system/memory/protection.hpp"
 
 auto main(void) -> int {
-	constexpr int flags = ca::fs::access::READ_WRITE | ca::fs::create_t::OPEN_VALUE | ca::fs::truncate_t::OPEN_VALUE
-		| ca::fs::cloexec_t::OPEN_VALUE;
-	auto fd = ca::sys::open("build/sys_mmap_file.tmp", flags, 0600U);
+	char path[] = "build/sys_mmap_file.XXXXXX";
+	auto fd = ca::sys::mkstemp(path, ca::fs::cloexec_t::OPEN_VALUE);
 	const ca::usz page = ca::sys::page_size();
 	if (!fd || !ca::sys::ftruncate(*fd, 2U * page))
 		return 1;
@@ -56,5 +55,5 @@ auto main(void) -> int {
 		return 9;
 	if (!ca::sys::munmap(mine) || !ca::sys::munmap(bytes) || !ca::sys::close(*fd))
 		return 10;
-	return ca::sys::unlink("build/sys_mmap_file.tmp") ? 0 : 11;
+	return ca::sys::unlink(path) ? 0 : 11;
 }

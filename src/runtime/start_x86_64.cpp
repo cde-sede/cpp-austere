@@ -26,6 +26,7 @@
 
 #include "1-primitives/config/architecture.hpp"
 #include "1-primitives/config/platform.hpp"
+#include "1-primitives/config/sanitizer.hpp"
 #include "1-primitives/integers/isz.hpp"
 #include "1-primitives/integers/u64.hpp"
 #include "1-primitives/integers/u8.hpp"
@@ -177,6 +178,16 @@ template <typename... As>
 	raw(ca::syscall::number::arch_prctl, ARCH_SET_FS, pointer);
 }
 
+/* The init arrays. Not under UBSan: most initializers take no argument and ignore these, a call
+   through a pointer of another type, which the ABI allows. */
+[[ca_no_sanitize(undefined)]] static auto run_initializers(const int argc, char** const argv, char** const envp) noexcept -> void {
+
+	for (init_function* f = __preinit_array_start; f != __preinit_array_end; ++f)
+		(*f)(argc, argv, envp);
+	for (init_function* f = __init_array_start; f != __init_array_end; ++f)
+		(*f)(argc, argv, envp);
+}
+
 extern "C" [[noreturn, gnu::no_stack_protector, gnu::used]] auto ca_runtime_start(ca::u64* const stack) noexcept -> void { // ns-leak: ignore
 
 	relocate();
@@ -190,10 +201,7 @@ extern "C" [[noreturn, gnu::no_stack_protector, gnu::used]] auto ca_runtime_star
 	const auto* const auxv = reinterpret_cast<const ca::elf::auxiliary_entry*>(end + 1);
 	ca::syscall::impl::auxiliary_vector = auxv;
 	set_up_thread(auxv);
-	for (init_function* f = __preinit_array_start; f != __preinit_array_end; ++f)
-		(*f)(argc, argv, envp);
-	for (init_function* f = __init_array_start; f != __init_array_end; ++f)
-		(*f)(argc, argv, envp);
+	run_initializers(argc, argv, envp);
 	exit(program_main(argc, argv, envp));
 }
 
