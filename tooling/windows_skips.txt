@@ -5,12 +5,16 @@ elf_image the auxiliary vector
 format_error Linux errno numbers and texts
 fs_descriptor_options fcntl options
 math_mpfr libmpfr, by dlopen
+process_child_assign_live the program true
+process_closed_streams the program sh
+process_reactor the program sh
 runtime_malloc aligned_alloc
 sys_clone_onto Linux system calls
 sys_error_message glibc's texts
 sys_exact_math_libc glibc's libm
 sys_format_float_libc glibc's printf
 sys_last_error Linux system calls
+sys_spawn the program sh
 sys_terminal_group Linux system calls
 sys_terminal_settings Linux system calls
 sys_thread Linux system calls

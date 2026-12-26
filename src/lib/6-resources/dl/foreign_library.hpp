@@ -49,7 +49,9 @@ namespace ca {
 		   and what it allocates is freed by it. Foreign code is not handed ca functions to
 		   call back. At the program's exit, on that thread, the libraries' finalizers run
 		   and the host's streams are flushed. A loader that cannot start a program (no
-		   libc.so.6 next to it) ends the process, as it would at a program's start. */
+		   libc.so.6 next to it) ends the process, as it would at a program's start.
+		   On Windows it is a module of LoadLibrary, the binding ignored, called from any
+		   thread. */
 		class foreign_library final {
 
 

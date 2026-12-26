@@ -116,7 +116,7 @@ namespace ca {
 				reactor(self&& other) noexcept;
 
 				/* @DOC A new reactor: an epoll descriptor and an eventfd for wakeups, both
-				   close-on-exec. errc::not_supported off Linux. */
+				   close-on-exec. errc::not_supported off Linux and Windows. */
 				[[nodiscard]] static auto make(void) noexcept -> ca::result<self>;
 
 

@@ -21,7 +21,11 @@
 #include "3-system/thread/impl/tls.hpp"
 #include "3-system/thread/thread.hpp"
 
-#if !ca_platform(windows)
+#if ca_platform(windows)
+#	include "3-system/error/impl/windows_error.hpp"
+
+#	include <windows.h>
+#else
 #	include <pthread.h>
 #endif
 #if ca_platform(linux)
@@ -44,15 +48,17 @@ namespace ca {
 
 			/* @DOC What a thread and its owner share. On raw clone it is the top of the stack, and _id
 			   is the kernel's: set before clone returns, cleared when the thread has left user
-			   space for good. On pthreads it is a block of its own, freed by join, and the thread
-			   sets _id (STARTING until then) and clears it once entry returned. */
+			   space for good. On pthreads and Windows it is a block of its own, freed by join, and
+			   the thread sets _id (STARTING until then) and clears it once entry returned. */
 			struct thread_control final {
 					using self = ca::sys::impl::thread_control;
 					static constexpr ca::u32 STARTING = ~ca::u32{0U};
 					ca::atomic<ca::u32> _id;
 					void (*_entry)(void*);
 					void* _argument;
-				#if !ca_platform(windows)
+				#if ca_platform(windows)
+					HANDLE _handle;
+				#else
 					pthread_t _handle;
 				#endif
 			}; // struct thread_control
@@ -63,9 +69,39 @@ namespace ca {
 
 } // namespace ca
 
-#if !ca_platform(windows)
-
 static constexpr ca::usz MAXIMUM_STACK = ca::usz{1U} << 47U;
+
+#if ca_platform(windows)
+
+static auto WINAPI run_hosted(void* const argument) noexcept -> DWORD { // trailing-return: ignore
+
+	ca::sys::impl::thread_control& control = *static_cast<ca::sys::impl::thread_control*>(argument);
+	control._id.store<ca::memory_order::release>(::GetCurrentThreadId());
+	ca::sys::futex_wake(control._id, ~ca::u32{0U});
+	control._entry(control._argument);
+	control._id.store<ca::memory_order::release>(0U);
+	return 0U;
+}
+
+/* stack_size reserved, committed as it is touched; the system adds the guard page. */
+[[nodiscard]] static auto create_hosted(ca::sys::impl::thread_control& control, const ca::usz stack_size) noexcept -> ca::result<void> {
+
+	control._handle = ::CreateThread(nullptr, stack_size, &run_hosted, &control, STACK_SIZE_PARAM_IS_A_RESERVATION, nullptr);
+	if (control._handle == nullptr) [[unlikely]]
+		return ca::failure{ca::sys::impl::windows_error()};
+	return ca::result<void>{};
+}
+
+[[nodiscard]] static auto join_hosted(ca::sys::impl::thread_control* const control) noexcept -> ca::result<void> {
+
+	if (::WaitForSingleObject(control->_handle, INFINITE) != WAIT_OBJECT_0) [[unlikely]]
+		return ca::failure{ca::sys::impl::windows_error()};
+	::CloseHandle(control->_handle);
+	ca::sys::free(control);
+	return ca::result<void>{};
+}
+
+#else
 
 /* What pthreads take out of the stack for themselves: guard page, descriptor, static TLS. */
 static constexpr ca::usz PTHREAD_SHARE = ca::usz{64U} * 1024U;
@@ -114,6 +150,16 @@ static auto run_hosted(void* const argument) noexcept -> void* {
 	return ca::result<void>{};
 }
 
+[[nodiscard]] static auto join_hosted(ca::sys::impl::thread_control* const control) noexcept -> ca::result<void> {
+
+	if (const int code = ::pthread_join(control->_handle, nullptr); code != 0) [[unlikely]]
+		return pthread_error(code);
+	ca::sys::free(control);
+	return ca::result<void>{};
+}
+
+#endif
+
 [[nodiscard]] static auto start_hosted(void (* const entry)(void*), void* const argument, const ca::usz stack_size) noexcept -> ca::result<ca::sys::impl::thread_control*> {
 
 	auto block = ca::sys::mallocarray(1U, sizeof(ca::sys::impl::thread_control));
@@ -130,16 +176,6 @@ static auto run_hosted(void* const argument) noexcept -> void* {
 	}
 	return control;
 }
-
-[[nodiscard]] static auto join_hosted(ca::sys::impl::thread_control* const control) noexcept -> ca::result<void> {
-
-	if (const int code = ::pthread_join(control->_handle, nullptr); code != 0) [[unlikely]]
-		return pthread_error(code);
-	ca::sys::free(control);
-	return ca::result<void>{};
-}
-
-#endif
 
 #if ca_platform(linux) && ca_architecture(x86_64)
 
@@ -167,15 +203,9 @@ static auto stack_canary(void) noexcept -> ca::u64 {
 
 [[nodiscard]] auto ca::sys::thread::make(void (* const entry)(void*), void* const argument, const ca::usz stack_size) noexcept -> ca::result<self> {
 
-#if ca_platform(windows)
-	static_cast<void>(entry);
-	static_cast<void>(argument);
-	static_cast<void>(stack_size);
-	return ca::failure{ca::errc::not_supported};
-#else
 	if (stack_size < MINIMUM_STACK_SIZE || stack_size > MAXIMUM_STACK) [[unlikely]]
 		return ca::failure{ca::errc::invalid_argument};
-#	if ca_platform(linux) && ca_architecture(x86_64)
+#if ca_platform(linux) && ca_architecture(x86_64)
 	const ca::sys::impl::tls_image image = ca::sys::impl::program_tls;
 	if (image._align != 0U) {
 		const ca::usz page = ca::sys::page_size();
@@ -202,12 +232,11 @@ static auto stack_canary(void) noexcept -> ca::u64 {
 		}
 		return self{*mapping, control};
 	}
-#	endif
+#endif
 	const auto control = start_hosted(entry, argument, stack_size);
 	if (!control) [[unlikely]]
 		return control.propagate();
 	return self{ca::span<ca::byte>{}, *control};
-#endif
 }
 
 auto ca::sys::thread::id(void) const noexcept -> ca::i32 {
@@ -227,11 +256,7 @@ auto ca::sys::thread::id(void) const noexcept -> ca::i32 {
 	if (_control == nullptr) [[unlikely]]
 		return ca::failure{ca::errc::invalid_argument};
 	ca::sys::impl::thread_control* const control = ca::exchange(_control, nullptr);
-#if ca_platform(windows)
-	static_cast<void>(control);
-	return ca::result<void>{};
-#else
-#	if ca_platform(linux) && ca_architecture(x86_64)
+#if ca_platform(linux) && ca_architecture(x86_64)
 	if (_mapping.data() != nullptr) {
 		for (;;) {
 			const ca::u32 id = control->_id.load<ca::memory_order::acquire>();
@@ -241,9 +266,8 @@ auto ca::sys::thread::id(void) const noexcept -> ca::i32 {
 		}
 		return ca::sys::munmap(_mapping);
 	}
-#	endif
-	return join_hosted(control);
 #endif
+	return join_hosted(control);
 }
 
 [[nodiscard]] auto ca::sys::thread::cleanup(void) noexcept -> ca::result<void> {

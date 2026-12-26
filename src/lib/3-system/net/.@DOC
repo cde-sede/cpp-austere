@@ -1,5 +1,5 @@
 IPv4 sockets, TCP streams and UDP datagrams, and Unix stream sockets, on raw syscalls on Linux
-x86-64 and libc elsewhere. Sockets are plain descriptors, closed with `sys::close`; `read`,
+x86-64, Winsock on Windows (without the Unix ones) and libc elsewhere. Sockets are plain descriptors, closed with `sys::close`; `read`,
 `write_all`, `poll`, `epoll_*` and the layer 6 readers, writers and reactor work on them as on
 any descriptor.
 

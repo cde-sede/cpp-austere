@@ -34,6 +34,9 @@
 #                              libNAME.so (-fPIC -shared, no libc, no stack protector, FLAGS
 #                              after; {dir} in FLAGS is that directory), in the order of the
 #                              lines; the test sees the directory as the string CA_TEST_LIBRARIES
+#   // dll: NAME SOURCE [FLAGS...]
+#                              the same for a test of Windows only (skipped elsewhere): NAME.dll,
+#                              without the C runtime nor an entry point unless FLAGS give them
 #
 # WINDOWS=1 (a mingw CXX): links against the C runtime only, runs the program with RUN, takes exit
 # status 29 (STATUS_ILLEGAL_INSTRUCTION, truncated) as a trap, and skips a test, naming what is
@@ -112,6 +115,33 @@ if [ -n "$shared" ] && [ "$WINDOWS" != 1 ] && [ "$MACOS" != 1 ]; then
 		fi
 	done <<EOF
 $shared
+EOF
+fi
+dlls=$(sed -n 's|^// dll: ||p' "$test")
+[ -n "$dlls" ] && [ "$WINDOWS" != 1 ] && skip "Windows only"
+if [ -n "$dlls" ]; then
+	mkdir -p "$libraries"
+	extra=-DCA_TEST_LIBRARIES=\"$PWD/$libraries\"
+	while read -r library source flags; do
+		flags=$(printf '%s' "$flags" | sed "s|{dir}|$libraries|g")
+		case $flags in
+		*-lmsvcrt*) ;;
+		*) flags="-nostdlib $flags" ;;
+		esac
+		case $flags in
+		*-Wl,-e,* | *-lmsvcrt*) ;;
+		*) flags="$flags -Wl,-e,0" ;;
+		esac
+		# shellcheck disable=SC2086
+		if ! out=$($CXX $fixture_flags -shared -static -fno-stack-protector "tests/$source" \
+			-o "$libraries/$library.dll" $flags 2>&1); then
+			printf '  FAIL  %s%-36s fixture %s.dll does not build\n%s\n' "$tag" "$name" "$library" \
+				"$(printf '%s\n' "$out" | grep -m3 'error\|undefined')"
+			echo fail > "$result"
+			exit 0
+		fi
+	done <<EOF
+$dlls
 EOF
 fi
 

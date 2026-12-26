@@ -101,6 +101,46 @@ auto main(void) -> int {
 }
 ```
 
+# On Windows
+
+`dl::library` loads PE32+ x86-64 DLLs, by ca as well: the file is mapped as an image (its pages
+shared until written, its code backed by the file), its base relocations applied, its imports
+bound, its unwind tables given to the system, so exceptions and debuggers cross its frames, and its
+DllMain called, dependencies first. It is told of threads that start and end, thread callbacks
+included. `library::image()` is a `ca::pe::image`.
+
+An import names a DLL and a symbol of it, so the order differs from the one above:
+
+- the program's offers (`host`), whatever DLL the import names;
+- that DLL: one ca loaded under that name, one the process already has, a file next to the library
+  that needs it, a file next to the program, the system's, a file in `PATH`. The system's own go
+  through LoadLibrary, and the running program can be named too;
+- when there is no such DLL, what the program exports (`__declspec(dllexport)`, or
+  `-Wl,--export-all-symbols`).
+
+A DLL cannot be linked with symbols left undefined. A plugin is linked against an import library of
+what the host provides, made from a list of names; its DLL need not exist:
+
+```sh
+x86_64-w64-mingw32-dlltool -d host.def -l libhost.a    # LIBRARY host.dll, EXPORTS, one name a line
+x86_64-w64-mingw32-g++ -shared -o plugin.dll plugin.cpp libhost.a
+```
+
+What to know:
+
+- `find` looks in the library and in what it needs that ca loaded, not in the system's DLLs.
+- Windows gives thread-local storage only to DLLs it loads itself. For each library that has some,
+  ca has it load a DLL made on the spot, holding nothing but the first bytes of that storage, from a
+  file in the temporary directory deleted with the library. A system that forbids loading from
+  there fails the load, the report saying so.
+- The system does not list what ca loaded: `GetModuleHandle` and LoadLibrary do not find it, and a
+  delayed import (`/DELAYLOAD`) goes through them. C++ exceptions of code built by MSVC need that
+  list and do not work inside such a library; those of GCC and Clang do.
+- A DllMain that refuses fails the load after others have run: they are told to detach.
+- Not supported (`errc::not_supported`): managed code, a DLL without relocations.
+
+`dl::foreign_library` is LoadLibrary, and `foreign_call` the plain call from any thread.
+
 # Libraries of the host
 
 `dl::foreign_library` loads what `dl::library` cannot: a library built against the host's libc

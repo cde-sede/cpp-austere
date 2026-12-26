@@ -1,0 +1,7 @@
+LIBRARY ca_host.dll
+EXPORTS
+	host_note
+	host_missing
+	program_add
+	program_shadowed
+	program_counter DATA

@@ -1,10 +1,11 @@
+#include "1-primitives/config/platform.hpp"
 #include "1-primitives/utility/move.hpp"
 #include "2-vocabulary/failure.hpp"
 #include "3-system/file/close.hpp"
 #include "3-system/file/dup_from.hpp"
 #include "3-system/file/open.hpp"
 #include "3-system/fs/options.hpp"
-#include "3-system/io/pipe.hpp"
+#include "3-system/process/impl/child_pipe.hpp"
 #include "3-system/process/pidfd_open.hpp"
 #include "3-system/process/posix_spawnp.hpp"
 #include "3-system/process/spawn_actions.hpp"
@@ -44,6 +45,7 @@ namespace ca {
 
 static constexpr int FIRST_FREE = 3;
 static constexpr int CLOEXEC = ca::fs::cloexec_t::OPEN_VALUE;
+static constexpr const char* NULL_DEVICE = ca_platform(windows) ? "NUL" : "/dev/null";
 
 /* Owns fd, or a duplicate above the standard streams when it is one of them. */
 [[nodiscard]] static auto raised(const int fd) noexcept -> ca::result<ca::fs::descriptor> {
@@ -64,7 +66,7 @@ static constexpr int CLOEXEC = ca::fs::cloexec_t::OPEN_VALUE;
 
 [[nodiscard]] static auto open_pipe(const bool is_input, ca::fs::descriptor& ours, ca::fs::descriptor& theirs) noexcept -> ca::result<void> {
 
-	const auto ends = ca::sys::pipe(CLOEXEC);
+	const auto ends = ca::sys::impl::child_pipe(is_input);
 	if (!ends) [[unlikely]]
 		return ends.propagate();
 	auto read = raised(ends->read_end());
@@ -99,7 +101,7 @@ static constexpr int CLOEXEC = ca::fs::cloexec_t::OPEN_VALUE;
 			break;
 		}
 		case kind::null: {
-			const auto opened = ca::sys::open("/dev/null", (is_input ? ca::fs::access::READ_ONLY : ca::fs::access::WRITE_ONLY) | CLOEXEC, 0U);
+			const auto opened = ca::sys::open(NULL_DEVICE, (is_input ? ca::fs::access::READ_ONLY : ca::fs::access::WRITE_ONLY) | CLOEXEC, 0U);
 			if (!opened) [[unlikely]]
 				return opened.propagate();
 			auto null = raised(*opened);

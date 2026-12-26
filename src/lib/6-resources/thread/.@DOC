@@ -280,5 +280,4 @@ An owner is joined or cleaned up: nothing else waits for the thread or frees its
 `detach()` is not available, and using it does not compile. When a thread cannot be started, the
 function has already been moved from and destroyed: capture what needs `cleanup()` by reference.
 
-Threads work with libc (as pthreads) and without it (on raw clone); not on Windows yet, where
-starting one fails with `errc::not_supported`.
+Threads work with libc (as pthreads), without it (on raw clone) and on Windows.

@@ -111,6 +111,33 @@ auto main(void) -> int {
 }
 ```
 
+### On Windows
+
+`dl::library` loads PE32+ x86-64 DLLs, by ca as well: the file is mapped as an image (its pages shared until written, its code backed by the file), its base relocations applied, its imports bound, its unwind tables given to the system, so exceptions and debuggers cross its frames, and its DllMain called, dependencies first. It is told of threads that start and end, thread callbacks included. `library::image()` is a `ca::pe::image`.
+
+An import names a DLL and a symbol of it, so the order differs from the one above:
+
+- the program's offers (`host`), whatever DLL the import names;
+- that DLL: one ca loaded under that name, one the process already has, a file next to the library that needs it, a file next to the program, the system's, a file in `PATH`. The system's own go through LoadLibrary, and the running program can be named too;
+- when there is no such DLL, what the program exports (`__declspec(dllexport)`, or `-Wl,--export-all-symbols`).
+
+A DLL cannot be linked with symbols left undefined. A plugin is linked against an import library of what the host provides, made from a list of names; its DLL need not exist:
+
+```sh
+x86_64-w64-mingw32-dlltool -d host.def -l libhost.a    # LIBRARY host.dll, EXPORTS, one name a line
+x86_64-w64-mingw32-g++ -shared -o plugin.dll plugin.cpp libhost.a
+```
+
+What to know:
+
+- `find` looks in the library and in what it needs that ca loaded, not in the system's DLLs.
+- Windows gives thread-local storage only to DLLs it loads itself. For each library that has some, ca has it load a DLL made on the spot, holding nothing but the first bytes of that storage, from a file in the temporary directory deleted with the library. A system that forbids loading from there fails the load, the report saying so.
+- The system does not list what ca loaded: `GetModuleHandle` and LoadLibrary do not find it, and a delayed import (`/DELAYLOAD`) goes through them. C++ exceptions of code built by MSVC need that list and do not work inside such a library; those of GCC and Clang do.
+- A DllMain that refuses fails the load after others have run: they are told to detach.
+- Not supported (`errc::not_supported`): managed code, a DLL without relocations.
+
+`dl::foreign_library` is LoadLibrary, and `foreign_call` the plain call from any thread.
+
 ### Libraries of the host
 
 `dl::foreign_library` loads what `dl::library` cannot: a library built against the host's libc (a GPU driver, a toolkit, anything a distribution ships), with all it needs and whatever it loads itself later. It is a handle of the host's own `dlopen`, and `dl::foreign_call` calls the functions found in it.
@@ -200,7 +227,7 @@ ca::dl::foreign_library: a shared object loaded by the host's dynamic loader, fo
 class foreign_library final;
 ```
 
-A handle of the host's dlopen (RTLD_NOW): a library built against the host's libc, which dl::library cannot load, with everything it needs and whatever it loads itself later. In a program libc started it is the process's own dlopen. In one ca's runtime started (no libc), the first make starts the host's dynamic loader (glibc's ld-linux-x86-64.so.2, 2.34 or later) inside the process, once: it loads libc.so.6 and gives the calling thread a second thread pointer, glibc's. From then on that thread, and only it, loads foreign libraries and calls their functions, each call through dl::foreign_call, which switches thread pointers. The host's libc is a second C library in the process: it has its own heap, its own environment (a copy of the pointers taken at the start) and its own streams, and what it allocates is freed by it. Foreign code is not handed ca functions to call back. At the program's exit, on that thread, the libraries' finalizers run and the host's streams are flushed. A loader that cannot start a program (no libc.so.6 next to it) ends the process, as it would at a program's start.
+A handle of the host's dlopen (RTLD_NOW): a library built against the host's libc, which dl::library cannot load, with everything it needs and whatever it loads itself later. In a program libc started it is the process's own dlopen. In one ca's runtime started (no libc), the first make starts the host's dynamic loader (glibc's ld-linux-x86-64.so.2, 2.34 or later) inside the process, once: it loads libc.so.6 and gives the calling thread a second thread pointer, glibc's. From then on that thread, and only it, loads foreign libraries and calls their functions, each call through dl::foreign_call, which switches thread pointers. The host's libc is a second C library in the process: it has its own heap, its own environment (a copy of the pointers taken at the start) and its own streams, and what it allocates is freed by it. Foreign code is not handed ca functions to call back. At the program's exit, on that thread, the libraries' finalizers run and the host's streams are flushed. A loader that cannot start a program (no libc.so.6 next to it) ends the process, as it would at a program's start. On Windows it is a module of LoadLibrary, the binding ignored, called from any thread.
 
 ### function `foreign_library::foreign_library`
 
@@ -333,7 +360,7 @@ ca::dl::library: a shared object loaded by ca's own dynamic loader, owned until 
 class library final;
 ```
 
-A reference to a shared object ca loaded and to everything it needs, as dlopen gives (RTLD_NOW | RTLD_LOCAL): mapped, every relocation applied, initializers run. Loading what is already loaded (same file, or a name matching a DT_SONAME) shares it; the last cleanup() of a shared object runs its finalizers and unmaps it. ELF64 x86-64 shared objects on Linux, thread-local storage in the dynamic models.
+A reference to a shared object ca loaded and to everything it needs, as dlopen gives (RTLD_NOW | RTLD_LOCAL): mapped, every relocation applied, initializers run. Loading what is already loaded (same file, or a name matching a DT_SONAME) shares it; the last cleanup() of a shared object runs its finalizers and unmaps it. ELF64 x86-64 shared objects on Linux, thread-local storage in the dynamic models; PE32+ x86-64 DLLs on Windows, where initializers and finalizers are DllMain.
 
 ### function `library::library`
 
@@ -350,7 +377,7 @@ Owning nothing.
 [[nodiscard]] static auto make(const ca::sv::str name, const ca::borrowed_slice<const ca::dl::host_symbol> host = {}) noexcept -> ca::result<self, ca::report<>>;
 ```
 
-Loads name: a path when it has a slash, else a file name searched for as ld.so does (LD_LIBRARY_PATH unless the program is setuid or that cannot be told, then the default directories; a dependency also looks in its requester's DT_RPATH and DT_RUNPATH, $ORIGIN expanded; no ld.so.cache). Symbols a library leaves undefined resolve to host first, then to what the running program exports (its dynamic symbol table: link it with --export-dynamic; a static non-PIE program has none), then to the first definition in the library and what it needs, breadth first; an undefined weak symbol is 0. A thread-local variable only the program defines is refused (errc::not_supported). The report names the symbol or file that failed. Initializers and finalizers must not load or release libraries.
+Loads name: a path when it has a slash, else a file name searched for as ld.so does (LD_LIBRARY_PATH unless the program is setuid or that cannot be told, then the default directories; a dependency also looks in its requester's DT_RPATH and DT_RUNPATH, $ORIGIN expanded; no ld.so.cache). Symbols a library leaves undefined resolve to host first, then to what the running program exports (its dynamic symbol table: link it with --export-dynamic; a static non-PIE program has none), then to the first definition in the library and what it needs, breadth first; an undefined weak symbol is 0. A thread-local variable only the program defines is refused (errc::not_supported). The report names the symbol or file that failed. Initializers and finalizers must not load or release libraries. On Windows a file name is searched for next to the program, then in PATH, and an import resolves to host first, then to the DLL it names, then, when there is no such DLL, to what the program exports; a DllMain that refuses is errc::canceled, and a library of the system errc::not_supported (dl::foreign_library loads it).
 
 ### function `library::open`
 
@@ -382,12 +409,12 @@ The file it was loaded from; empty when not open.
 [[nodiscard]] auto soname(void) const noexcept -> ca::sv::str;
 ```
 
-Its DT_SONAME; empty without one or when not open.
+Its DT_SONAME, or the name in its export table on Windows; empty without one or when not open.
 
 ### function `library::image`
 
 ```c++
-[[nodiscard]] auto image(void) const noexcept -> ca::elf::image;
+[[nodiscard]] auto image(void) const noexcept -> ca::dl::impl::image_type;
 ```
 
 The mapped image, for its segments and dynamic section; empty when not open.
@@ -435,7 +462,7 @@ The objects live in one registry (an array of `ca::unique<object>` on `ca::heap`
 [[nodiscard]] inline auto foreign_direct(void) noexcept -> bool;
 ```
 
-Whether foreign code runs as it is, with no thread pointer to switch: in a program libc started, where the host's loader and its libc are the process's own.
+Whether foreign code runs as it is, with no thread pointer to switch: in a program libc started, where the host's loader and its libc are the process's own; always on Windows.
 
 ### function `impl::foreign_open`
 
@@ -543,6 +570,30 @@ The address of the symbol named name in object's scope: an indirect function res
 struct object final;
 ```
 
+One DLL the loader mapped: where it came from, its image, the pages it owns, the system's module whose thread-local storage it uses (null without any), the next object told of threads, how many owners it has (libraries and the objects needing it), the libraries it needs, and its lookup scope: itself, then what it needs that the loader mapped, breadth first.
+
+### function `impl::object::soname`
+
+```c++
+[[nodiscard]] auto soname(void) const noexcept -> ca::sv::str;
+```
+
+The name in its export table, empty without one.
+
+### function `impl::object::cleanup`
+
+```c++
+[[nodiscard]] auto cleanup(void) noexcept -> ca::result<void>;
+```
+
+Frees its path and arrays; the pages are the loader's to unmap.
+
+### struct `impl::object`
+
+```c++
+struct object final;
+```
+
 One shared object the loader mapped: where it came from, its program headers (copied, so the image never depends on them being mapped), its image, the pages it owns, its TLS module id (0 without thread-local storage), how many owners it has (libraries and the objects needing it), the objects it needs, and its lookup scope: itself, then what it needs, breadth first.
 
 ### function `impl::object::soname`
@@ -560,6 +611,34 @@ Its DT_SONAME, empty without one.
 ```
 
 Frees its path and arrays; the pages are the loader's to unmap.
+
+## `dl/impl/supplier.hpp`
+
+### struct `impl::supplier`
+
+```c++
+struct supplier final;
+```
+
+A library a PE object names in its imports or forwarders, under the name it gives: one ca's loader mapped, or a module of the system's.
+
+### function `impl::supplier::cleanup`
+
+```c++
+[[nodiscard]] auto cleanup(void) noexcept -> ca::result<void>;
+```
+
+Frees its name; the library is the loader's to release.
+
+## `dl/impl/thread_image.hpp`
+
+### function `impl::make_thread_image`
+
+```c++
+[[nodiscard]] auto make_thread_image(ca::span<const ca::byte> start, ca::u32 zeros_size, ca::u32 flags) noexcept -> ca::result<ca::dynamic_array<ca::byte>>;
+```
+
+The file of a DLL with nothing but thread-local storage: start, then zeros_size zeros, aligned as flags say (pe::thread_table::_flags). Windows gives a block of it to every thread, those running and those to come, of a DLL it loads itself and of no other: the loader has it load this one, and uses its index and its blocks for the library it mapped.
 
 ## `dl/impl/tls.hpp`
 
@@ -1760,7 +1839,7 @@ Takes other's descriptors. Traps when other has anything watched, scheduled or p
 [[nodiscard]] static auto make(void) noexcept -> ca::result<self>;
 ```
 
-A new reactor: an epoll descriptor and an eventfd for wakeups, both close-on-exec. errc::not_supported off Linux.
+A new reactor: an epoll descriptor and an eventfd for wakeups, both close-on-exec. errc::not_supported off Linux and Windows.
 
 ### function `reactor::is_live`
 
@@ -3275,7 +3354,9 @@ auto main(void) -> int {
 }
 ```
 
-Off Linux there is no such descriptor (`errc::not_supported`); the rest works on any POSIX system. On Windows none of this is available.
+Linux and Windows have such a descriptor, macOS has not (`errc::not_supported`); the rest works everywhere.
+
+On Windows, `kill` ends the child whatever the signal, which its status then shows; `set_signal_mask` changes nothing, and `set_process_group` only takes 0. A child started after `clear_env` has no `SystemRoot` unless you set it, and many programs need it. A batch file is not a program: `errc::not_supported`.
 
 ## `process/basic_command.hpp`
 
@@ -3433,6 +3514,14 @@ output(), input written to the child's standard input, whatever set_in chose, wh
 
 Frees the texts. The children started are not concerned.
 
+### function `basic_command::_folded`
+
+```c++
+[[nodiscard]] static constexpr auto _folded(const char c) noexcept -> char;
+```
+
+c as names compare it: Windows does not tell PATH from Path.
+
 ### function `basic_command::_names`
 
 ```c++
@@ -3548,7 +3637,7 @@ out(), for the standard error. Reading one to its end while the child fills the 
 [[nodiscard]] auto exit_descriptor(void) noexcept -> ca::result<int>;
 ```
 
-A descriptor that is readable once the child has ended (poll, epoll, any ca::io::watcher), then stays so: call wait(), which does not block then. It stays ours, valid until cleanup(): never read it, unwatch it first. The sys::pidfd_open error when there is none, errc::not_supported off Linux.
+A descriptor that is readable once the child has ended (poll, epoll, any ca::io::watcher), then stays so: call wait(), which does not block then. It stays ours, valid until cleanup(): never read it, unwatch it first. The sys::pidfd_open error when there is none, errc::not_supported off Linux and Windows.
 
 ### function `child::wait`
 
@@ -3997,7 +4086,7 @@ A trap or an error ends the function, not the worker, which goes on with the T a
 
 An owner is joined or cleaned up: nothing else waits for the thread or frees its stack. `detach()` is not available, and using it does not compile. When a thread cannot be started, the function has already been moved from and destroyed: capture what needs `cleanup()` by reference.
 
-Threads work with libc (as pthreads) and without it (on raw clone); not on Windows yet, where starting one fails with `errc::not_supported`.
+Threads work with libc (as pthreads), without it (on raw clone) and on Windows.
 
 ## `thread/fresh.hpp`
 

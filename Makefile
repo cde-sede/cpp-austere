@@ -48,9 +48,10 @@
 #                        (ca_memory_poisoning); SAN=undefined: UBSan without its runtime, each check
 #                        a ca trap (3-system/sanitizer/ubsan.cpp), freestanding links too;
 #                        SAN=address,undefined both
-#   make CXX=x86_64-w64-mingw32-g++   build for Windows, without what WINDOWS_ABSENT lists; programs
-#                        link -lsynchronization. make test runs the tests that link under Wine in
-#                        Docker (tooling/wine.sh; RUN=wine for another way to run an .exe)
+#   make CXX=x86_64-w64-mingw32-g++   build for Windows, without what WINDOWS_ABSENT lists nor the TLS
+#                        provider; programs link -lsynchronization -lws2_32. make test runs the tests
+#                        that link under Wine in Docker (tooling/wine.sh; RUN=wine for another way to
+#                        run an .exe)
 #   make CXX=tooling/macos/x86_64-macos-clang++   build for macOS from Linux, with zig (or
 #                        aarch64-macos-clang++; on a Mac, plain make), without ca::dl, io::reactor and
 #                        the freestanding runtime. make test runs the tests that link in a virtual
@@ -88,7 +89,7 @@ endif
 
 ifneq ($(findstring mingw,$(CXX)),)
 WINDOWS := 1
-LDFLAGS += -static -lsynchronization
+LDFLAGS += -static -lsynchronization -lws2_32
 RUN     ?= tooling/wine.sh
 else ifeq ($(shell uname -s),Darwin)
 MACOS   := 1
@@ -143,12 +144,18 @@ SRCS  := $(shell find src/lib -type f -name '*.cpp')
 ifeq ($(WINDOWS),1)
 WINDOWS_ABSENT := elf environment file io machine net process
 WINDOWS_PRESENT := $(addprefix file/,access close fstat fsync ftruncate lstat mkdir open read rename rmdir seek \
-	stat unlink write write_all impl/handle_of impl/status_of_handle impl/wide_path) \
-	io/dup2 io/isatty process/exit process/exit_immediately elf/file elf/image
+	stat unlink write write_all dup_from fcntl impl/handle_of impl/native_object impl/status_of_handle impl/wide_path) \
+	$(addprefix io/,dup2 epoll_add epoll_create epoll_modify epoll_remove epoll_wait eventfd isatty impl/afd \
+	impl/epoll_control impl/event_counter impl/pipe_end impl/poll_set impl/poll_windows) \
+	$(addprefix net/,impl/winsock tcp_connect tcp_listen tcp_socket udp_socket) \
+	$(addprefix process/,exit exit_immediately posix_spawn posix_spawnp write_no_signal impl/child_pipe \
+	impl/process_windows impl/spawn_windows) \
+	environment/impl/environment_windows machine/processor_count elf/file elf/image
 WINDOWS_ABSENT_FILES := $(addprefix memory/,mmap_anonymous_fixed mmap_file mmap_file_fixed msync shared_segment) \
 	time/local_time time/impl/calendar_of time/impl/time_zone
 SRCS := $(filter-out $(WINDOWS_ABSENT:%=src/lib/3-system/%/%) $(WINDOWS_ABSENT_FILES:%=src/lib/3-system/%.cpp) \
-	src/lib/6-resources/dl/% src/lib/6-resources/tls/% src/lib/6-resources/io/reactor.cpp src/lib/7-services/%,$(SRCS)) $(WINDOWS_PRESENT:%=src/lib/3-system/%.cpp)
+	$(addprefix src/lib/6-resources/dl/impl/,loader.cpp tls.cpp foreign.cpp) src/lib/6-resources/tls/%,$(SRCS)) \
+	$(WINDOWS_PRESENT:%=src/lib/3-system/%.cpp)
 endif
 
 # What a macOS build leaves out, on ELF or epoll.

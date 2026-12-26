@@ -141,5 +141,10 @@ auto main(void) -> int {
 }
 ```
 
-Off Linux there is no such descriptor (`errc::not_supported`); the rest works on any POSIX system.
-On Windows none of this is available.
+Linux and Windows have such a descriptor, macOS has not (`errc::not_supported`); the rest works
+everywhere.
+
+On Windows, `kill` ends the child whatever the signal, which its status then shows;
+`set_signal_mask` changes nothing, and `set_process_group` only takes 0. A child started after
+`clear_env` has no `SystemRoot` unless you set it, and many programs need it. A batch file is not a
+program: `errc::not_supported`.

@@ -6,6 +6,9 @@
 #include "3-system/syscall/syscalls.hpp"
 
 #include <unistd.h>
+#if ca_platform(windows)
+#	include <windows.h>
+#endif
 
 
 #if ca_platform(linux) && ca_architecture(x86_64)
@@ -35,6 +38,12 @@ static auto count_in(ca::u64* const mask, const ca::usz words) noexcept -> ca::u
 		count = count_in(large, 512U);
 	}
 	return count < 1U ? 1U : count;
+#elif ca_platform(windows)
+	DWORD_PTR allowed = 0U;
+	DWORD_PTR present = 0U;
+	if (::GetProcessAffinityMask(::GetCurrentProcess(), &allowed, &present) == 0 || allowed == 0U) [[unlikely]]
+		return 1U;
+	return static_cast<ca::usz>(ca::popcount(static_cast<ca::u64>(allowed)));
 #else
 	const long count = ::sysconf(_SC_NPROCESSORS_ONLN);
 	return count < 1 ? 1U : static_cast<ca::usz>(count);

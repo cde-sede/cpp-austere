@@ -1,6 +1,9 @@
 #ifndef ca_system_environment_environ_hpp
 #define ca_system_environment_environ_hpp
 
+/* A macro of <stdlib.h> on Windows. */
+#undef environ
+
 
 // -- CA NAMESPACE -----------------------------------------------------------
 

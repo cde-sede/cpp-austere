@@ -36,7 +36,7 @@ namespace ca {
 			   port and address in network order, byte by byte. */
 			struct sockaddr_ipv4 final {
 					using self = ca::sys::impl::sockaddr_ipv4;
-#if ca_platform(linux)
+#if ca_platform(linux) || ca_platform(windows)
 					ca::u16 _family;
 #else
 					ca::u8 _length;
@@ -51,7 +51,7 @@ namespace ca {
 			[[nodiscard]] constexpr auto to_sockaddr(const ca::sys::ipv4_endpoint endpoint) noexcept -> ca::sys::impl::sockaddr_ipv4 {
 
 				ca::sys::impl::sockaddr_ipv4 out{};
-#if !ca_platform(linux)
+#if ca_platform(macos)
 				out._length = static_cast<ca::u8>(sizeof(ca::sys::impl::sockaddr_ipv4));
 #endif
 				 out._family = static_cast<decltype(out._family)>(ca::sys::impl::address_family_ipv4);

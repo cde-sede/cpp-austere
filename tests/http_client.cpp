@@ -3,7 +3,8 @@
 // ca::http::client over loopback, client and server on one thread: calls answered by
 // ca::http::server, streamed both ways, held back, connections kept and evicted, calls started from
 // on_close, aborted and stopped ones; and by a scripted peer: stale connections and what is sent
-// again, early answers, truncated and broken responses, timeouts. fetch against a forked server.
+// again, early answers, truncated and broken responses, timeouts. fetch against a server on
+// another thread.
 #include "1-primitives/integers/byte.hpp"
 #include "1-primitives/integers/i64.hpp"
 #include "1-primitives/integers/u32.hpp"
@@ -20,15 +21,12 @@
 #include "3-system/net/ipv4_endpoint.hpp"
 #include "3-system/net/local_endpoint.hpp"
 #include "3-system/net/tcp_listen.hpp"
-#include "3-system/process/exit_immediately.hpp"
-#include "3-system/process/fork.hpp"
-#include "3-system/process/kill.hpp"
-#include "3-system/process/signals.hpp"
-#include "3-system/process/waitpid.hpp"
+#include "3-system/thread/thread.hpp"
 #include "3-system/time/clock.hpp"
 #include "3-system/time/now.hpp"
 #include "5-collections/string/str.hpp"
 #include "6-resources/io/reactor.hpp"
+#include "6-resources/io/task.hpp"
 #include "7-services/http/buffered_call.hpp"
 #include "7-services/http/client.hpp"
 #include "7-services/http/fetch.hpp"
@@ -384,7 +382,7 @@ namespace {
 		for (int i = 0; i < 5; ++i)
 			if (!r.run_once(MILLISECOND))
 				return 57;
-		if (!p.say(OK) || !p.hang_up() || !until(r, [&] { return reset.held == 2U; }) || r.watched() != 0U || reset.closed != 0U || !reset.current->consume(2U) || !over(reset) || !fine(reset) || client->connections() != 0U)
+		if (!p.say(OK) || !p.hang_up() || !until(r, [&] { return reset.held == 2U && r.watched() == 0U; }) || reset.closed != 0U || !reset.current->consume(2U) || !over(reset) || !fine(reset) || client->connections() != 0U)
 			return 58;
 
 		record drained{};
@@ -443,7 +441,18 @@ namespace {
 		return brief->cleanup() && heard.cleanup() ? 0 : 74;
 	}
 
-	/* A server in a process of its own, for the blocking call. */
+	struct stopper final : ca::io::task<stopper> {
+
+		auto on_posted(ca::io::reactor& r) noexcept -> void {
+			r.stop();
+		}
+	};
+
+	auto serve(void* const reactor) noexcept -> void {
+		(void)static_cast<ca::io::reactor*>(reactor)->run();
+	}
+
+	/* A server on a thread of its own, for the blocking call. */
 	auto fetched(void) noexcept -> int {
 
 		auto r = ca::io::reactor::make();
@@ -456,14 +465,11 @@ namespace {
 		if (!server)
 			return 82;
 		auto endpoint = server->endpoint();
-		auto child = ca::sys::fork();
-		if (!endpoint || !child)
+		if (!endpoint || !server->start())
 			return 83;
-		if (*child == 0) {
-			if (server->start())
-				(void)r->run();
-			ca::sys::exit_immediately(1);
-		}
+		auto thread = ca::sys::thread::make(&serve, &*r);
+		if (!thread)
+			return 91;
 		int failed = 0;
 		{
 			auto pong = ca::http::fetch(*endpoint, {.target = "/ping"});
@@ -482,7 +488,8 @@ namespace {
 			if (bad || bad.error() != ca::errc::invalid_argument)
 				failed = 88;
 		}
-		if (!ca::sys::kill(*child, ca::sys::signals::kill) || !ca::sys::waitpid(*child))
+		stopper last{};
+		if (!r->post(last) || !thread->join())
 			failed = 89;
 		return failed != 0 ? failed : (server->cleanup() && r->cleanup() ? 0 : 90);
 	}

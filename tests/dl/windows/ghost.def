@@ -1,0 +1,9 @@
+LIBRARY ca_ghost.dll
+EXPORTS
+	base_value
+	base_thread_bump
+	base_thread_intact
+	base_counter DATA
+	base_seventh @77 NONAME
+	base_process = kernel32.GetCurrentProcessId
+	base_nowhere = ca_no_such_library.anything

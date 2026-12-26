@@ -6,6 +6,7 @@
 #include "3-system/error/last_error.hpp"
 #include "3-system/io/epoll_events.hpp"
 #include "3-system/io/impl/epoll_control.hpp"
+#include "3-system/io/impl/poll_set.hpp"
 #include "3-system/syscall/syscalls.hpp"
 
 #if ca_platform(linux)
@@ -60,6 +61,8 @@ static_assert(ca::sys::impl::epoll_op_modify == EPOLL_CTL_MOD);
 	if (::epoll_ctl(epfd, op, fd, reinterpret_cast<::epoll_event*>(event)) == -1) [[unlikely]]
 		return ca::failure{ca::sys::impl::libc_error()};
 	return ca::result<void>{};
+#elif ca_platform(windows)
+	return ca::sys::impl::poll_set_control(epfd, op, fd, event);
 #else
 	static_cast<void>(epfd);
 	static_cast<void>(op);

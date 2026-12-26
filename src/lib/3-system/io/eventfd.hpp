@@ -20,8 +20,8 @@ namespace ca {
 		/* @DOC A new event counter descriptor starting at initial: eventfd_write adds to it,
 		   eventfd_read takes it whole; it polls readable while nonzero, so one thread can wake
 		   another's poll or epoll. flags: 0, or the OPEN_VALUE of fs::cloexec and fs::nonblock;
-		   any other bit fails with errc::invalid_argument. Linux only: errc::not_supported
-		   elsewhere. The caller closes it with sys::close. */
+		   any other bit fails with errc::invalid_argument. Linux and Windows:
+		   errc::not_supported elsewhere. The caller closes it with sys::close. */
 		[[nodiscard]] auto eventfd(ca::u32 initial, int flags) noexcept -> ca::result<int>;
 
 	} // namespace sys

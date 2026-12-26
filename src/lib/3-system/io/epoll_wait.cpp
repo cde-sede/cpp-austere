@@ -7,6 +7,7 @@
 #include "3-system/error/errc.hpp"
 #include "3-system/error/last_error.hpp"
 #include "3-system/io/epoll_wait.hpp"
+#include "3-system/io/impl/poll_set.hpp"
 #include "3-system/syscall/syscalls.hpp"
 
 #if ca_platform(linux)
@@ -60,6 +61,8 @@ namespace {
 	if (ready == -1) [[unlikely]]
 		return ca::failure{ca::sys::impl::libc_error()};
 	return static_cast<ca::usz>(ready);
+#elif ca_platform(windows)
+	return ca::sys::impl::poll_set_wait(epfd, reported, timeout_ns);
 #else
 	static_cast<void>(epfd);
 	static_cast<void>(timeout_ns);

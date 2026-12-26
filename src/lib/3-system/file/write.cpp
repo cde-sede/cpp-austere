@@ -7,8 +7,10 @@
 #include "3-system/syscall/syscalls.hpp"
 
 #if ca_platform(windows)
+#	include "3-system/error/errc.hpp"
 #	include "3-system/error/impl/windows_error.hpp"
 #	include "3-system/file/impl/handle_of.hpp"
+#	include "3-system/file/impl/native_descriptor.hpp"
 
 #	include <windows.h>
 #else
@@ -20,6 +22,10 @@
 [[nodiscard]] auto ca::sys::write(const int fd, const ca::span<const ca::byte> bytes) noexcept -> ca::result<ca::usz> {
 
 #if ca_platform(windows)
+	if (ca::sys::impl::is_native(fd)) {
+		const auto* const operations = ca::sys::impl::operations_of(fd);
+		return operations != nullptr ? operations->_write(fd, bytes) : ca::result<ca::usz>{ca::failure{ca::errc::bad_descriptor}};
+	}
 	auto handle = ca::sys::impl::handle_of(fd);
 	if (!handle) [[unlikely]]
 		return handle.propagate();

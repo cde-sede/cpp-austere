@@ -57,7 +57,7 @@ namespace ca {
 					return _exited;
 				}
 
-				/* @DOC Exit code, 0..255, or nothing when killed by a signal. */
+				/* @DOC Exit code, 0..255 (any int on Windows), or nothing when killed by a signal. */
 				[[nodiscard]] constexpr auto exit_code(void) const noexcept -> ca::optional<int> {
 
 					if (!_exited)

@@ -13,6 +13,7 @@
 #ifndef ca_resources_process_basic_command_hpp
 #define ca_resources_process_basic_command_hpp
 
+#include "1-primitives/config/platform.hpp"
 #include "1-primitives/integers/byte.hpp"
 #include "1-primitives/integers/i32.hpp"
 #include "1-primitives/integers/usz.hpp"
@@ -309,9 +310,21 @@ namespace ca {
 					return added;
 				}
 
+				/* @DOC c as names compare it: Windows does not tell PATH from Path. */
+				[[nodiscard]] static constexpr auto _folded(const char c) noexcept -> char {
+					return ca_platform(windows) && c >= 'A' && c <= 'Z' ? static_cast<char>(c + ('a' - 'A')) : c;
+				}
+
 				/* @DOC Whether entry, "NAME=value" or "NAME" alone, is about variable name. */
 				[[nodiscard]] static auto _names(const ca::sv::str entry, const ca::sv::str name) noexcept -> bool {
-					return entry.starts_with(name) && (entry.size() == name.size() || entry[name.size()] == '=');
+
+					if (entry.size() < name.size() || (entry.size() > name.size() && entry[name.size()] != '='))
+						return false;
+					for (ca::usz i = 0U; i < name.size(); ++i) {
+						if (self::_folded(entry[i]) != self::_folded(name[i]))
+							return false;
+					}
+					return true;
 				}
 
 				[[nodiscard]] auto _change(const ca::sv::str name, string&& entry) noexcept -> ca::result<void> {

@@ -76,12 +76,12 @@ c++ -std=c++2c -nostdinc++ -fno-exceptions -fno-rtti -I src/lib prog.cpp -nostdl
 |---|---|---|
 | [1-primitives](1-primitives.md) | 396 | 220/220 |
 | [2-vocabulary](2-vocabulary.md) | 72 | 24/24 |
-| [3-system](3-system.md) | 303 | 7/7 |
+| [3-system](3-system.md) | 318 | 7/7 |
 | [4-lifecycle](4-lifecycle.md) | 50 | 72/72 |
 | [5-collections](5-collections.md) | 170 | 49/49 |
-| [6-resources](6-resources.md) | 88 | 11/11 |
+| [6-resources](6-resources.md) | 90 | 11/11 |
 | [7-services](7-services.md) | 30 | 0/0 |
-| [ca](ca.md) | 241 | 0/0 |
+| [ca](ca.md) | 242 | 0/0 |
 
 ## [1-primitives](1-primitives.md)
 
@@ -660,6 +660,8 @@ Layer 3: the boundary with the operating system.
 - [`file/write_all.hpp`](3-system.md#filewriteallhpp) - Writes all of bytes, looping over short writes.
 - [`file/impl/directory_stream.hpp`](3-system.md#fileimpldirectorystreamhpp) - On linux x86-64, without libc: the directory's descriptor and a buffer of raw entries (struct lin...
 - [`file/impl/handle_of.hpp`](3-system.md#fileimplhandleofhpp)
+- [`file/impl/native_descriptor.hpp`](3-system.md#fileimplnativedescriptorhpp) - Descriptors of Windows that are none of the C runtime's, which has room for 2048 and closes a soc...
+- [`file/impl/native_object.hpp`](3-system.md#fileimplnativeobjecthpp)
 - [`file/impl/status_of.hpp`](3-system.md#fileimplstatusofhpp)
 - [`file/impl/status_of_handle.hpp`](3-system.md#fileimplstatusofhandlehpp)
 - [`file/impl/temporary_name.hpp`](3-system.md#fileimpltemporarynamehpp)
@@ -695,9 +697,13 @@ Layer 3: the boundary with the operating system.
 - [`io/terminal_settings.hpp`](3-system.md#ioterminalsettingshpp) - A terminal's settings, struct termios without <termios.h>: the four flag words (sys::terminal_inp...
 - [`io/terminal_size.hpp`](3-system.md#ioterminalsizehpp) - Size of a terminal window, in character cells.
 - [`io/writev.hpp`](3-system.md#iowritevhpp) - Writes buffers in order, as one write; returns how many bytes.
+- [`io/impl/afd.hpp`](3-system.md#ioimplafdhpp) - Asks the driver under Winsock which sockets are ready, as Winsock's own select does: the only rea...
 - [`io/impl/apply_open_flags.hpp`](3-system.md#ioimplapplyopenflagshpp)
 - [`io/impl/bounded_buffers.hpp`](3-system.md#ioimplboundedbuffershpp)
 - [`io/impl/epoll_control.hpp`](3-system.md#ioimplepollcontrolhpp)
+- [`io/impl/event_counter.hpp`](3-system.md#ioimpleventcounterhpp)
+- [`io/impl/pipe_end.hpp`](3-system.md#ioimplpipeendhpp) - Pipes of Windows.
+- [`io/impl/poll_set.hpp`](3-system.md#ioimplpollsethpp) - What the epoll calls are on Windows: a completion port, and for each descriptor watched one block...
 - [`io/impl/terminal_layout.hpp`](3-system.md#ioimplterminallayouthpp)
 - [`machine/gethostname.hpp`](3-system.md#machinegethostnamehpp) - Writes the host name into buffer, NUL-terminated; returns its length.
 - [`machine/processor_count.hpp`](3-system.md#machineprocessorcounthpp) - Processors this process may run on now (its affinity mask, as nproc counts them on Linux; the onl...
@@ -752,6 +758,13 @@ Layer 3: the boundary with the operating system.
 - [`net/impl/sockaddr_ipv4.hpp`](3-system.md#netimplsockaddripv4hpp)
 - [`net/impl/sockaddr_unix.hpp`](3-system.md#netimplsockaddrunixhpp)
 - [`net/impl/socket_constants.hpp`](3-system.md#netimplsocketconstantshpp)
+- [`net/impl/winsock.hpp`](3-system.md#netimplwinsockhpp)
+- [`pe/exported.hpp`](3-system.md#peexportedhpp) - What a library exports under a name or an ordinal: its address in memory, or, with a non-empty _f...
+- [`pe/headers.hpp`](3-system.md#peheadershpp) - The processor an image is for (IMAGE_FILE_MACHINE_*).
+- [`pe/image.hpp`](3-system.md#peimagehpp) - ca::pe::image: a PE32+ image (a program or a DLL of 64-bit Windows) as it is mapped.
+- [`pe/section_header.hpp`](3-system.md#pesectionheaderhpp) - section_header::_flags (IMAGE_SCN_*).
+- [`pe/tables.hpp`](3-system.md#petableshpp) - What a library exports (IMAGE_EXPORT_DIRECTORY), as offsets from its base: its own name, the func...
+- [`pe/impl/native.hpp`](3-system.md#peimplnativehpp)
 - [`process/execve.hpp`](3-system.md#processexecvehpp) - Replaces the process image with program path, arguments argv and environment envp (both null-term...
 - [`process/execvp.hpp`](3-system.md#processexecvphpp) - execve with the current environment, looking file up in $PATH when it has no '/'.
 - [`process/exit.hpp`](3-system.md#processexithpp) - Ends the process with status after atexit handlers and stdio flushing.
@@ -801,6 +814,8 @@ Layer 3: the boundary with the operating system.
 - [`process/wait_status.hpp`](3-system.md#processwaitstatushpp) - How a child process ended: which child, and an exit code or the signal that killed it.
 - [`process/waitpid.hpp`](3-system.md#processwaitpidhpp) - Waits for child pid to end and reaps it.
 - [`process/write_no_signal.hpp`](3-system.md#processwritenosignalhpp) - sys::write, except that a pipe nobody reads any more is errc::broken_pipe and never a SIGPIPE, wh...
+- [`process/impl/child_pipe.hpp`](3-system.md#processimplchildpipehpp)
+- [`process/impl/child_table.hpp`](3-system.md#processimplchildtablehpp) - The children of this process on Windows, which keeps no such list: from their start until sys::wa...
 - [`process/impl/clone_onto.hpp`](3-system.md#processimplcloneontohpp)
 - [`process/impl/native_resource.hpp`](3-system.md#processimplnativeresourcehpp)
 - [`process/impl/native_signal_info.hpp`](3-system.md#processimplnativesignalinfohpp)
@@ -824,7 +839,7 @@ Layer 3: the boundary with the operating system.
 - [`syscall/vdso.hpp`](3-system.md#syscallvdsohpp) - Address of function name in the vDSO, the shared object the kernel maps into every process (clock...
 - [`syscall/impl/enter.hpp`](3-system.md#syscallimplenterhpp) - enter(number, args...) makes syscall number with exactly the arguments given, 0 to 6, and returns...
 - [`syscall/impl/read_own.hpp`](3-system.md#syscallimplreadownhpp)
-- [`syscall/table/linux_x86_64.hpp`](3-system.md#syscalltablelinuxx8664hpp) - Syscall numbers of linux x86_64 implemented by kernel 7.0.0-42-generic.
+- [`syscall/table/linux_x86_64.hpp`](3-system.md#syscalltablelinuxx8664hpp) - Syscall numbers of linux x86_64 implemented by kernel 7.0.0-44-generic.
 - [`text/format_float.hpp`](3-system.md#textformatfloathpp) - Writes value as printf's %\<conversion> would (conversion one of f F e E g G a A), with precision...
 - [`text/format_float_shortest.hpp`](3-system.md#textformatfloatshortesthpp) - Writes the fewest %g digits that read back as the same value: 0.1 is "0.1", not "0.10000000000000...
 - [`text/parse_integer.hpp`](3-system.md#textparseintegerhpp) - The integer text spells, the whole of it, in base (2 to 36; letters either case above 9): an opti...
@@ -1113,6 +1128,8 @@ Layer 6: objects backed by the operating system, and the services a program uses
 - [`dl/impl/foreign.hpp`](6-resources.md#dlimplforeignhpp)
 - [`dl/impl/loader.hpp`](6-resources.md#dlimplloaderhpp)
 - [`dl/impl/object.hpp`](6-resources.md#dlimplobjecthpp)
+- [`dl/impl/supplier.hpp`](6-resources.md#dlimplsupplierhpp)
+- [`dl/impl/thread_image.hpp`](6-resources.md#dlimplthreadimagehpp)
 - [`dl/impl/tls.hpp`](6-resources.md#dlimpltlshpp)
 - [`fs/descriptor.hpp`](6-resources.md#fsdescriptorhpp) - An owned POSIX file descriptor whose flags are typed options, combined at compile time: `descript...
 - [`io/async.hpp`](6-resources.md#ioasynchpp) - A coroutine that waits on a reactor, written as straight code: `co_await` in place of handlers an...
@@ -1381,6 +1398,7 @@ The include facade: what programs include.
 - [`output.hpp`](ca.md#outputhpp) - `#include "ca/output.hpp"`: 6-resources/process/output.hpp.
 - [`parallel.hpp`](ca.md#parallelhpp) - `#include "ca/parallel.hpp"`: 6-resources/parallel/.
 - [`path.hpp`](ca.md#pathhpp) - `#include "ca/path.hpp"`: 5-collections/fs/path.hpp.
+- [`pe.hpp`](ca.md#pehpp) - `#include "ca/pe.hpp"`: 3-system/pe/.
 - [`perspective.hpp`](ca.md#perspectivehpp) - `#include "ca/perspective.hpp"`: 5-collections/matrix/perspective.hpp.
 - [`point.hpp`](ca.md#pointhpp) - `#include "ca/point.hpp"`: 5-collections/matrix/point.hpp.
 - [`print.hpp`](ca.md#printhpp) - `#include "ca/print.hpp"`: 6-resources/print/.

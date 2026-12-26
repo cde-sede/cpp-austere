@@ -8,8 +8,7 @@ use.
 
 In a program started by libca_runtime the thread is a raw clone: one mapping holds a guard page, its
 stack, a control block and its own TLS area. In a program started by libc, libc owns the thread
-pointer, so the thread is a pthread. Both keep the same contract. On Windows make fails with
-`errc::not_supported`.
+pointer, so the thread is a pthread, on Windows a thread of the system. All keep the same contract.
 
 `sys::futex_wait(word, expected)` sleeps while a `ca::atomic<u32>` holds expected, until a
 `sys::futex_wake(word, count)`; `futex_wait_until(word, expected, deadline)` gives up with

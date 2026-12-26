@@ -42,14 +42,19 @@ The wrappers are deliberately thin: they own nothing, so a descriptor from `sys:
 
 ### Windows
 
-`make CXX=x86_64-w64-mingw32-g++` builds the library for Windows 8 and later; programs link `-lsynchronization`. Files, anonymous memory, futexes, thread keys, clocks and entropy go straight to the Windows API. What has no Windows version is not in the library, so a program using it does not link: sockets, processes, signals, terminals, pipes, directory listing, file mappings, the environment, local time, `ca::dl` and `io::reactor`.
+`make CXX=x86_64-w64-mingw32-g++` builds the library for Windows 8 and later; programs link `-lsynchronization -lws2_32`. Files, anonymous memory, futexes, threads, clocks, entropy, IPv4 sockets, pipes, epoll, child processes and the environment go straight to the Windows API. What has no Windows version is not in the library, so a program using it does not link: Unix sockets, fork, signal handlers and masks, terminals, directory listing, the current directory, file mappings, local time and the TLS provider.
 
 - Paths are UTF-8, at most 4095 UTF-16 units once converted; one that is not valid UTF-8 fails with `errc::invalid_argument`.
 - Bytes are never translated: no `\r\n`, no end-of-file character, on standard descriptors too.
 - `open` applies only the owner's write bit of mode (the read-only attribute) and `mkdir` ignores it; `file_status` makes up its permissions, and its user and group are 0.
 - Files are opened shared, deletion included. The options directory, nofollow, sync and nonblock are not `SUPPORTED`.
 - A mapping can be unmapped in parts, but its address range is reusable only once every part is. `mremap` shrinks in place and never grows.
-- `sys::thread`, `syscall::auxiliary` and backtraces are absent at run time: `errc::not_supported`, empty and empty.
+- Sockets, pipes, event counters, epoll sets and process descriptors are descriptors of ca, not of the C runtime: only ca's functions take them, 4096 at once besides the sockets. `sys::dup2` makes one of the C runtime out of a pipe end, and out of no other.
+- epoll is made here, on a completion port and the socket driver's own polling (AFD, as `wepoll` and `libuv` do): the events, edge, oneshot and hangups of Linux. A descriptor closed leaves its sets. A wait looks every 20 ms at what Windows announces no change of, pipes others made.
+- `reuse_port` is `errc::not_supported`: `SO_REUSEADDR` there lets another program take the port.
+- A child gets its arguments as one command line, quoted as the C runtime splits it. Batch files, which split it otherwise, are refused (`errc::not_supported`). `PATH` is searched, the current directory is not, and `.exe` may be left out. Of the process groups only a new one can be asked for. A signal sent to a child ends it, and shows in its status.
+- The names of environment variables ignore case.
+- `syscall::auxiliary` and backtraces are absent at run time: both empty.
 
 ### macOS
 
@@ -1871,6 +1876,130 @@ On linux x86-64, without libc: the directory's descriptor and a buffer of raw en
 
 The Windows handle behind fd, still owned by it; errc::bad_descriptor when fd is not open. Windows only.
 
+## `file/impl/native_descriptor.hpp`
+
+### namespace `impl`
+
+```c++
+namespace impl;
+```
+
+Descriptors of Windows that are none of the C runtime's, which has room for 2048 and closes a socket as if it were a file. NATIVE marks them, above any descriptor the runtime gives. A socket is its handle (a multiple of 4) divided by 4; any other (a pipe end, an event counter, a process, an epoll set) is OBJECT and a slot of the table of native_object.hpp.
+
+### struct `impl::descriptor_operations`
+
+```c++
+struct descriptor_operations final;
+```
+
+What sys::read, write, close and fcntl do on a native descriptor.
+
+### variable `impl::descriptor_operations::?`
+
+```c++
+auto (*_base)(int fd) noexcept -> ca::result<ca::u64>;
+```
+
+What the AFD driver knows the socket fd by, under any provider layered over it; null for objects.
+
+### variable `impl::socket_operations`
+
+```c++
+inline constinit ca::atomic<const ca::sys::impl::descriptor_operations*> socket_operations;
+```
+
+Set by whatever makes the first descriptor of each kind, so a program without sockets does not link Winsock through sys::read.
+
+### function `impl::operations_of`
+
+```c++
+[[nodiscard]] inline auto operations_of(const int fd) noexcept -> const ca::sys::impl::descriptor_operations*;
+```
+
+The operations of fd, a native descriptor; null when no such one was ever made.
+
+### variable `impl::changed`
+
+```c++
+inline constinit ca::atomic<auto (*)(int fd, ca::u32 events) noexcept -> void> changed;
+```
+
+Called when a read (events readable) or a write (writable) on fd would have had to wait, or bytes were written for fd to read: an epoll set that watches it with edge reports the next such event again. Null until one does.
+
+### variable `impl::closing`
+
+```c++
+inline constinit ca::atomic<auto (*)(int fd) noexcept -> void> closing;
+```
+
+Called before fd is closed: epoll sets stop watching it. Null until there is one.
+
+## `file/impl/native_object.hpp`
+
+### struct `impl::object_operations_table`
+
+```c++
+struct object_operations_table final;
+```
+
+What an object behind a descriptor does; a null one is errc::not_supported (_ready: an object nothing can watch).
+
+### variable `impl::object_operations_table::u32`
+
+```c++
+auto (*_ready)(ca::sys::impl::native_object& object, ca::u32 wanted) noexcept -> ca::u32;
+```
+
+The sys::epoll_events that hold now among wanted, error and hangup.
+
+### variable `impl::object_operations_table::?`
+
+```c++
+auto (*_waitable)(ca::sys::impl::native_object& object, ca::u32 wanted) noexcept -> void*;
+```
+
+A Windows handle set once any of wanted may hold, when _ready said none does; null when none ever will, unannounced() when only looking again tells.
+
+### variable `impl::object_operations_table::?`
+
+```c++
+auto (*_close)(ca::sys::impl::native_object& object) noexcept -> ca::result<void>;
+```
+
+Releases what the object holds, itself included.
+
+### function `impl::unannounced`
+
+```c++
+[[nodiscard]] inline auto unannounced(void) noexcept -> void*;
+```
+
+No handle: INVALID_HANDLE_VALUE.
+
+### struct `impl::native_object`
+
+```c++
+struct native_object;
+```
+
+First member of every object: its operations, and whether its calls wait.
+
+### function `impl::adopt_object`
+
+```c++
+[[nodiscard]] auto adopt_object(ca::sys::impl::native_object& object) noexcept -> ca::result<int>;
+```
+
+A descriptor for object, which it owns from then on. errc::too_many_files when the 4096 slots are taken; object stays the caller's then.
+
+### function `impl::object_of`
+
+```c++
+[[nodiscard]] auto object_of(int fd) noexcept -> ca::sys::impl::native_object*;
+```
+
+The object behind fd, null when there is none.
+
 ## `file/impl/status_of.hpp`
 
 ## `file/impl/status_of_handle.hpp`
@@ -2202,7 +2331,7 @@ An `io_buffer` has the layout of `struct iovec`, so an array of them goes to the
 
 ### epoll
 
-`poll` takes the whole set on every call; epoll keeps it in the kernel, so a wait costs what is ready, not what is watched. Each registration carries a 64-bit word (an index, a pointer) handed back with its reports. `epoll_events` holds the bits: `readable`, `writable`, `urgent`, `peer_closed`, the always-reported `error` and `hangup`, and the modes `edge` (report changes only: drain until `try_again`), `oneshot` (report once, then rearm with `epoll_modify`) and `exclusive`. An `epoll_event` has the kernel's layout, packed on x86-64, so `epoll_wait` fills an array in place; its timeout is in nanoseconds (epoll_pwait2, milliseconds rounded up on kernels without it). An `eventfd` counter makes waits wakeable: another thread `eventfd_write`s, the waiter's epoll reports it readable, `eventfd_read` resets it. `ca::io::reactor` (layer 6) is an event loop over both. Linux only: `errc::not_supported` elsewhere.
+`poll` takes the whole set on every call; epoll keeps it in the kernel, so a wait costs what is ready, not what is watched. Each registration carries a 64-bit word (an index, a pointer) handed back with its reports. `epoll_events` holds the bits: `readable`, `writable`, `urgent`, `peer_closed`, the always-reported `error` and `hangup`, and the modes `edge` (report changes only: drain until `try_again`), `oneshot` (report once, then rearm with `epoll_modify`) and `exclusive`. An `epoll_event` has the kernel's layout, packed on x86-64, so `epoll_wait` fills an array in place; its timeout is in nanoseconds (epoll_pwait2, milliseconds rounded up on kernels without it). An `eventfd` counter makes waits wakeable: another thread `eventfd_write`s, the waiter's epoll reports it readable, `eventfd_read` resets it. `ca::io::reactor` (layer 6) is an event loop over both. Linux and Windows, where a completion port does the kernel's part: `errc::not_supported` elsewhere.
 
 ```c++
 #include "ca/error.hpp"
@@ -2246,7 +2375,7 @@ auto main(void) -> int {
 [[nodiscard]] auto dup2(int fd, int target) noexcept -> ca::result<void>;
 ```
 
-Makes target a copy of fd, closing what target held; the copy is not close-on-exec.
+Makes target a copy of fd, closing what target held; the copy is not close-on-exec. On Windows fd is a file or a pipe end, whose copy waits even when fd does not; errc::not_supported for anything else.
 
 ## `io/enter_raw_mode.hpp`
 
@@ -2276,7 +2405,7 @@ Starts epoll descriptor epfd watching fd for events (sys::epoll_events), each re
 [[nodiscard]] auto epoll_create(int flags) noexcept -> ca::result<int>;
 ```
 
-A new epoll descriptor (epoll_create1), watching nothing yet. flags: 0 or the OPEN_VALUE of fs::cloexec; any other bit fails with errc::invalid_argument. Linux only: errc::not_supported elsewhere. The caller closes it with sys::close.
+A new epoll descriptor (epoll_create1), watching nothing yet. flags: 0 or the OPEN_VALUE of fs::cloexec; any other bit fails with errc::invalid_argument. Linux and Windows: errc::not_supported elsewhere. The caller closes it with sys::close.
 
 ## `io/epoll_event.hpp`
 
@@ -2356,7 +2485,7 @@ Waits until a descriptor epfd watches reports events, or timeout_ns passes (nega
 [[nodiscard]] auto eventfd(ca::u32 initial, int flags) noexcept -> ca::result<int>;
 ```
 
-A new event counter descriptor starting at initial: eventfd_write adds to it, eventfd_read takes it whole; it polls readable while nonzero, so one thread can wake another's poll or epoll. flags: 0, or the OPEN_VALUE of fs::cloexec and fs::nonblock; any other bit fails with errc::invalid_argument. Linux only: errc::not_supported elsewhere. The caller closes it with sys::close.
+A new event counter descriptor starting at initial: eventfd_write adds to it, eventfd_read takes it whole; it polls readable while nonzero, so one thread can wake another's poll or epoll. flags: 0, or the OPEN_VALUE of fs::cloexec and fs::nonblock; any other bit fails with errc::invalid_argument. Linux and Windows: errc::not_supported elsewhere. The caller closes it with sys::close.
 
 ## `io/eventfd_read.hpp`
 
@@ -2652,6 +2781,80 @@ Writes buffers in order, as one write; returns how many bytes. count is at most 
 
 `terminal_layout.hpp`: the friend of `terminal_settings` that knows struct termios. On Linux the settings already have the kernel's layout (checked field by field against `<asm/termbits.h>`), so `tcgetattr` and `tcsetattr` hand them to the TCGETS and TCSETS ioctls as they are, and the copies go unused. Elsewhere `to_native` and `from_native` copy to and from libc's `termios`, whose flag words are wider and whose speeds are separate fields, kept in the settings so a round trip leaves them unchanged.
 
+## `io/impl/afd.hpp`
+
+### namespace `impl`
+
+```c++
+namespace impl;
+```
+
+Asks the driver under Winsock which sockets are ready, as Winsock's own select does: the only readiness Windows reports to a completion port. Undocumented, unchanged since Windows Vista, and what libuv, mio and wepoll rest on.
+
+### struct `impl::afd_status`
+
+```c++
+struct afd_status final;
+```
+
+IO_STATUS_BLOCK: how a request ended, afd_pending until it has.
+
+### struct `impl::afd_request`
+
+```c++
+struct afd_request final;
+```
+
+The request, and once it completed the answer: _count sockets that are ready, with what they are ready for. _count sockets follow it in memory.
+
+### variable `impl::afd_local_close`
+
+```c++
+inline constexpr ca::u32 afd_local_close = 0x20U;
+```
+
+The bit of _events set when the socket was closed here.
+
+### function `impl::to_afd`
+
+```c++
+[[nodiscard]] auto to_afd(ca::u32 wanted) noexcept -> ca::u32;
+```
+
+The driver's bits for the sys::epoll_events wanted; errors always are.
+
+### function `impl::from_afd`
+
+```c++
+[[nodiscard]] auto from_afd(ca::u32 events) noexcept -> ca::u32;
+```
+
+The sys::epoll_events of the driver's bits.
+
+### function `impl::afd_open`
+
+```c++
+[[nodiscard]] auto afd_open(void) noexcept -> ca::result<void*>;
+```
+
+A handle requests are made through, closed with CloseHandle, which ends them.
+
+### function `impl::afd_poll`
+
+```c++
+[[nodiscard]] auto afd_poll(void* afd, void* event, bool posts, ca::sys::impl::afd_status& status, ca::sys::impl::afd_request& request, ca::usz size) noexcept -> bool;
+```
+
+Starts request, of size bytes, through afd; it, its sockets and status stay in place until it completed. Then event, when not null, is set, and status posted to the port afd belongs to, when posts. False when it could not start: nothing follows then.
+
+### function `impl::afd_cancel`
+
+```c++
+auto afd_cancel(void* afd, ca::sys::impl::afd_status& status) noexcept -> void;
+```
+
+Makes the request of status complete now, canceled unless it just did.
+
 ## `io/impl/apply_open_flags.hpp`
 
 ### function `impl::apply_open_flags`
@@ -2697,6 +2900,60 @@ EPOLL_CTL_ADD, EPOLL_CTL_DEL, EPOLL_CTL_MOD; checked against \<sys/epoll.h>.
 ```
 
 epoll_ctl(epfd, op, fd, event); event null for remove.
+
+## `io/impl/event_counter.hpp`
+
+### function `impl::open_event_counter`
+
+```c++
+[[nodiscard]] auto open_event_counter(ca::u32 initial, bool nonblocking) noexcept -> ca::result<int>;
+```
+
+What sys::eventfd gives on Windows: a counter and the events that follow it.
+
+## `io/impl/pipe_end.hpp`
+
+### namespace `impl`
+
+```c++
+namespace impl;
+```
+
+Pipes of Windows. An anonymous one can neither be waited for nor used without blocking, so these are named, under a name nobody else can open. An end of ours is overlapped: a read of no bytes, which completes when there is something to read, tells when it is readable; a nonblocking write goes on from a copy, and the end is writable again when it is done.
+
+### function `impl::open_pipe`
+
+```c++
+[[nodiscard]] auto open_pipe(bool overlapped_read, bool overlapped_write) noexcept -> ca::result<ca::sys::impl::pipe_handles>;
+```
+
+A new pipe, neither handle inheritable, each overlapped only when asked: a program given an end as a standard stream expects one that is not.
+
+### function `impl::adopt_pipe_end`
+
+```c++
+[[nodiscard]] auto adopt_pipe_end(void* handle, bool reads, bool nonblocking) noexcept -> ca::result<int>;
+```
+
+A descriptor owning handle, an overlapped end; handle is closed on failure.
+
+### function `impl::pipe_handle`
+
+```c++
+[[nodiscard]] auto pipe_handle(int fd) noexcept -> void*;
+```
+
+The handle of pipe end fd, still its own; null when fd is none.
+
+## `io/impl/poll_set.hpp`
+
+### namespace `impl`
+
+```c++
+namespace impl;
+```
+
+What the epoll calls are on Windows: a completion port, and for each descriptor watched one block with a request in flight. A socket's is made to the AFD driver; a pipe, an event counter or a process is waited for by the system's thread pool, which posts to the port. A descriptor reported is asked about again by the next wait: level triggering. With edge, not until a call on it failed with errc::try_again.
 
 ## `io/impl/terminal_layout.hpp`
 
@@ -3427,7 +3684,7 @@ The PAGE_* constant for sys::protection bits; write implies read. Windows only.
 
 ## `net/`
 
-IPv4 sockets, TCP streams and UDP datagrams, and Unix stream sockets, on raw syscalls on Linux x86-64 and libc elsewhere. Sockets are plain descriptors, closed with `sys::close`; `read`, `write_all`, `poll`, `epoll_*` and the layer 6 readers, writers and reactor work on them as on any descriptor.
+IPv4 sockets, TCP streams and UDP datagrams, and Unix stream sockets, on raw syscalls on Linux x86-64, Winsock on Windows (without the Unix ones) and libc elsewhere. Sockets are plain descriptors, closed with `sys::close`; `read`, `write_all`, `poll`, `epoll_*` and the layer 6 readers, writers and reactor work on them as on any descriptor.
 
 | Function | Does |
 |---|---|
@@ -3905,6 +4162,257 @@ inline constexpr int socket_level = 1;
 
 SOL_SOCKET and the SO_* options ca sets or reads.
 
+## `net/impl/winsock.hpp`
+
+### function `impl::socket_of`
+
+```c++
+[[nodiscard]] constexpr auto socket_of(const int fd) noexcept -> ca::u64;
+```
+
+The SOCKET behind fd, one of ca's: `is_socket(fd)`.
+
+## `pe/`
+
+The PE32+ format, in `ca::pe`: the structures and constants of programs and DLLs of 64-bit Windows without `<windows.h>`, and a view that reads a mapped one safely. The base of `ca::dl::library` on Windows; it reads memory only, so it works on every system.
+
+The structures have the layout of their `<winnt.h>` counterparts, checked when the library builds for Windows (`layout.cpp`):
+
+| ca::pe | winnt.h | Constants |
+|---|---|---|
+| `headers` | `IMAGE_NT_HEADERS64` | `machines`, `image_flags`, `directories` |
+| `directory` | `IMAGE_DATA_DIRECTORY` | |
+| `section_header` | `IMAGE_SECTION_HEADER` | `section_flags` |
+| `export_table` | `IMAGE_EXPORT_DIRECTORY` | |
+| `import_table` | `IMAGE_IMPORT_DESCRIPTOR` | |
+| `thread_table` | `IMAGE_TLS_DIRECTORY64` | |
+| `relocation_block` | `IMAGE_BASE_RELOCATION` | |
+
+`pe::image::at(bytes)` views an image laid out as it runs, each section at its offset from the base (not a file as it lies on disk). `sections()`, `imports()`, `thread_locals()`, `directory(index)`, `string(offset)` and `find(name)` or `find(ordinal)` stay inside the bytes, so a malformed image gives empty results. An export may stand for one of another library: `exported::_forwarder` then names it.
+
+## `pe/exported.hpp`
+
+### struct `exported`
+
+```c++
+struct exported final;
+```
+
+What a library exports under a name or an ordinal: its address in memory, or, with a non-empty _forwarder, the export of another library it stands for: `library.name` or `library.#ordinal`, the library without its .dll.
+
+## `pe/headers.hpp`
+
+### namespace `machines`
+
+```c++
+namespace machines;
+```
+
+The processor an image is for (IMAGE_FILE_MACHINE_*).
+
+### namespace `image_flags`
+
+```c++
+namespace image_flags;
+```
+
+headers::_flags (IMAGE_FILE_*).
+
+### namespace `directories`
+
+```c++
+namespace directories;
+```
+
+Indices of the data directories (IMAGE_DIRECTORY_ENTRY_*).
+
+### struct `directory`
+
+```c++
+struct directory final;
+```
+
+Where a table is (IMAGE_DATA_DIRECTORY): its offset from the image's base and its size, both 0 without one.
+
+### struct `headers`
+
+```c++
+struct headers final;
+```
+
+The headers of a 64-bit image (IMAGE_NT_HEADERS64): the signature, the COFF header and the PE32+ optional header.
+
+## `pe/image.hpp`
+
+ca::pe::image: a PE32+ image (a program or a DLL of 64-bit Windows) as it is mapped.
+
+### class `image`
+
+```c++
+class image final;
+```
+
+A PE32+ image mapped as its headers ask: each section at its offset from the base. Everything read stays inside the bytes given, so a malformed image gives empty results. Owns nothing; the mapping must outlive it.
+
+### function `image::image`
+
+```c++
+constexpr image(void) noexcept
+: _bytes{}, _headers{&ca::pe::impl::no_headers};
+```
+
+No sections, nothing exported: every lookup finds nothing.
+
+### function `image::at`
+
+```c++
+[[nodiscard]] static auto at(ca::span<const ca::byte> bytes) noexcept -> ca::optional<self>;
+```
+
+The image mapped at bytes; none when they do not start with the headers of a PE32+ one.
+
+### function `image::bytes`
+
+```c++
+[[nodiscard]] constexpr auto bytes(void) const noexcept -> ca::span<const ca::byte>;
+```
+
+The mapping it reads.
+
+### function `image::headers`
+
+```c++
+[[nodiscard]] constexpr auto headers(void) const noexcept -> const ca::pe::headers&;
+```
+
+Its headers, all zeros for an empty image.
+
+### function `image::directory`
+
+```c++
+[[nodiscard]] auto directory(ca::u32 index) const noexcept -> ca::span<const ca::byte>;
+```
+
+The table a data directory gives (pe::directories); empty without one, or when it does not lie in the image.
+
+### function `image::name`
+
+```c++
+[[nodiscard]] auto name(void) const noexcept -> ca::sv::str;
+```
+
+The name a library gives itself in its export table; empty without one.
+
+### function `image::imports`
+
+```c++
+[[nodiscard]] auto imports(void) const noexcept -> ca::borrowed_slice<const ca::pe::import_table>;
+```
+
+Its imports, a table for each library.
+
+### function `image::thread_locals`
+
+```c++
+[[nodiscard]] auto thread_locals(void) const noexcept -> ca::optional<const ca::pe::thread_table&>;
+```
+
+Its thread-local storage, whose addresses are those its base relocations left.
+
+### function `image::at_offset`
+
+```c++
+[[nodiscard]] auto at_offset(ca::u64 offset, ca::u64 size, ca::u64 align = 1U) const noexcept -> const ca::byte*;
+```
+
+The size bytes at offset from the base, or null when they are not all inside or not aligned to align.
+
+### function `image::string`
+
+```c++
+[[nodiscard]] auto string(ca::u64 offset) const noexcept -> ca::sv::str;
+```
+
+The NUL-terminated string at offset, without its NUL; empty when it runs out of the image.
+
+### function `image::words`
+
+```c++
+[[nodiscard]] auto words(ca::u64 offset) const noexcept -> ca::borrowed_slice<const ca::u64>;
+```
+
+The entries before the 0 that ends the list at offset: the names or the slots of an import_table.
+
+### function `image::find`
+
+```c++
+[[nodiscard]] auto find(ca::sv::str name) const noexcept -> ca::optional<ca::pe::exported>;
+```
+
+What it exports under name.
+
+### function `image::find`
+
+```c++
+[[nodiscard]] auto find(ca::u32 ordinal) const noexcept -> ca::optional<ca::pe::exported>;
+```
+
+What it exports under ordinal.
+
+## `pe/section_header.hpp`
+
+### namespace `section_flags`
+
+```c++
+namespace section_flags;
+```
+
+section_header::_flags (IMAGE_SCN_*).
+
+### struct `section_header`
+
+```c++
+struct section_header final;
+```
+
+A section of an image (IMAGE_SECTION_HEADER): _offset and _memory_size say where it is mapped, _file_offset and _file_size where its bytes come from.
+
+## `pe/tables.hpp`
+
+### struct `export_table`
+
+```c++
+struct export_table final;
+```
+
+What a library exports (IMAGE_EXPORT_DIRECTORY), as offsets from its base: its own name, the functions by ordinal, and the sorted names with the function of each.
+
+### struct `import_table`
+
+```c++
+struct import_table final;
+```
+
+What an image imports from one library (IMAGE_IMPORT_DESCRIPTOR): the library's name, the list of what is wanted (offsets of names, or ordinals under BY_ORDINAL, up to a 0) and the slots their addresses go to. _wanted is 0 when the slots hold the list.
+
+### struct `thread_table`
+
+```c++
+struct thread_table final;
+```
+
+The thread-local storage of an image (IMAGE_TLS_DIRECTORY64), in addresses rather than offsets: the bytes a thread's block starts with, the variable that receives the index the block is found by, and the functions called when a thread starts and ends, up to a null one.
+
+### struct `relocation_block`
+
+```c++
+struct relocation_block final;
+```
+
+The start of a run of base relocations (IMAGE_BASE_RELOCATION): 16-bit entries follow up to _size bytes, block included, each a type in its 4 high bits and an offset from _offset.
+
+## `pe/impl/native.hpp`
+
 ## `process/`
 
 Processes and signals: starting programs, waiting for them, identities, resource limits and usage, and signal handling.
@@ -4211,7 +4719,7 @@ How sigprocmask changes the blocked signals: adds the set, removes it, or become
 [[nodiscard]] auto pidfd_open(ca::i32 pid) noexcept -> ca::result<int>;
 ```
 
-A new descriptor for process pid, close-on-exec, the caller's to close: it is readable (poll, epoll) once the process has ended, reaped or not, and names that process only, even once its id is used again. Open it on a child not yet reaped, whose id cannot be anyone else's. errc::no_process when there is none; errc::not_supported off Linux, errc::not_implemented before Linux 5.3.
+A new descriptor for process pid, close-on-exec, the caller's to close: it is readable (poll, epoll) once the process has ended, reaped or not, and names that process only, even once its id is used again. Open it on a child not yet reaped, whose id cannot be anyone else's. errc::no_process when there is none; errc::not_supported off Linux and Windows, errc::not_implemented before Linux 5.3.
 
 ## `process/pidfd_send_signal.hpp`
 
@@ -4221,7 +4729,7 @@ A new descriptor for process pid, close-on-exec, the caller's to close: it is re
 [[nodiscard]] auto pidfd_send_signal(int pidfd, int signal) noexcept -> ca::result<void>;
 ```
 
-Sends signal (see sys::signals) to the process of pidfd, never to another one that got its id since: errc::no_process once it is reaped. Signal 0 only checks that it exists. errc::not_supported off Linux.
+Sends signal (see sys::signals) to the process of pidfd, never to another one that got its id since: errc::no_process once it is reaped. Signal 0 only checks that it exists. errc::not_supported off Linux and Windows.
 
 ## `process/posix_spawn.hpp`
 
@@ -4752,7 +5260,7 @@ Whether the child exited (rather than being killed by a signal).
 [[nodiscard]] constexpr auto exit_code(void) const noexcept -> ca::optional<int>;
 ```
 
-Exit code, 0..255, or nothing when killed by a signal.
+Exit code, 0..255 (any int on Windows), or nothing when killed by a signal.
 
 ### function `wait_status::signal`
 
@@ -4798,6 +5306,34 @@ Conversions between ca's portable process types and the platform's, declared wit
 - `to_native(set, native)`, `from_native(native)`: a `sys::signal_set` to and from `sigset_t`, signals 1 to 64.
 - `wait_status_of(child, raw)`: the int status word of `waitpid` decoded into a `sys::wait_status` of child (exit code or terminating signal), with the platform's `WIFEXITED` family.
 - `start_child(...)`: what `posix_spawn` and `posix_spawnp` share. A `spawn_options` that sets nothing passes no `posix_spawnattr_t`; otherwise one is made, filled and destroyed around the call. Without libc, libca_runtime's `posix_spawnattr_*` keep a `spawn_attributes` in that storage (flags and group) for `spawn_process`, whose child calls setpgid before the file actions, as glibc's does.
+
+## `process/impl/child_pipe.hpp`
+
+### function `impl::child_pipe`
+
+```c++
+[[nodiscard]] auto child_pipe(bool is_input) noexcept -> ca::result<ca::sys::pipe_ends>;
+```
+
+A close-on-exec pipe whose read end (is_input) or write end becomes a standard stream of a child. sys::pipe, except on Windows, where a handle is made for calls that wait or for calls that do not, and a program expects the former.
+
+## `process/impl/child_table.hpp`
+
+### namespace `impl`
+
+```c++
+namespace impl;
+```
+
+The children of this process on Windows, which keeps no such list: from their start until sys::waitpid takes their status. The handle held keeps the id from naming another process.
+
+### function `impl::add_child`
+
+```c++
+[[nodiscard]] auto add_child(ca::i32 id, void* process) noexcept -> ca::result<void>;
+```
+
+Takes process, a handle to child id; the caller's still on failure.
 
 ## `process/impl/clone_onto.hpp`
 
@@ -5530,7 +6066,7 @@ static_assert(!ca::syscall::has_table || ca::syscall::number::write == 1);
 namespace number;
 ```
 
-Syscall numbers of linux x86_64 implemented by kernel 7.0.0-42-generic.
+Syscall numbers of linux x86_64 implemented by kernel 7.0.0-44-generic.
 
 ### function `read`
 
@@ -8616,7 +9152,7 @@ Threads, futexes, yield, and per-thread slots with an exit callback.
 
 `sys::thread::make(entry, argument)` starts a thread. When entry returns the thread runs its `thread_local` destructors and key destructors, then leaves. `join()` waits for that and frees its stack; `cleanup()` does the same and also accepts a thread already joined. Results travel through argument: `ca::thread<R>` (layer 6) carries them, errors and traps included, and is what programs use.
 
-In a program started by libca_runtime the thread is a raw clone: one mapping holds a guard page, its stack, a control block and its own TLS area. In a program started by libc, libc owns the thread pointer, so the thread is a pthread. Both keep the same contract. On Windows make fails with `errc::not_supported`.
+In a program started by libca_runtime the thread is a raw clone: one mapping holds a guard page, its stack, a control block and its own TLS area. In a program started by libc, libc owns the thread pointer, so the thread is a pthread, on Windows a thread of the system. All keep the same contract.
 
 `sys::futex_wait(word, expected)` sleeps while a `ca::atomic<u32>` holds expected, until a `sys::futex_wake(word, count)`; `futex_wait_until(word, expected, deadline)` gives up with `errc::timed_out` at a monotonic deadline. Either may return early, so callers loop on the word. Words are process-private. On macOS they go through libSystem's `__ulock_wait`. The primitives built on them are in `sync/`. `sys::yield()` gives the CPU to another runnable thread.
 
@@ -8719,7 +9255,7 @@ The same on a word held elsewhere (an ABI's guard, a structure shared with C).
 class thread final;
 ```
 
-A thread: it runs entry(argument), then its thread_local destructors and key destructors; join() waits for all of it. In a program started by libca_runtime it is a raw clone, without libc: one mapping holds a guard page, its stack, a control block and its TLS area, and the kernel clears the control block's word when the thread leaves. In a program started by libc, which owns the thread pointer, it is a pthread, with a small control block from sys::mallocarray. Not on Windows, where make fails with errc::not_supported. Move-only; the thread stays put.
+A thread: it runs entry(argument), then its thread_local destructors and key destructors; join() waits for all of it. In a program started by libca_runtime it is a raw clone, without libc: one mapping holds a guard page, its stack, a control block and its TLS area, and the kernel clears the control block's word when the thread leaves. In a program started by libc, which owns the thread pointer, it is a pthread, and on Windows a thread of the system, with a small control block from sys::mallocarray. Move-only; the thread stays put.
 
 ### variable `thread::DEFAULT_STACK_SIZE`
 
@@ -8752,7 +9288,7 @@ Not live: what moving, join() and cleanup() leave. make() starts one.
 [[nodiscard]] static auto make(void (*entry)(void*), void* argument, ca::usz stack_size = DEFAULT_STACK_SIZE) noexcept -> ca::result<self>;
 ```
 
-Starts entry(argument) in a new thread, which inherits the signal mask, with stack_size bytes of stack (rounded up to pages) above a guard page. errc::invalid_argument for a size below MINIMUM_STACK_SIZE or beyond the address space, errc::not_supported as above, the mmap, mprotect, clone, allocation or pthread_create error.
+Starts entry(argument) in a new thread, which inherits the signal mask, with stack_size bytes of stack (rounded up to pages) above a guard page. errc::invalid_argument for a size below MINIMUM_STACK_SIZE or beyond the address space, the mmap, mprotect, clone, allocation, pthread_create or CreateThread error.
 
 ### function `thread::operator=`
 

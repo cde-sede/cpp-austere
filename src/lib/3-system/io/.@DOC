@@ -99,7 +99,8 @@ only: drain until `try_again`), `oneshot` (report once, then rearm with `epoll_m
 array in place; its timeout is in nanoseconds (epoll_pwait2, milliseconds rounded up on kernels
 without it). An `eventfd` counter makes waits wakeable: another thread `eventfd_write`s, the
 waiter's epoll reports it readable, `eventfd_read` resets it. `ca::io::reactor` (layer 6) is an
-event loop over both. Linux only: `errc::not_supported` elsewhere.
+event loop over both. Linux and Windows, where a completion port does the kernel's part:
+`errc::not_supported` elsewhere.
 
 ```c++
 #include "ca/error.hpp"

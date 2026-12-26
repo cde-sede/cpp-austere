@@ -17,6 +17,8 @@ static auto translated(const DWORD code) noexcept -> ca::error {
 		case ERROR_BAD_PATHNAME:
 		case ERROR_BAD_NETPATH:
 		case ERROR_BAD_NET_NAME:
+		case ERROR_MOD_NOT_FOUND:
+		case ERROR_PROC_NOT_FOUND:
 			return ca::errc::no_entry;
 		case ERROR_ACCESS_DENIED:
 		case ERROR_WRITE_PROTECT:
@@ -47,6 +49,9 @@ static auto translated(const DWORD code) noexcept -> ca::error {
 		case ERROR_INVALID_ADDRESS:
 		case ERROR_NEGATIVE_SEEK:
 		case ERROR_NO_UNICODE_TRANSLATION:
+		case ERROR_BAD_EXE_FORMAT:
+		case ERROR_EXE_MACHINE_TYPE_MISMATCH:
+		case ERROR_FILE_INVALID:
 			return ca::errc::invalid_argument;
 		case ERROR_FILENAME_EXCED_RANGE:
 		case ERROR_INSUFFICIENT_BUFFER:
@@ -58,6 +63,7 @@ static auto translated(const DWORD code) noexcept -> ca::error {
 			return ca::errc::no_space;
 		case ERROR_BROKEN_PIPE:
 		case ERROR_NO_DATA:
+		case ERROR_PIPE_NOT_CONNECTED:
 			return ca::errc::broken_pipe;
 		case ERROR_NOT_SUPPORTED:
 		case ERROR_INVALID_FUNCTION:

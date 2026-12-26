@@ -8,7 +8,6 @@
 #include "2-vocabulary/optional.hpp"
 #include "2-vocabulary/result.hpp"
 #include "2-vocabulary/sv/str.hpp"
-#include "3-system/elf/image.hpp"
 #include "5-collections/trace/report.hpp"
 #include "6-resources/dl/host_symbol.hpp"
 #include "6-resources/dl/impl/loader.hpp"
@@ -40,7 +39,8 @@ namespace ca {
 		   gives (RTLD_NOW | RTLD_LOCAL): mapped, every relocation applied, initializers run.
 		   Loading what is already loaded (same file, or a name matching a DT_SONAME) shares
 		   it; the last cleanup() of a shared object runs its finalizers and unmaps it. ELF64
-		   x86-64 shared objects on Linux, thread-local storage in the dynamic models. */
+		   x86-64 shared objects on Linux, thread-local storage in the dynamic models; PE32+
+		   x86-64 DLLs on Windows, where initializers and finalizers are DllMain. */
 		class library final {
 
 
@@ -88,7 +88,11 @@ namespace ca {
 				   it needs, breadth first; an undefined weak symbol is 0. A thread-local
 				   variable only the program defines is refused (errc::not_supported).
 				   The report names the symbol or file that failed. Initializers and
-				   finalizers must not load or release libraries. */
+				   finalizers must not load or release libraries. On Windows a file name is
+				   searched for next to the program, then in PATH, and an import resolves to host
+				   first, then to the DLL it names, then, when there is no such DLL, to what the
+				   program exports; a DllMain that refuses is errc::canceled, and a library of
+				   the system errc::not_supported (dl::foreign_library loads it). */
 				[[nodiscard]] static auto make(const ca::sv::str name, const ca::borrowed_slice<const ca::dl::host_symbol> host = {}) noexcept -> ca::result<self, ca::report<>> {
 
 					auto loaded = ca::dl::impl::load(name, host);
@@ -130,15 +134,16 @@ namespace ca {
 					return _object != nullptr ? _object->_path.view() : ca::sv::str{};
 				}
 
-				/* @DOC Its DT_SONAME; empty without one or when not open. */
+				/* @DOC Its DT_SONAME, or the name in its export table on Windows; empty without one or
+				   when not open. */
 				[[nodiscard]] auto soname(void) const noexcept -> ca::sv::str {
 					return _object != nullptr ? _object->soname() : ca::sv::str{};
 				}
 
 				/* @DOC The mapped image, for its segments and dynamic section; empty when not
 				   open. */
-				[[nodiscard]] auto image(void) const noexcept -> ca::elf::image {
-					return _object != nullptr ? _object->_image : ca::elf::image{};
+				[[nodiscard]] auto image(void) const noexcept -> ca::dl::impl::image_type {
+					return _object != nullptr ? _object->_image : ca::dl::impl::image_type{};
 				}
 
 

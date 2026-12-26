@@ -130,7 +130,7 @@ namespace ca {
 				/* @DOC A descriptor that is readable once the child has ended (poll, epoll, any
 				   ca::io::watcher), then stays so: call wait(), which does not block then. It stays
 				   ours, valid until cleanup(): never read it, unwatch it first. The sys::pidfd_open
-				   error when there is none, errc::not_supported off Linux. */
+				   error when there is none, errc::not_supported off Linux and Windows. */
 				[[nodiscard]] auto exit_descriptor(void) noexcept -> ca::result<int>;
 
 				/* @DOC Closes in(), so that a child reading to the end of its input gets there, then

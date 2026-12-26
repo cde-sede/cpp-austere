@@ -39,7 +39,7 @@ namespace ca {
 			inline constexpr int EXCLUSIVE = 0x400;
 			inline constexpr int TRUNCATE  = 0x200;
 			inline constexpr int APPEND    = 0x8;
-			inline constexpr int NONBLOCK  = 0;
+			inline constexpr int NONBLOCK  = 0x100000;
 			inline constexpr int SYNC      = 0;
 			inline constexpr int CLOEXEC   = 0x80;
 			inline constexpr int DIRECTORY = 0;

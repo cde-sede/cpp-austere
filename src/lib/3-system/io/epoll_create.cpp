@@ -5,6 +5,7 @@
 #include "3-system/error/last_error.hpp"
 #include "3-system/fs/options.hpp"
 #include "3-system/io/epoll_create.hpp"
+#include "3-system/io/impl/poll_set.hpp"
 #include "3-system/syscall/syscalls.hpp"
 
 #if ca_platform(linux)
@@ -28,6 +29,8 @@ static_assert(EPOLL_CLOEXEC == O_CLOEXEC);
 	if (fd == -1) [[unlikely]]
 		return ca::failure{ca::sys::impl::libc_error()};
 	return fd;
+#elif ca_platform(windows)
+	return ca::sys::impl::poll_set_create();
 #else
 	return ca::failure{ca::errc::not_supported};
 #endif

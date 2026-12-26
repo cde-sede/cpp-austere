@@ -1,6 +1,7 @@
 #ifndef ca_resources_dl_impl_foreign_hpp
 #define ca_resources_dl_impl_foreign_hpp
 
+#include "1-primitives/config/platform.hpp"
 #include "1-primitives/integers/u64.hpp"
 #include "2-vocabulary/optional.hpp"
 #include "2-vocabulary/result.hpp"
@@ -25,9 +26,9 @@ namespace ca {
 
 			/* @DOC Whether foreign code runs as it is, with no thread pointer to switch: in a
 			   program libc started, where the host's loader and its libc are the process's
-			   own. */
+			   own; always on Windows. */
 			[[nodiscard]] inline auto foreign_direct(void) noexcept -> bool {
-				return ca::syscall::impl::auxiliary_vector == nullptr;
+				return ca_platform(windows) || ca::syscall::impl::auxiliary_vector == nullptr;
 			}
 
 			/* @DOC dlopen(name, RTLD_NOW, plus RTLD_GLOBAL when global) by the host's loader,

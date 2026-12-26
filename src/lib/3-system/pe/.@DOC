@@ -1,0 +1,21 @@
+The PE32+ format, in `ca::pe`: the structures and constants of programs and DLLs of 64-bit Windows
+without `<windows.h>`, and a view that reads a mapped one safely. The base of `ca::dl::library` on
+Windows; it reads memory only, so it works on every system.
+
+The structures have the layout of their `<winnt.h>` counterparts, checked when the library builds for
+Windows (`layout.cpp`):
+
+| ca::pe | winnt.h | Constants |
+|---|---|---|
+| `headers` | `IMAGE_NT_HEADERS64` | `machines`, `image_flags`, `directories` |
+| `directory` | `IMAGE_DATA_DIRECTORY` | |
+| `section_header` | `IMAGE_SECTION_HEADER` | `section_flags` |
+| `export_table` | `IMAGE_EXPORT_DIRECTORY` | |
+| `import_table` | `IMAGE_IMPORT_DESCRIPTOR` | |
+| `thread_table` | `IMAGE_TLS_DIRECTORY64` | |
+| `relocation_block` | `IMAGE_BASE_RELOCATION` | |
+
+`pe::image::at(bytes)` views an image laid out as it runs, each section at its offset from the base
+(not a file as it lies on disk). `sections()`, `imports()`, `thread_locals()`, `directory(index)`,
+`string(offset)` and `find(name)` or `find(ordinal)` stay inside the bytes, so a malformed image gives
+empty results. An export may stand for one of another library: `exported::_forwarder` then names it.

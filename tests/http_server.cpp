@@ -3,6 +3,7 @@
 // ca::http::server over loopback, clients and server on one thread: whole and streamed responses,
 // bodies held back, answers found later by id, failures, pipelining, every timeout, a full table
 // of connections, peers that leave, drain and cleanup; make_simple.
+#include "1-primitives/config/platform.hpp"
 #include "1-primitives/integers/byte.hpp"
 #include "1-primitives/integers/i64.hpp"
 #include "1-primitives/integers/u32.hpp"
@@ -320,6 +321,8 @@ namespace {
 
 		state s{};
 		auto first = server_type::make(r, ca::sys::ipv4_endpoint::loopback(0U), &s, {.reuse_port = true});
+		if (ca_platform(windows))
+			return !first && first.error() == ca::errc::not_supported ? 0 : 66;
 		if (!first || !first->start())
 			return 61;
 		auto endpoint = first->endpoint();

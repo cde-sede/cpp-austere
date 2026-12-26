@@ -13,6 +13,7 @@ static_assert(ca::fs::exclusive_t::OPEN_VALUE == _O_EXCL);
 static_assert(ca::fs::truncate_t::OPEN_VALUE == _O_TRUNC);
 static_assert(ca::fs::append_t::OPEN_VALUE == _O_APPEND);
 static_assert(ca::fs::cloexec_t::OPEN_VALUE == _O_NOINHERIT);
+static_assert((ca::fs::nonblock_t::OPEN_VALUE & (_O_NOINHERIT | _O_APPEND | _O_CREAT | _O_TRUNC | _O_EXCL | _O_TEXT | _O_BINARY | _O_WTEXT | _O_RANDOM | _O_SEQUENTIAL | _O_TEMPORARY | _O_SHORT_LIVED)) == 0);
 #else
 static_assert(ca::fs::descriptor_flags::GET == F_GETFD);
 static_assert(ca::fs::descriptor_flags::SET == F_SETFD);

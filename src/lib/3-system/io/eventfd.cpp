@@ -3,10 +3,13 @@
 #include "2-vocabulary/failure.hpp"
 #include "3-system/error/errc.hpp"
 #include "3-system/error/last_error.hpp"
+#include "3-system/file/read.hpp"
+#include "3-system/file/write.hpp"
 #include "3-system/fs/options.hpp"
 #include "3-system/io/eventfd.hpp"
 #include "3-system/io/eventfd_read.hpp"
 #include "3-system/io/eventfd_write.hpp"
+#include "3-system/io/impl/event_counter.hpp"
 #include "3-system/syscall/restarting.hpp"
 #include "3-system/syscall/syscalls.hpp"
 
@@ -33,6 +36,8 @@ static_assert(EFD_NONBLOCK == O_NONBLOCK && EFD_CLOEXEC == O_CLOEXEC);
 	if (fd == -1) [[unlikely]]
 		return ca::failure{ca::sys::impl::libc_error()};
 	return fd;
+#elif ca_platform(windows)
+	return ca::sys::impl::open_event_counter(initial, (flags & ca::fs::impl::NONBLOCK) != 0);
 #else
 	static_cast<void>(initial);
 	return ca::failure{ca::errc::not_supported};
@@ -56,6 +61,8 @@ static_assert(EFD_NONBLOCK == O_NONBLOCK && EFD_CLOEXEC == O_CLOEXEC);
 	if (done == -1) [[unlikely]]
 		return ca::failure{ca::sys::impl::libc_error()};
 	return ca::result<void>{};
+#elif ca_platform(windows)
+	return ca::sys::write(fd, ca::span<const ca::byte>{reinterpret_cast<const ca::byte*>(&value), sizeof(value)}).transform([](ca::usz) {});
 #else
 	static_cast<void>(fd);
 	static_cast<void>(value);
@@ -82,6 +89,12 @@ static_assert(EFD_NONBLOCK == O_NONBLOCK && EFD_CLOEXEC == O_CLOEXEC);
 	while (done == -1 && errno == EINTR);
 	if (done == -1) [[unlikely]]
 		return ca::failure{ca::sys::impl::libc_error()};
+	return value;
+#elif ca_platform(windows)
+	ca::u64 value{0U};
+	const auto done = ca::sys::read(fd, ca::span<ca::byte>{reinterpret_cast<ca::byte*>(&value), sizeof(value)});
+	if (!done) [[unlikely]]
+		return done.propagate();
 	return value;
 #else
 	static_cast<void>(fd);

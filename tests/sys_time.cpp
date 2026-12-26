@@ -12,5 +12,9 @@ auto main(void) -> int {
 		return 2;
 	if (ca::sys::now(ca::sys::clock::realtime) < 1700000000LL * 1000000000LL)
 		return 3;
-	return ca::sys::now(ca::sys::clock::process_cpu) > 0 ? 0 : 4;
+	while (ca::sys::now(ca::sys::clock::process_cpu) == 0) {
+		if (ca::sys::now(ca::sys::clock::monotonic) - start > 5000000000LL)
+			return 4;
+	}
+	return ca::sys::now(ca::sys::clock::process_cpu) > 0 ? 0 : 5;
 }

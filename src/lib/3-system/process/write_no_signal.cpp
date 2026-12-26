@@ -12,6 +12,13 @@
 
 #include <signal.h>
 
+#if ca_platform(windows)
+
+[[nodiscard]] auto ca::sys::write_no_signal(const int fd, const ca::span<const ca::byte> bytes) noexcept -> ca::result<ca::usz> {
+	return ca::sys::write(fd, bytes);
+}
+
+#else
 
 static auto is_pending(void) noexcept -> bool {
 
@@ -60,3 +67,5 @@ static auto take(const ca::sys::signal_set& set) noexcept -> void {
 	}
 	return written;
 }
+
+#endif
