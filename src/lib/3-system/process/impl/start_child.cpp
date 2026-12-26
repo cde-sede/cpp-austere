@@ -19,9 +19,24 @@ static_assert(sizeof(ca::sys::impl::spawn_attributes) <= sizeof(::posix_spawnatt
 static_assert(alignof(ca::sys::impl::spawn_attributes) <= alignof(::posix_spawnattr_t));
 #endif
 
+/* Whether posix_spawnp is to look path up. Not on macOS when it has a '/': posix_spawnp then checks
+   it from the directory of the parent, and with add_chdir fails although the child runs. */
+[[nodiscard]] static auto is_searched(const char* path) noexcept -> bool {
+
+#if ca_platform(macos)
+	for (; *path != '\0'; ++path) {
+		if (*path == '/')
+			return false;
+	}
+#else
+	static_cast<void>(path);
+#endif
+	return true;
+}
+
 [[nodiscard]] static auto spawn(pid_t* const child, const char* const path, const bool search, char* const* const argv, char* const* const envp, const posix_spawn_file_actions_t* const actions, const posix_spawnattr_t* const attributes) noexcept -> int {
 
-	if (search)
+	if (search && is_searched(path))
 		return ::posix_spawnp(child, path, actions, attributes, argv, envp);
 	return ::posix_spawn(child, path, actions, attributes, argv, envp);
 }

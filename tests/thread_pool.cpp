@@ -1,6 +1,7 @@
 // expect: exit 0
 // link: both
 #include "1-primitives/atomic/atomic.hpp"
+#include "1-primitives/config/platform.hpp"
 #include "1-primitives/debug/trap.hpp"
 #include "1-primitives/traits/is_same.hpp"
 #include "1-primitives/traits/is_trivially_destructible.hpp"
@@ -115,7 +116,7 @@ static auto results(void) noexcept -> int {
 	if (failed || failed.error() != ca::errc::no_entry || ca::trace::of(failed.error()).frames()[0].message() != ca::sv::str{"in a job"})
 		return 18;
 	auto trapped = trapping->join();
-	if (trapped || trapped.error() != ca::errc::not_recoverable || ca::trace::of(trapped.error()).backtrace().size() == 0U)
+	if (trapped || trapped.error() != ca::errc::not_recoverable || (ca_platform(linux) && ca::trace::of(trapped.error()).backtrace().size() == 0U))
 		return 19;
 	auto asked = asking->join();
 	if (!asked || *asked)

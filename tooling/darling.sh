@@ -68,7 +68,8 @@ halt() {
 build() {
 	mkdir -p "$state/packages"
 	fetch "$IMAGE" "$IMAGE_SUM" "$state/image" && fetch "$DARLING" "$DARLING_SUM" "$state/darling.zip" || return 1
-	unzip -q -j -o "$state/darling.zip" '*/darling-core_*' '*/darling-system_*' -d "$state/packages" || return 1
+	unzip -q -j -o "$state/darling.zip" '*/darling-core_*' '*/darling-system_*' '*/darling-cli_*' \
+		'*/darling-cli-gui-common_*' '*/darling-cli-python2-common_*' -d "$state/packages" || return 1
 	rm -f "$state/key" "$state/key.pub" "$state/disk.qcow2" "$state/ssh"
 	ssh-keygen -q -t ed25519 -N '' -C ca-lib-darling -f "$state/key" || return 1
 	printf '#cloud-config\nusers:\n  - name: ca\n    sudo: ALL=(ALL) NOPASSWD:ALL\n    shell: /bin/sh\n    ssh_authorized_keys: ["%s"]\n' \

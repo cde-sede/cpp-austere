@@ -1,5 +1,6 @@
 // expect: exit 0
 #include "1-primitives/atomic/atomic.hpp"
+#include "1-primitives/config/platform.hpp"
 #include "1-primitives/debug/trap.hpp"
 #include "1-primitives/traits/is_same.hpp"
 #include "1-primitives/traits/is_trivially_destructible.hpp"
@@ -101,7 +102,7 @@ static auto failures(void) noexcept -> int {
 	if (trapped || trapped.error() != ca::errc::not_recoverable)
 		return 16;
 	const ca::trace::record trap = ca::trace::of(trapped.error());
-	if (trap.frames().size() != 1U || trap.frames()[0].message() != ca::sv::str{"half way"} || trap.backtrace().size() == 0U)
+	if (trap.frames().size() != 1U || trap.frames()[0].message() != ca::sv::str{"half way"} || (ca_platform(linux) && trap.backtrace().size() == 0U))
 		return 17;
 
 	auto raising = ca::threads::start([](void) noexcept { static_cast<void>(open().raise()); });

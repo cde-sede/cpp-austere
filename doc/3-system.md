@@ -55,7 +55,8 @@ The wrappers are deliberately thin: they own nothing, so a descriptor from `sys:
 
 On a Mac, `make` builds the library with its clang. From Linux, `make CXX=tooling/macos/aarch64-macos-clang++` or `x86_64-macos-clang++` builds it for macOS 11 and later with zig, and `make test` runs the x86-64 tests under Darling (tooling/darling.sh). Everything goes through libSystem. `ca::dl`, `io::reactor` and libca_runtime are not built: a program using them does not link.
 
-- `epoll`, `eventfd`, `mount`, `umount`, `sigqueue`, `sigwaitinfo`, `sigtimedwait` and `sys::thread` fail with `errc::not_supported`; `syscall::auxiliary` and backtraces are empty.
+- `epoll`, `eventfd`, `signalfd`, `inotify`, `pidfd_open`, `pidfd_send_signal`, `mount`, `umount`, `sigqueue`, `sigwaitinfo` and `sigtimedwait` fail with `errc::not_supported`; `syscall::auxiliary` and backtraces are empty.
+- `sys::thread` is a pthread.
 - `fsync` and `fdatasync` flush the drive's cache too (`F_FULLFSYNC`), where the file system can.
 - The monotonic clock stops while the system sleeps, as on Linux.
 - `mremap` shrinks in place and never grows.

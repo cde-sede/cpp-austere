@@ -1,6 +1,7 @@
 // expect: exit 0
 // link: both
 #include "1-primitives/atomic/atomic.hpp"
+#include "1-primitives/config/platform.hpp"
 #include "1-primitives/debug/trap.hpp"
 #include "1-primitives/integers/u64.hpp"
 #include "1-primitives/traits/is_same.hpp"
@@ -104,7 +105,7 @@ static auto failures(P& place) noexcept -> int {
 		if (&cell == &cells[5000])
 			ca::trap("one element");
 	});
-	if (trapped || trapped.error() != ca::errc::not_recoverable || ca::trace::of(trapped.error()).backtrace().size() == 0U)
+	if (trapped || trapped.error() != ca::errc::not_recoverable || (ca_platform(linux) && ca::trace::of(trapped.error()).backtrace().size() == 0U))
 		return 23;
 	auto folding = ca::parallel::reduce(place, cells, 0,
 		[](int, int&) noexcept -> ca::result<int> { return ca::failure{ca::errc::out_of_range}; },

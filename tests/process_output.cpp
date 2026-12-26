@@ -3,6 +3,7 @@
 // ca::process::command::output: megabytes both ways and on both outputs at once; a child that
 // ignores its input, with SIGPIPE at its default; a child killed by a signal; a failing
 // allocator kills and reaps the child; sys::write_no_signal and a SIGPIPE already pending.
+#include "1-primitives/config/platform.hpp"
 #include "1-primitives/integers/byte.hpp"
 #include "1-primitives/integers/usz.hpp"
 #include "2-vocabulary/failure.hpp"
@@ -137,6 +138,8 @@ namespace {
 		auto broken = ca::sys::write_no_signal(ends->write_end(), ca::sv::str{"four"});
 		if (broken || broken.error() != ca::errc::broken_pipe)
 			return 3;
+		if (ca_platform(macos))
+			return ca::sys::close(ends->write_end()) ? 0 : 8;
 
 		ca::sys::signal_set set;
 		set.add(ca::sys::signals::pipe);

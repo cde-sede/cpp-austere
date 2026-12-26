@@ -1,4 +1,5 @@
 // expect: exit 0
+#include "1-primitives/config/platform.hpp"
 #include "3-system/error/errc.hpp"
 #include "3-system/trace/attach.hpp"
 #include "3-system/trace/context.hpp"
@@ -26,7 +27,7 @@ auto main(void) -> int {
 		return 2;
 	if (trace.frames().size() != 32U || trace.dropped() != 9U || trace.frames()[0].message() != ca::sv::str{"zero"})
 		return 3;
-	if (trace.backtrace().size() != calls || calls == 0U || ca::trace::of(other).frames().size() != 0U)
+	if (trace.backtrace().size() != calls || (ca_platform(linux) && calls == 0U) || ca::trace::of(other).frames().size() != 0U)
 		return 4;
 	const ca::error twice = ca::trace::import(trace);
 	const ca::trace::record same = ca::trace::of(twice);
