@@ -51,20 +51,22 @@ namespace ca {
 			}; // struct sockaddr_unix
 
 			/* @DOC Fills out with path ('\0' first: an abstract name); returns the length to pass
-			   with it, which counts the path without a terminating zero. errc::name_too_long when
-			   path is empty or does not fit. */
+			   with it, which counts the path's terminating zero, but on Linux. errc::name_too_long when path is
+			   empty or does not fit. */
 			[[nodiscard]] constexpr auto to_sockaddr(const ca::sv::str path, ca::sys::impl::sockaddr_unix& out) noexcept -> ca::result<ca::usz> {
 
 				if (path.size() == 0U || path.size() >= ca::sys::impl::unix_path_capacity) [[unlikely]]
 					return ca::failure{ca::errc::name_too_long};
-				out = ca::sys::impl::sockaddr_unix{};
-#if !ca_platform(linux)
-				out._length = static_cast<ca::u8>(sizeof(out));
-#endif
+				        out = ca::sys::impl::sockaddr_unix{};
 				out._family = static_cast<decltype(out._family)>(ca::sys::impl::address_family_unix);
 				for (ca::usz i = 0U; i < path.size(); ++i)
 					out._path[i] = path.data()[i];
+#if ca_platform(linux)
 				return ca_offset_of(ca::sys::impl::sockaddr_unix, _path) + path.size();
+#else
+				out._length = static_cast<ca::u8>(ca_offset_of(ca::sys::impl::sockaddr_unix, _path) + path.size() + 1U);
+				return ca::usz{out._length};
+#endif
 			}
 
 		} // namespace impl

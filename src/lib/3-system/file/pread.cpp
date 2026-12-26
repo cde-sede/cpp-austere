@@ -20,9 +20,10 @@
 		return static_cast<ca::usz>(done);
 	});
 #else
+	const ca::usz wanted = buffer.size() < 0x7ffff000U ? buffer.size() : 0x7ffff000U;
 	ssize_t done{-1};
 	do
-		done = ::pread(fd, buffer.data(), buffer.size(), static_cast<off_t>(offset));
+		done = ::pread(fd, buffer.data(), wanted, static_cast<off_t>(offset));
 	while (done == -1 && errno == EINTR);
 	if (done == -1) [[unlikely]]
 		return ca::failure{ca::sys::impl::libc_error()};

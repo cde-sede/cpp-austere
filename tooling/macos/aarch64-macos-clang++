@@ -1,0 +1,5 @@
+#!/bin/sh
+# clang++ for macOS 11 and later on aarch64, from any system with zig (its clang, its copy of the
+# macOS headers and of libSystem's symbols, its linker): make CXX=tooling/macos/aarch64-macos-clang++
+# -fno-sanitize=undefined, -UNDEBUG: zig turns UBSan on by default, and NDEBUG when optimizing.
+exec zig c++ -target aarch64-macos.11.0 -fno-sanitize=undefined -UNDEBUG "$@"

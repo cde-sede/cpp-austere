@@ -51,6 +51,17 @@ The wrappers are deliberately thin: they own nothing, so a descriptor from `sys:
 - A mapping can be unmapped in parts, but its address range is reusable only once every part is. `mremap` shrinks in place and never grows.
 - `sys::thread`, `syscall::auxiliary` and backtraces are absent at run time: `errc::not_supported`, empty and empty.
 
+### macOS
+
+On a Mac, `make` builds the library with its clang. From Linux, `make CXX=tooling/macos/aarch64-macos-clang++` or `x86_64-macos-clang++` builds it for macOS 11 and later with zig, and `make test` runs the x86-64 tests under Darling (tooling/darling.sh). Everything goes through libSystem. `ca::dl`, `io::reactor` and libca_runtime are not built: a program using them does not link.
+
+- `epoll`, `eventfd`, `mount`, `umount`, `sigqueue`, `sigwaitinfo`, `sigtimedwait` and `sys::thread` fail with `errc::not_supported`; `syscall::auxiliary` and backtraces are empty.
+- `fsync` and `fdatasync` flush the drive's cache too (`F_FULLFSYNC`), where the file system can.
+- The monotonic clock stops while the system sleeps, as on Linux.
+- `mremap` shrinks in place and never grows.
+- A read or write moves at most 0x7ffff000 bytes, as on Linux: macOS refuses larger ones.
+- On arm64 `long double` is `double`, pages are 16 KiB, and `ca::math` is absent.
+
 ## `elf/`
 
 The ELF64 format, in `ca::elf`: the structures and constants of `<elf.h>` without including it, and two views that read them safely. Everything in ca that reads ELF goes through here: the vDSO lookup (`syscall::vdso_symbol`), the runtime's self-relocation and TLS setup, the executable range of a backtrace, and the symbolizer's sections. It is also the base of the dynamic loader.
@@ -2650,6 +2661,24 @@ Writes buffers in order, as one write; returns how many bytes. count is at most 
 
 Sets fs::cloexec and fs::nonblock (their OPEN_VALUE in flags) on fd with fcntl, for systems that cannot set them when fd is made. The caller closes fd on failure.
 
+## `io/impl/bounded_buffers.hpp`
+
+### variable `impl::transfer_limit`
+
+```c++
+inline constexpr ca::usz transfer_limit = 0x7ffff000U;
+```
+
+The most bytes one read or write moves, as Linux bounds it.
+
+### function `impl::bounded_buffers`
+
+```c++
+[[nodiscard]] constexpr auto bounded_buffers(const ca::span<const ca::sys::io_buffer> buffers, ca::sys::io_buffer& cut) noexcept -> ca::span<const ca::sys::io_buffer>;
+```
+
+The leading buffers that hold at most transfer_limit bytes together, for systems that refuse a larger readv or writev (macOS) instead of moving a part. When the first one that is not empty is itself larger, its start, kept in cut.
+
 ## `io/impl/epoll_control.hpp`
 
 ### variable `impl::epoll_op_add`
@@ -2811,7 +2840,7 @@ Names of the running system.
 
 ## `math/`
 
-The functions of libm whose result IEEE 754 fixes to the bit, for programs linked without libm: libca_runtime's `fmod`, `remainder`, `remquo`, `sqrt`, `floor`, `ceil`, `trunc`, `round`, `roundeven`, `rint`, `nearbyint`, `lrint`, `lround`, `fmin`, `fmax`, `fdim`, `fma`, `ldexp`, `scalbn`, `frexp`, `modf`, `logb`, `ilogb` and `nextafter` (each also with the f and l suffixes; fma not for long double), what compilers lower `__builtin_fmod` and the others to. They are `sys::impl` templates (Linux and Windows x86-64), not an interface of their own: a program calls the builtins. The computation is 1-primitives/math's (impl/exact.hpp, also `ca::math::floor` and the others); impl/exact_math.hpp adds errno.
+The functions of libm whose result IEEE 754 fixes to the bit, for programs linked without libm: libca_runtime's `fmod`, `remainder`, `remquo`, `sqrt`, `floor`, `ceil`, `trunc`, `round`, `roundeven`, `rint`, `nearbyint`, `lrint`, `lround`, `fmin`, `fmax`, `fdim`, `fma`, `ldexp`, `scalbn`, `frexp`, `modf`, `logb`, `ilogb` and `nextafter` (each also with the f and l suffixes; fma not for long double), what compilers lower `__builtin_fmod` and the others to. They are `sys::impl` templates (x86-64), not an interface of their own: a program calls the builtins. The computation is 1-primitives/math's (impl/exact.hpp, also `ca::math::floor` and the others); impl/exact_math.hpp adds errno.
 
 | How | Functions |
 |---|---|
@@ -2832,7 +2861,7 @@ errno for 1-primitives/math. math_status.hpp maps a function's status to ca's la
 
 ## `math/impl/exact_math.hpp`
 
-The exact functions of libm with errno: 1-primitives/math's (impl/exact.hpp), the status of those that can fail set as errno (ca's last error) as glibc's wrappers set it. What libca_runtime's fmod, floor, sqrt, ... are (src/runtime/math.cpp). Linux and Windows x86-64 only, and absent from an integer-only build (no SSE2).
+The exact functions of libm with errno: 1-primitives/math's (impl/exact.hpp), the status of those that can fail set as errno (ca's last error) as glibc's wrappers set it. What libca_runtime's fmod, floor, sqrt, ... are (src/runtime/math.cpp). x86-64 only, and absent from an integer-only build (no SSE2).
 
 ### function `fmod`
 
@@ -3279,7 +3308,7 @@ Sets the protection (sys::protection bits) of the pages of region, page-aligned.
 [[nodiscard]] auto mremap(ca::span<ca::byte> mapping, ca::usz size, ca::sys::remapping remapping) noexcept -> ca::result<ca::span<ca::byte>>;
 ```
 
-Resizes page-aligned mapping to size bytes, keeping its pages: a move relocates them without copying. Returns the resized mapping; on failure it is untouched. Linux only; Windows shrinks, and the rest is errc::not_supported.
+Resizes page-aligned mapping to size bytes, keeping its pages: a move relocates them without copying. Returns the resized mapping; on failure it is untouched. Linux only; Windows and macOS shrink, and the rest is errc::not_supported.
 
 ## `memory/msync.hpp`
 
@@ -3855,7 +3884,7 @@ struct sockaddr_un as the platform lays it out, checked against \<sys/un.h>.
 [[nodiscard]] constexpr auto to_sockaddr(const ca::sv::str path, ca::sys::impl::sockaddr_unix& out) noexcept -> ca::result<ca::usz>;
 ```
 
-Fills out with path ('\0' first: an abstract name); returns the length to pass with it, which counts the path without a terminating zero. errc::name_too_long when path is empty or does not fit.
+Fills out with path ('\0' first: an abstract name); returns the length to pass with it, which counts the path's terminating zero, but on Linux. errc::name_too_long when path is empty or does not fit.
 
 ## `net/impl/socket_constants.hpp`
 
@@ -8588,7 +8617,7 @@ Threads, futexes, yield, and per-thread slots with an exit callback.
 
 In a program started by libca_runtime the thread is a raw clone: one mapping holds a guard page, its stack, a control block and its own TLS area. In a program started by libc, libc owns the thread pointer, so the thread is a pthread. Both keep the same contract. On Windows make fails with `errc::not_supported`.
 
-`sys::futex_wait(word, expected)` sleeps while a `ca::atomic<u32>` holds expected, until a `sys::futex_wake(word, count)`; `futex_wait_until(word, expected, deadline)` gives up with `errc::timed_out` at a monotonic deadline. Either may return early, so callers loop on the word. Words are process-private. Linux and Windows; elsewhere a wait yields once, which keeps every loop correct but spinning. The primitives built on them are in `sync/`. `sys::yield()` gives the CPU to another runnable thread.
+`sys::futex_wait(word, expected)` sleeps while a `ca::atomic<u32>` holds expected, until a `sys::futex_wake(word, count)`; `futex_wait_until(word, expected, deadline)` gives up with `errc::timed_out` at a monotonic deadline. Either may return early, so callers loop on the word. Words are process-private. On macOS they go through libSystem's `__ulock_wait`. The primitives built on them are in `sync/`. `sys::yield()` gives the CPU to another runnable thread.
 
 The slots are the POSIX thread-specific keys, reduced to what C++ `thread_local` cannot do.
 
@@ -8643,7 +8672,7 @@ When a thread key's exit callback runs, among those of the exiting thread: every
 auto futex_wait(const ca::atomic<ca::u32>& word, ca::u32 expected) noexcept -> void;
 ```
 
-Sleeps while word holds expected, until a futex_wake on it. Returns at once when it holds something else, and may return early (a signal, a stale wake): callers read word again in a loop. Process-private words only. Outside linux and windows it yields once instead.
+Sleeps while word holds expected, until a futex_wake on it. Returns at once when it holds something else, and may return early (a signal, a stale wake): callers read word again in a loop. Process-private words only.
 
 ### function `futex_wait`
 
@@ -8963,6 +8992,24 @@ Bytes an area for image needs: the block, the control block, slack to align.
 ```
 
 Lays out image and a control block in area (tls_area_size bytes, zeroed) with canary; returns the thread pointer, for %fs.
+
+## `thread/impl/ulock.hpp`
+
+### function `__ulock_wait`
+
+```c++
+extern "C" auto __ulock_wait(ca::u32 operation, void* address, ca::u64 expected, ca::u32 timeout) noexcept -> int;
+```
+
+macOS's futex, in libSystem since 10.12 without a header; what libc++ waits on. The public os_sync_wait_on_address needs 14.4. timeout is in microseconds, 0 for none. Returns -errno on failure under impl::ulock_no_errno.
+
+### variable `impl::ulock_compare_and_wait`
+
+```c++
+inline constexpr ca::u32 ulock_compare_and_wait = 1U;
+```
+
+UL_COMPARE_AND_WAIT (a 32-bit word of this process), ULF_WAKE_ALL and ULF_NO_ERRNO of xnu's \<sys/ulock.h>.
 
 ## `time/`
 

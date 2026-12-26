@@ -1192,7 +1192,7 @@ What a trap carries while contexts decide on it: its reason, where it was (resul
 struct recovery final;
 ```
 
-A context as a trap sees it: the jump buffer of __builtin_setjmp, the enclosing point, the context's own state (_context) for _handles, which decides on a trap (nullptr: takes every trap, passes every ca::ask), and _unwind, which runs the context's leave when a trap passes it for an outer context. _take runs on the point a trap unwinds to, before it does: it takes the trap's error into _sink when of the context's type (by move when it cannot be copied), setting _accepted, else records the trap in the thread's trace. _trap is what the trap carried, copied into the point it unwinds to. Points form a per-thread list, innermost in current_recovery; ca::context_manager pushes and pops them.
+A context as a trap sees it: the jump buffer of enter_recovery, the enclosing point, the context's own state (_context) for _handles, which decides on a trap (nullptr: takes every trap, passes every ca::ask), and _unwind, which runs the context's leave when a trap passes it for an outer context. _take runs on the point a trap unwinds to, before it does: it takes the trap's error into _sink when of the context's type (by move when it cannot be copied), setting _accepted, else records the trap in the thread's trace. _trap is what the trap carried, copied into the point it unwinds to. Points form a per-thread list, innermost in current_recovery; ca::context_manager pushes and pops them.
 
 ### variable `impl::current_recovery`
 
@@ -1201,6 +1201,33 @@ inline constinit thread_local ca::impl::recovery* current_recovery;
 ```
 
 The thread's innermost recovery point, nullptr outside every context, and while contexts decide on a trap or leave on its way: a trap there stops the program.
+
+### function `impl::run_recovery_body`
+
+```c++
+template <typename F>
+auto run_recovery_body(void* const body) noexcept -> void;
+```
+
+body, an F, called from asm.
+
+### function `impl::enter_recovery`
+
+```c++
+template <typename F>
+[[gnu::noinline, ca_no_sanitize(address)]]
+auto enter_recovery(ca::impl::recovery& point, F& body) noexcept -> bool;
+```
+
+Sets point, makes it the thread's innermost, runs body; true when a trap came back to point (recover). For clang on AArch64, which has no __builtin_setjmp: the frame pointer, the stack pointer and the landing address go in the buffer; every callee-saved register is clobbered, so the compiler reloads them on both ways out. The call skips the red zone. The caller restores current_recovery after; only contexts (layer 4) call it.
+
+### function `impl::recover`
+
+```c++
+[[noreturn, gnu::cold, gnu::noinline]] inline auto recover(ca::impl::recovery* const point) noexcept -> void;
+```
+
+Resumes at point, in the enter_recovery that set it.
 
 ### function `impl::ca_compiler`
 
@@ -1787,7 +1814,7 @@ The C23 transcendental functions, correctly rounded: `ca::math::exp(x)` is e^x r
 | powers | pow, powr, pown (integer n), rootn, compoundn |
 | error and gamma | erf, erfc, tgamma, lgamma (and its sign) |
 
-The functions IEEE 754 fixes to the bit are here too, as glibc computes them (NaNs included): fmod, remainder, remquo, sqrt, floor, ceil, trunc, round, roundeven, rint, nearbyint, lrint, lround, fmin, fmax, fdim, fma (float and double), ldexp, scalbn, scalbln, frexp, modf, logb, ilogb, nextafter, nextup and nextdown (impl/exact; Linux and Windows x86-64).
+The functions IEEE 754 fixes to the bit are here too, as glibc computes them (NaNs included): fmod, remainder, remquo, sqrt, floor, ceil, trunc, round, roundeven, rint, nearbyint, lrint, lround, fmin, fmax, fdim, fma (float and double), ldexp, scalbn, scalbln, frexp, modf, logb, ilogb, nextafter, nextup and nextdown (impl/exact; x86-64).
 
 The classification macros of C are constexpr templates over float, double and long double, one builtin each, needing nothing at run time (no `ca_math_exact_available` gate): `isnan`, `isinf`, `isfinite`, `isnormal`, `issubnormal`, `iszero`, `issignaling`, `signbit`, `fpclassify` (a `ca::math::fp_category`), and the comparisons that raise no invalid for a quiet NaN, `isgreater`, `isgreaterequal`, `isless`, `islessequal`, `islessgreater`, `isunordered`. clang evaluates neither signbit nor the comparisons at compile time, so there they are copysign and the plain operators, which give the same answers.
 
@@ -3434,15 +3461,15 @@ x = (-1)^negative m 2^e as q pi / 2 + r, |r| at most pi / 4 (slightly more withi
 
 ## `math/impl/exact.hpp`
 
-The functions of libm whose result IEEE 754 fixes to the bit: what ca::math::floor, ca::math::sqrt, ... are, and libca_runtime's fmod, floor, sqrt, ... (3-system/math, which sets errno from the status), what compilers lower __builtin_fmod and the others to when no instruction does it. Each is a template instantiated for float, double and long double (x87 80-bit), behaving as glibc's: the same results, NaNs included; those that can fail report in status what glibc's wrappers set errno to. Linux and Windows x86-64 only (with mingw's long double, x87 as well), and absent from an integer-only build (no SSE2).
+The functions of libm whose result IEEE 754 fixes to the bit: what ca::math::floor, ca::math::sqrt, ... are, and libca_runtime's fmod, floor, sqrt, ... (3-system/math, which sets errno from the status), what compilers lower __builtin_fmod and the others to when no instruction does it. Each is a template instantiated for float, double and long double (x87 80-bit), behaving as glibc's: the same results, NaNs included; those that can fail report in status what glibc's wrappers set errno to. x86-64 only (on Windows with mingw's long double, x87 as well), and absent from an integer-only build (no SSE2).
 
 ### macro `ca_math_exact_available`
 
 ```c++
-#define ca_math_exact_available() ((ca_platform(linux) || ca_platform(windows)) && ca_architecture(x86_64) && ca_target_feature(sse2))
+#define ca_math_exact_available() (ca_architecture(x86_64) && ca_target_feature(sse2))
 ```
 
-1 where the exact functions exist: Linux and Windows x86-64 with SSE2.
+1 where the exact functions exist: x86-64 with SSE2.
 
 ### function `fmod`
 
@@ -4449,7 +4476,7 @@ auto main(void) -> int {
 
 ### Alignment, code and the thread pointer
 
-`assume_aligned<N>(p)` returns p, which the optimizer then takes as aligned to N bytes, so loads and stores through it may use aligned vector instructions (undefined when p is not). It is constexpr: at compile time it returns p unchanged. `clear_instruction_cache(begin, end)` makes instructions just written to that range the ones executed, for generated or patched code; nothing on x86-64, whose instruction fetch follows stores. `impl::thread_pointer()` is the base of the thread's static thread-local block (x86-64 `%fs`), for the code that lays out TLS.
+`assume_aligned<N>(p)` returns p, which the optimizer then takes as aligned to N bytes, so loads and stores through it may use aligned vector instructions (undefined when p is not). It is constexpr: at compile time it returns p unchanged. `clear_instruction_cache(begin, end)` makes instructions just written to that range the ones executed, for generated or patched code; nothing on x86-64, whose instruction fetch follows stores. `impl::thread_pointer()` is the base of the thread's static thread-local block (x86-64 `%fs`), for the code that lays out TLS; on macOS the thread's `pthread_t`.
 
 ```c++
 #include "ca/memory.hpp"
@@ -4728,7 +4755,7 @@ Length in code units of a NUL-terminated string, NUL excluded. Folds to a consta
 [[nodiscard, gnu::always_inline]] inline auto thread_pointer(void) noexcept -> void*;
 ```
 
-The thread pointer: the base the static thread-local block is found from (x86-64 %fs, read as the control block's pointer to itself at %fs:0; tpidr_el0 on AArch64). The compiler takes it as fixed within a function, so code that switches it reads it with its own asm. On Windows x86-64 the thread environment block, %gs:0x30, as the compilers have no builtin there.
+The thread pointer: the base the static thread-local block is found from (x86-64 %fs, read as the control block's pointer to itself at %fs:0; tpidr_el0 on AArch64). The compiler takes it as fixed within a function, so code that switches it reads it with its own asm. On Windows x86-64 the thread environment block, %gs:0x30, as the compilers have no builtin there. On macOS the pthread_t, first slot of the thread's data: %gs:0 on x86-64, at tpidrro_el0 (whose low bits may hold a CPU number) on AArch64.
 
 ## `memory/wipe_bytes.hpp`
 
@@ -7242,7 +7269,7 @@ A `ca::va_list` passed to another function, as `sum` gets it, has another type o
 ```c++
 template <typename T>
 requires ca::impl::is_promoted<T>
-[[nodiscard, gnu::always_inline]] inline auto va_arg(const ca::impl::va_list_handle list) noexcept -> T;
+[[nodiscard, gnu::always_inline]] inline auto va_arg(ca::impl::va_list_handle list) noexcept -> T;
 ```
 
 The next argument of list, as T; undefined when the caller passed another type or no argument is left. T is a promoted type: a char or a float is read as int or double. list is a ca::va_list variable or parameter.
@@ -7252,7 +7279,7 @@ The next argument of list, as T; undefined when the caller passed another type o
 ### function `va_copy`
 
 ```c++
-[[gnu::always_inline]] inline auto va_copy(ca::va_list& to, const ca::impl::va_list_handle from) noexcept -> void;
+[[gnu::always_inline]] inline auto va_copy(ca::va_list& to, ca::impl::va_list_handle from) noexcept -> void;
 ```
 
 Starts to at the argument from has reached, to read the rest twice. to is then ended by its own ca_va_end, in the same function.

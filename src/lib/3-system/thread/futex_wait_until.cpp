@@ -4,7 +4,7 @@
 #include "3-system/error/errc.hpp"
 #include "3-system/syscall/syscalls.hpp"
 #include "3-system/thread/futex_wait_until.hpp"
-#include "3-system/thread/yield.hpp"
+#include "3-system/thread/impl/ulock.hpp"
 #include "3-system/time/now.hpp"
 
 #if ca_platform(linux)
@@ -42,10 +42,15 @@
 		return ca::failure{ca::errc::timed_out};
 	return ca::result<void>{};
 #else
-	if (ca::sys::now(ca::sys::clock::monotonic) >= deadline) [[unlikely]]
+	const ca::i64 left = deadline - ca::sys::now(ca::sys::clock::monotonic);
+	if (left <= 0) [[unlikely]]
 		return ca::failure{ca::errc::timed_out};
-	if (word.load<ca::memory_order::relaxed>() == expected)
-		ca::sys::yield();
+	const ca::i64 microseconds = (left - 1) / 1000 + 1;
+	const ca::u32 timeout = microseconds < 0xFFFFFFFF ? static_cast<ca::u32>(microseconds) : 0xFFFFFFFFU;
+	void* const address = const_cast<ca::atomic<ca::u32>*>(&word);
+	const int woken = ::__ulock_wait(ca::sys::impl::ulock_compare_and_wait | ca::sys::impl::ulock_no_errno, address, expected, timeout);
+	if (woken < 0 && ca::sys::now(ca::sys::clock::monotonic) >= deadline)
+		return ca::failure{ca::errc::timed_out};
 	return ca::result<void>{};
 #endif
 }

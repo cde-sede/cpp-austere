@@ -107,7 +107,7 @@ and stores through it may use aligned vector instructions (undefined when p is n
 constexpr: at compile time it returns p unchanged. `clear_instruction_cache(begin, end)` makes
 instructions just written to that range the ones executed, for generated or patched code;
 nothing on x86-64, whose instruction fetch follows stores. `impl::thread_pointer()` is the
-base of the thread's static thread-local block (x86-64 `%fs`), for the code that lays out TLS.
+base of the thread's static thread-local block (x86-64 `%fs`), for the code that lays out TLS; on macOS the thread's `pthread_t`.
 
 ```c++
 #include "ca/memory.hpp"

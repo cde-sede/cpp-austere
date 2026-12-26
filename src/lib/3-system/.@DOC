@@ -71,3 +71,19 @@ the environment, local time, `ca::dl` and `io::reactor`.
   `mremap` shrinks in place and never grows.
 - `sys::thread`, `syscall::auxiliary` and backtraces are absent at run time: `errc::not_supported`,
   empty and empty.
+
+### macOS
+
+On a Mac, `make` builds the library with its clang. From Linux, `make
+CXX=tooling/macos/aarch64-macos-clang++` or `x86_64-macos-clang++` builds it for macOS 11 and later
+with zig, and `make test` runs the x86-64 tests under Darling (tooling/darling.sh). Everything goes
+through libSystem. `ca::dl`, `io::reactor` and libca_runtime are not built: a program using them
+does not link.
+
+- `epoll`, `eventfd`, `mount`, `umount`, `sigqueue`, `sigwaitinfo`, `sigtimedwait` and
+  `sys::thread` fail with `errc::not_supported`; `syscall::auxiliary` and backtraces are empty.
+- `fsync` and `fdatasync` flush the drive's cache too (`F_FULLFSYNC`), where the file system can.
+- The monotonic clock stops while the system sleeps, as on Linux.
+- `mremap` shrinks in place and never grows.
+- A read or write moves at most 0x7ffff000 bytes, as on Linux: macOS refuses larger ones.
+- On arm64 `long double` is `double`, pages are 16 KiB, and `ca::math` is absent.

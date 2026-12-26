@@ -3,8 +3,10 @@
 // sanitize: !address
 // The malloc family as the program sees it: libc's, or libca_runtime's on ca::heap when linked
 // without libc. Sizes across the heap's classes and its large blocks, contents kept by realloc,
-// calloc zeroed and refusing overflow, aligned blocks, free(nullptr). Not under ASan: its malloc
+// calloc zeroed and refusing overflow, aligned blocks (macOS too refuses an aligned_alloc size
+// that is no multiple of the alignment), free(nullptr). Not under ASan: its malloc
 // is neither, and refuses aligned_alloc of a size no multiple of the alignment (C11).
+#include "1-primitives/config/platform.hpp"
 #include "1-primitives/integers/u8.hpp"
 #include "1-primitives/integers/usz.hpp"
 
@@ -68,7 +70,7 @@ auto main(void) -> int {
 	if (overflowed != nullptr)
 		return 8;
 	for (ca::usz alignment = 16U; alignment <= 8192U; alignment *= 2U) {
-		void* const block = aligned_alloc(alignment, 100U);
+		void* const block = aligned_alloc(alignment, ca_platform(macos) ? alignment : 100U);
 		void* other = nullptr;
 		if (block == nullptr || reinterpret_cast<ca::usz>(block) % alignment != 0U)
 			return 9;

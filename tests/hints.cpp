@@ -3,11 +3,15 @@
 // The layer-1 hints and machine reads: assume_aligned (compile time too), ca_expect and
 // ca_expect_with_probability keep their value, return_address lands just after the call in
 // its caller, the thread pointer is the control block's self pointer above the static
-// thread-local block (on Windows the thread environment block, self pointer at 0x30), clear_instruction_cache accepts a range.
+// thread-local block (on Windows the thread environment block, self pointer at 0x30; on macOS the thread's pthread_t), clear_instruction_cache accepts a range.
 #include "ca/config.hpp"
 #include "ca/debug.hpp"
 #include "ca/integers.hpp"
 #include "ca/memory.hpp"
+
+#if ca_platform(macos)
+#include <pthread.h>
+#endif
 
 alignas(64) static constinit int table[16] = {};
 static thread_local int local = 7;
@@ -46,6 +50,9 @@ auto main(void) -> int {
 #if ca_platform(windows)
 	char* const block = static_cast<char*>(ca::impl::thread_pointer());
 	if (*reinterpret_cast<char**>(block + 0x30) != block || local != 7)
+		return 5;
+#elif ca_platform(macos)
+	if (ca::impl::thread_pointer() != pthread_self() || local != 7)
 		return 5;
 #elif ca_architecture(x86_64)
 	char* const pointer = static_cast<char*>(ca::impl::thread_pointer());

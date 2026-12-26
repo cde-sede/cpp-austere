@@ -51,6 +51,11 @@
 #   make CXX=x86_64-w64-mingw32-g++   build for Windows, without what WINDOWS_ABSENT lists; programs
 #                        link -lsynchronization. make test runs the tests that link under Wine in
 #                        Docker (tooling/wine.sh; RUN=wine for another way to run an .exe)
+#   make CXX=tooling/macos/x86_64-macos-clang++   build for macOS from Linux, with zig (or
+#                        aarch64-macos-clang++; on a Mac, plain make), without ca::dl, io::reactor and
+#                        the freestanding runtime. make test runs the tests that link in a virtual
+#                        machine with Darling (tooling/darling.sh; RUN=... for another way to run a
+#                        macOS program); arm64 ones are linked but run only on a Mac
 #   make MODE=release FRAME_POINTERS=1  keep frame pointers, for full trap backtraces
 #                        (ca::trace::backtrace); on by default in debug; make clean after
 #                        changing it, objects are not rebuilt for it
@@ -85,6 +90,12 @@ ifneq ($(findstring mingw,$(CXX)),)
 WINDOWS := 1
 LDFLAGS += -static -lsynchronization
 RUN     ?= tooling/wine.sh
+else ifeq ($(shell uname -s),Darwin)
+MACOS   := 1
+else ifneq ($(findstring macos,$(CXX)),)
+MACOS   := 1
+AR      := zig ar
+RUN     ?= $(if $(findstring x86_64,$(CXX)),tooling/darling.sh,none)
 endif
 
 ifeq ($(MODE),release)
@@ -140,10 +151,16 @@ SRCS := $(filter-out $(WINDOWS_ABSENT:%=src/lib/3-system/%/%) $(WINDOWS_ABSENT_F
 	src/lib/6-resources/dl/% src/lib/6-resources/tls/% src/lib/6-resources/io/reactor.cpp src/lib/7-services/%,$(SRCS)) $(WINDOWS_PRESENT:%=src/lib/3-system/%.cpp)
 endif
 
+# What a macOS build leaves out, on ELF or epoll.
+ifeq ($(MACOS),1)
+SRCS := $(filter-out src/lib/3-system/elf/layout.cpp src/lib/6-resources/dl/% src/lib/6-resources/io/reactor.cpp \
+	src/lib/7-services/%,$(SRCS))
+endif
+
 OBJS := $(SRCS:%.cpp=$(BUILD)/%.o)
 
 RUNTIME      := $(BUILD)/libca_runtime.a
-RUNTIME_SRCS := $(if $(WINDOWS),,$(shell find src/runtime -type f -name '*.cpp'))
+RUNTIME_SRCS := $(if $(WINDOWS)$(MACOS),,$(shell find src/runtime -type f -name '*.cpp'))
 RUNTIME_OBJS := $(RUNTIME_SRCS:%.cpp=$(BUILD)/%.o)
 
 DEPS  := $(OBJS:.o=.d) $(RUNTIME_OBJS:.o=.d)
@@ -189,7 +206,7 @@ test: $(TEST_RESULTS)
 $(BUILD)/tests/%.result: tests/%.cpp $(LIB) $(RUNTIME) FORCE | includes
 	@CXX='$(CXX)' MODE='$(MODE)' CXXFLAGS='$(CPPFLAGS) $(CXXFLAGS)' LDFLAGS='$(LDFLAGS)' \
 		LIB='$(LIB)' RUNTIME='$(RUNTIME)' BUILD='$(BUILD)' TAG='$(TAG)' SAN='$(SAN)' \
-		COVERAGE='$(COVERAGE)' WINDOWS='$(WINDOWS)' RUN='$(RUN)' tooling/test.sh $<
+		COVERAGE='$(COVERAGE)' WINDOWS='$(WINDOWS)' MACOS='$(MACOS)' RUN='$(RUN)' tooling/test.sh $<
 
 FORCE:
 

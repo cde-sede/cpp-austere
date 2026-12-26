@@ -1,8 +1,9 @@
 // expect: exit 0
 // link: libc
-// ca::sys::realpath (own resolution on linux x86-64) against glibc's realpath: relative and
+// ca::sys::realpath (own resolution on linux x86-64) against libc's realpath: relative and
 // absolute symlinks, chains, a loop, ".." through a symlink, a trailing slash on a file, and
 // missing components; same text, or the same error.
+#include "1-primitives/config/platform.hpp"
 #include "1-primitives/memory/string_length.hpp"
 #include "3-system/error/last_error.hpp"
 #include "3-system/file/chdir.hpp"
@@ -12,12 +13,18 @@
 #include "3-system/file/open.hpp"
 #include "3-system/file/realpath.hpp"
 #include "3-system/file/symlink.hpp"
+#include "3-system/fs/options.hpp"
 #include "3-system/memory/free.hpp"
 
 extern "C" auto realpath(const char* path, char* resolved) noexcept -> char*;
 extern "C" auto free(void* block) noexcept -> void;
 extern "C" auto strcmp(const char* a, const char* b) noexcept -> int;
+#if ca_platform(macos)
+extern "C" auto __error(void) noexcept -> int*;
+#define __errno_location __error
+#else
 extern "C" auto __errno_location(void) noexcept -> int*;
+#endif
 
 static auto agrees(const char* const path) -> bool {
 	char* const libc = realpath(path, nullptr);
@@ -40,7 +47,7 @@ auto main(void) -> int {
 		return 1;
 	if (!ca::sys::mkdir("a", 0700U) || !ca::sys::mkdir("a/b", 0700U))
 		return 2;
-	auto file = ca::sys::open("a/b/file", 0100 | 01, 0600U);
+	auto file = ca::sys::open("a/b/file", ca::fs::create_t::OPEN_VALUE | ca::fs::access::WRITE_ONLY, 0600U);
 	if (!file || !ca::sys::close(*file))
 		return 3;
 	if (!ca::sys::symlink("a/b", "relative") || !ca::sys::symlink(dir, "absolute") || !ca::sys::symlink("relative", "chain"))

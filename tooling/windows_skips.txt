@@ -14,6 +14,7 @@ sys_last_error Linux system calls
 sys_terminal_group Linux system calls
 sys_terminal_settings Linux system calls
 sys_thread Linux system calls
+sys_transfer_limit /dev/null
 sys_vdso_civil the vDSO
 syscall_noreturn Linux system calls
 syscall_raw Linux system calls

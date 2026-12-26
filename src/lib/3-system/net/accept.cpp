@@ -11,8 +11,21 @@
 #include "3-system/syscall/syscalls.hpp"
 
 #include <errno.h>
+#include <fcntl.h>
 #include <sys/socket.h>
 
+
+#if !ca_platform(linux)
+
+/* The BSDs give the new socket the listener's O_NONBLOCK: cleared unless asked for. */
+[[nodiscard]] static auto replace_flags(const int peer, const int flags) noexcept -> ca::result<void> {
+
+	if ((flags & ca::fs::impl::NONBLOCK) == 0 && ::fcntl(peer, F_SETFL, 0) == -1) [[unlikely]]
+		return ca::failure{ca::sys::impl::libc_error()};
+	return ca::sys::impl::apply_open_flags(peer, flags);
+}
+
+#endif
 
 [[nodiscard]] auto ca::sys::accept(const int fd, const int flags) noexcept -> ca::result<int> {
 
@@ -37,7 +50,7 @@
 	if (peer == -1) [[unlikely]]
 		return ca::failure{ca::sys::impl::libc_error()};
 #	if !ca_platform(linux)
-	const auto applied = ca::sys::impl::apply_open_flags(peer, flags);
+	const auto applied = replace_flags(peer, flags);
 	if (!applied) [[unlikely]] {
 		ca::sys::impl::discard_socket(peer);
 		return applied.propagate();

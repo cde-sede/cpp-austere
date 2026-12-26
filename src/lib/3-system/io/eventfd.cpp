@@ -65,7 +65,9 @@ static_assert(EFD_NONBLOCK == O_NONBLOCK && EFD_CLOEXEC == O_CLOEXEC);
 
 [[nodiscard]] auto ca::sys::eventfd_read(const int fd) noexcept -> ca::result<ca::u64> {
 
+#if ca_platform(linux)
 	ca::u64 value{0U};
+#endif
 #if ca_platform(linux) && ca_architecture(x86_64)
 	const auto done = ca::syscall::restarting([&] {
 		return ca::syscall::read(fd, &value, sizeof(value));

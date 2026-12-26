@@ -1,3 +1,4 @@
+#include "1-primitives/config/platform.hpp"
 #include "2-vocabulary/error.hpp"
 #include "2-vocabulary/failure.hpp"
 #include "3-system/environment/environ.hpp"
@@ -13,8 +14,10 @@
 
 static_assert(ca::sys::impl::spawn_sets_process_group == POSIX_SPAWN_SETPGROUP);
 static_assert(ca::sys::impl::spawn_sets_signal_mask == POSIX_SPAWN_SETSIGMASK);
+#if ca_platform(linux)
 static_assert(sizeof(ca::sys::impl::spawn_attributes) <= sizeof(::posix_spawnattr_t));
 static_assert(alignof(ca::sys::impl::spawn_attributes) <= alignof(::posix_spawnattr_t));
+#endif
 
 [[nodiscard]] static auto spawn(pid_t* const child, const char* const path, const bool search, char* const* const argv, char* const* const envp, const posix_spawn_file_actions_t* const actions, const posix_spawnattr_t* const attributes) noexcept -> int {
 

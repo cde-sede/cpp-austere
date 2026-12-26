@@ -39,6 +39,10 @@
 # status 29 (STATUS_ILLEGAL_INSTRUCTION, truncated) as a trap, and skips a test, naming what is
 # missing, when it needs a system header or a ca function Windows has not, or when
 # tooling/windows_skips.txt lists it.
+#
+# MACOS=1 (a macOS CXX, or a Mac): links against libSystem only, runs the program with RUN, and
+# skips a test as WINDOWS=1 does, with tooling/macos_skips.txt. RUN=none (arm64 programs on
+# Linux): a test that must run is skipped once it links, and still fails when it does not.
 
 ulimit -c 0
 test=$1
@@ -93,7 +97,7 @@ shared=$(sed -n 's|^// shared: ||p' "$test")
 extra=
 # Fixtures load through ca::dl, without libc nor a sanitizer runtime: built uninstrumented.
 fixture_flags=$(printf '%s\n' $CXXFLAGS | grep -v -e '^-fsanitize' -e '^-fno-sanitize' -e '^-fprofile' -e '^-fcoverage' | tr '\n' ' ')
-if [ -n "$shared" ] && [ "$WINDOWS" != 1 ]; then
+if [ -n "$shared" ] && [ "$WINDOWS" != 1 ] && [ "$MACOS" != 1 ]; then
 	mkdir -p "$libraries"
 	extra=-DCA_TEST_LIBRARIES=\"$libraries\"
 	while read -r library source flags; do
@@ -132,6 +136,13 @@ check() {
 			-e 's/.*fatal error: \(.*\): No such file.*/<\1>/p' | head -1)
 		[ -n "$absent" ] && skip "not on Windows: $absent"
 	fi
+	if [ "$MACOS" = 1 ] && [ "$kind" != error ] && [ $built -ne 0 ]; then
+		absent=$(printf '%s\n' "$out" | sed -n -e 's/.*undefined symbol: \(_*ZNK*2ca.*\)/\1/p' \
+			-e 's/.*"\(ca::.*\)", referenced from:.*/\1/p' \
+			-e "s/.*fatal error: '\(.*\)' file not found.*/<\1>/p" | head -1 | c++filt -_)
+		[ -n "$absent" ] && skip "not on macOS: $absent"
+	fi
+	[ "$RUN" = none ] && [ "$kind" != error ] && [ $built -eq 0 ] && skip "links, not run"
 	failure=
 	case $kind in
 	error)
@@ -186,6 +197,23 @@ if [ "$WINDOWS" = 1 ]; then
 	[ -n "$shared" ] && skip "ELF fixtures, not on Windows"
 	[ "$link" = both ] && link=libc
 	exe=.exe
+fi
+if [ "$MACOS" = 1 ]; then
+	reason=$(sed -n "s/^$name //p" tooling/macos_skips.txt)
+	case $reason in
+	"darling: "*)
+		case $RUN in
+		*darling.sh) skip "not under Darling: ${reason#darling: }" ;;
+		esac ;;
+	"arm64: "*)
+		case $CXX-$(uname -sm) in
+		*aarch64-macos* | *"Darwin arm64") skip "not on arm64: ${reason#arm64: }" ;;
+		esac ;;
+	?*) skip "not on macOS: $reason" ;;
+	esac
+	[ "$link" = freestanding ] && skip "freestanding, not on macOS"
+	[ -n "$shared" ] && skip "ELF fixtures, not on macOS"
+	[ "$link" = both ] && link=libc
 fi
 case $link in
 freestanding)

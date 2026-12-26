@@ -11,10 +11,13 @@
 
 #	include <windows.h>
 #else
+#	include <fcntl.h>
 #	include <unistd.h>
 #endif
 
 
+/* macOS: fsync stops at the drive, whose cache only F_FULLFSYNC flushes; file systems without it
+   get fsync. */
 [[nodiscard]] auto ca::sys::fsync(const int fd) noexcept -> ca::result<void> {
 
 #if ca_platform(windows)
@@ -27,6 +30,10 @@
 #elif ca_platform(linux) && ca_architecture(x86_64)
 	return ca::syscall::fsync(fd).transform([](ca::isz) {});
 #else
+#	if ca_platform(macos)
+	if (::fcntl(fd, F_FULLFSYNC) != -1)
+		return ca::result<void>{};
+#	endif
 	if (::fsync(fd) == -1) [[unlikely]]
 		return ca::failure{ca::sys::impl::libc_error()};
 	return ca::result<void>{};

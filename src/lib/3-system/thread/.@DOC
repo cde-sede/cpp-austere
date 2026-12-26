@@ -14,8 +14,7 @@ pointer, so the thread is a pthread. Both keep the same contract. On Windows mak
 `sys::futex_wait(word, expected)` sleeps while a `ca::atomic<u32>` holds expected, until a
 `sys::futex_wake(word, count)`; `futex_wait_until(word, expected, deadline)` gives up with
 `errc::timed_out` at a monotonic deadline. Either may return early, so callers loop on the word.
-Words are process-private. Linux and Windows; elsewhere a wait yields once, which keeps every loop
-correct but spinning. The primitives built on them are in `sync/`. `sys::yield()` gives the CPU
+Words are process-private. On macOS they go through libSystem's `__ulock_wait`. The primitives built on them are in `sync/`. `sys::yield()` gives the CPU
 to another runnable thread.
 
 The slots are the POSIX thread-specific keys, reduced to what C++ `thread_local` cannot do.

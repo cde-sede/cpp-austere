@@ -2,6 +2,7 @@
 #include "1-primitives/config/platform.hpp"
 #include "3-system/syscall/syscalls.hpp"
 #include "3-system/thread/futex_wake.hpp"
+#include "3-system/thread/impl/ulock.hpp"
 
 #if ca_platform(linux)
 #	include <limits.h>
@@ -27,8 +28,11 @@ static auto wake_on(ca::u32* const address, const ca::u32 count) noexcept -> voi
 	static_cast<void>(ca::syscall::invoke(SYS_futex, address, FUTEX_WAKE_PRIVATE, wake, nullptr, nullptr, 0));
 #	endif
 #else
-	static_cast<void>(address);
-	static_cast<void>(count);
+	const ca::u32 operation = ca::sys::impl::ulock_compare_and_wait | ca::sys::impl::ulock_no_errno;
+	if (count == 1U)
+		static_cast<void>(::__ulock_wake(operation, address, 0U));
+	else if (count != 0U)
+		static_cast<void>(::__ulock_wake(operation | ca::sys::impl::ulock_wake_all, address, 0U));
 #endif
 }
 

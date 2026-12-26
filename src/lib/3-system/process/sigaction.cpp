@@ -63,7 +63,7 @@ static constexpr unsigned long RESTORER = 0x04000000UL;
 
 	struct ::sigaction action{};
 	action.sa_handler = handler;
-	::sigemptyset(&action.sa_mask);
+	(::sigemptyset)(&action.sa_mask);
 	action.sa_flags = static_cast<int>(flags);
 	if (::sigaction(signal, &action, nullptr) == -1) [[unlikely]]
 		return ca::failure{ca::sys::impl::libc_error()};

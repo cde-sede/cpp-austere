@@ -76,7 +76,7 @@ c++ -std=c++2c -nostdinc++ -fno-exceptions -fno-rtti -I src/lib prog.cpp -nostdl
 |---|---|---|
 | [1-primitives](1-primitives.md) | 396 | 220/220 |
 | [2-vocabulary](2-vocabulary.md) | 72 | 24/24 |
-| [3-system](3-system.md) | 301 | 7/7 |
+| [3-system](3-system.md) | 303 | 7/7 |
 | [4-lifecycle](4-lifecycle.md) | 50 | 72/72 |
 | [5-collections](5-collections.md) | 170 | 49/49 |
 | [6-resources](6-resources.md) | 88 | 11/11 |
@@ -696,6 +696,7 @@ Layer 3: the boundary with the operating system.
 - [`io/terminal_size.hpp`](3-system.md#ioterminalsizehpp) - Size of a terminal window, in character cells.
 - [`io/writev.hpp`](3-system.md#iowritevhpp) - Writes buffers in order, as one write; returns how many bytes.
 - [`io/impl/apply_open_flags.hpp`](3-system.md#ioimplapplyopenflagshpp)
+- [`io/impl/bounded_buffers.hpp`](3-system.md#ioimplboundedbuffershpp)
 - [`io/impl/epoll_control.hpp`](3-system.md#ioimplepollcontrolhpp)
 - [`io/impl/terminal_layout.hpp`](3-system.md#ioimplterminallayouthpp)
 - [`machine/gethostname.hpp`](3-system.md#machinegethostnamehpp) - Writes the host name into buffer, NUL-terminated; returns its length.
@@ -841,6 +842,7 @@ Layer 3: the boundary with the operating system.
 - [`thread/impl/ordered_keys.hpp`](3-system.md#threadimplorderedkeyshpp) - ca's own thread keys: 32 slots, values in thread_local storage, callbacks run by stage from the d...
 - [`thread/impl/thread_exit.hpp`](3-system.md#threadimplthreadexithpp) - What a thread runs as it ends, without libc: the destructors of its thread_local objects (what li...
 - [`thread/impl/tls.hpp`](3-system.md#threadimpltlshpp) - Thread-local storage without libc (x86-64 variant II): each thread's copy of the elf::segment_typ...
+- [`thread/impl/ulock.hpp`](3-system.md#threadimplulockhpp) - macOS's futex, in libSystem since 10.12 without a header; what libc++ waits on.
 - [`time/calendar_time.hpp`](3-system.md#timecalendartimehpp) - A moment as a date and time of day in some time zone, by utc_time or local_time.
 - [`time/clock.hpp`](3-system.md#timeclockhpp) - Clocks to read with now().
 - [`time/local_time.hpp`](3-system.md#timelocaltimehpp) - Date and time of seconds since the epoch, in the local time zone (TZ, or /etc/localtime, re-read...

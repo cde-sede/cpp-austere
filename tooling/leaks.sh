@@ -26,6 +26,23 @@ deps() {
 }
 baseline=$(deps /dev/null)
 
+# names NM_FLAGS FILE: the symbols nm lists, without the underscore Mach-O adds to each.
+names() {
+	case $CXX-$(uname -s) in
+	*macos*) llvm-nm $1 "$2" 2>/dev/null | awk 'NF > 1 { sub(/^_/, "", $NF); print $NF }' ;;
+	*Darwin) nm $1 "$2" 2>/dev/null | awk '/^ *[^ ]*:$/ { next } NF { sub(/^_/, "", $NF); print $NF }' ;;
+	*) nm $1 "$2" 2>/dev/null | awk 'NF > 1 { print $NF }' ;;
+	esac
+}
+
+# references FILE: the C_SYMBOLS an ELF object uses, those it defines too.
+references() {
+	case $CXX-$(uname -s) in
+	*macos* | *Darwin) ;;
+	*) readelf -rW "$1" | awk '{ print $5 }' | grep -x -F "$(printf '%s\n' $C_SYMBOLS)" ;;
+	esac
+}
+
 for header in $(find src/lib -name '*.hpp' | sort); do
 	outside=$(deps "$header" | grep -v '^src/lib/' | grep -v -x -F "${baseline:-/}")
 	if [ -n "$outside" ]; then
@@ -35,7 +52,7 @@ for header in $(find src/lib -name '*.hpp' | sort); do
 	fi
 done
 
-symbols=$(nm -g --defined-only "$LIB" 2>/dev/null | awk 'NF == 3 { print $3 }' \
+symbols=$(names '-g --defined-only' "$LIB" \
 	| grep -v -E "$inside_ca" | grep -v -x -F "$(printf '%s\n' $C_SYMBOLS)" | grep -v -E '^__ubsan_handle_[a-z0-9_]+$')
 if [ -n "$symbols" ]; then
 	printf '  LEAK  %s defines symbols outside ca:\n' "$LIB"
@@ -43,7 +60,7 @@ if [ -n "$symbols" ]; then
 	status=1
 fi
 
-helpers=$(nm -u "$LIB" 2>/dev/null | awk '{ print $2 }' | grep -E '^__[a-z0-9]+[dt]i[0-9]$|^__(u)?(div|mod)ti3$|^__cpu_(model|indicator)' | sort -u)
+helpers=$(names -u "$LIB" | grep -E '^__[a-z0-9]+[dt]i[0-9]$|^__(u)?(div|mod)ti3$|^__cpu_(model|indicator)' | sort -u)
 if [ -n "$helpers" ]; then
 	printf '  LEAK  %s references compiler runtime (libgcc) helpers, absent without it:\n' "$LIB"
 	printf '%s\n' "$helpers" | sed 's/^/          /'
@@ -51,8 +68,7 @@ if [ -n "$helpers" ]; then
 fi
 
 for object in $(find "$(dirname "$LIB")/src/lib/1-primitives" -name '*.o' 2>/dev/null | sort); do
-	outside=$( (nm -u "$object" | awk '{ print $2 }'; readelf -rW "$object" | awk '{ print $5 }' \
-		| grep -x -F "$(printf '%s\n' $C_SYMBOLS)") | grep -v -E "$inside_ca" | sort -u)
+	outside=$( (names -u "$object"; references "$object") | grep -v -E "$inside_ca" | sort -u)
 	if [ -n "$outside" ]; then
 		printf '  LEAK  %s (layer 1) references symbols outside ca:\n' "$object"
 		printf '%s\n' "$outside" | sed 's/^/          /'
@@ -61,6 +77,6 @@ for object in $(find "$(dirname "$LIB")/src/lib/1-primitives" -name '*.o' 2>/dev
 done
 
 if [ $status -eq 0 ]; then
-	echo "leaks: none ($(find src/lib -name '*.hpp' | wc -l) headers, $(nm -g --defined-only "$LIB" | awk 'NF == 3' | wc -l) symbols, $CXX)"
+	echo "leaks: none ($(find src/lib -name '*.hpp' | wc -l) headers, $(names '-g --defined-only' "$LIB" | wc -l) symbols, $CXX)"
 fi
 exit $status
