@@ -25,8 +25,8 @@ namespace ca {
 		   place, `client.start(endpoint, {.method = "POST", .target = "/new", .body = text})`.
 		   - method: any but CONNECT.
 		   - target: the path and the query, percent-encoded already: "/a?b=c".
-		   - authority: the host the request is for, with its port when it is not 80; the endpoint's
-		     address when empty.
+		   - authority: the host the request is for, with its port when it is not 80, or 443 over TLS;
+		     the endpoint's address when empty. Over TLS the server has to prove it is that host.
 		   - fields: header fields. Naming one that frames the message (host, content-length,
 		     transfer-encoding, connection, ...) is errc::invalid_argument.
 		   - body: the whole body, copied.

@@ -4,7 +4,9 @@
 #define ca_include_tls_hpp
 
 #include "5-collections/tls/alert_of.hpp"
+#include "5-collections/tls/client_engine.hpp"
 #include "5-collections/tls/credentials.hpp"
+#include "5-collections/tls/roots.hpp"
 #include "5-collections/tls/server_engine.hpp"
 #include "6-resources/tls/openssl.hpp"
 

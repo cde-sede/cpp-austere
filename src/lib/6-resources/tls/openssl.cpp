@@ -2,14 +2,17 @@
 #include "1-primitives/integers/usz.hpp"
 #include "1-primitives/memory/copy_bytes.hpp"
 #include "1-primitives/utility/move.hpp"
+#include "2-vocabulary/borrowed_slice.hpp"
 #include "2-vocabulary/failure.hpp"
 #include "2-vocabulary/span.hpp"
 #include "2-vocabulary/sv/str.hpp"
 #include "3-system/error/errc.hpp"
+#include "5-collections/tls/alert.hpp"
 #include "5-collections/tls/cipher.hpp"
 #include "5-collections/tls/crypto_state.hpp"
 #include "5-collections/tls/crypto_table.hpp"
 #include "5-collections/tls/group.hpp"
+#include "5-collections/tls/impl/server_name.hpp"
 #include "5-collections/tls/private_key.hpp"
 #include "5-collections/tls/signature_scheme.hpp"
 #include "6-resources/dl/foreign_call.hpp"
@@ -29,6 +32,21 @@ namespace {
 	constexpr int ED25519 = 1087;
 	constexpr int PSS_PADDING = 6;
 	constexpr int SALT_AS_DIGEST = -1;
+
+	/* X509_V_ERR_*, and X509_CHECK_FLAG_NO_PARTIAL_WILDCARDS with NEVER_CHECK_SUBJECT: names are those
+	   of subjectAltName only, a wildcard a whole label (RFC 9525). */
+	constexpr int NO_ISSUER = 2;
+	constexpr int NOT_YET_VALID = 9;
+	constexpr int EXPIRED = 10;
+	constexpr int SELF_SIGNED = 18;
+	constexpr int SELF_SIGNED_IN_CHAIN = 19;
+	constexpr int NO_LOCAL_ISSUER = 20;
+	constexpr int NO_LEAF_SIGNATURE = 21;
+	constexpr int UNTRUSTED = 27;
+	constexpr unsigned int NAME_FLAGS = 0x4U | 0x20U;
+
+	/* 112 bits: RSA keys of 2048, no SHA-1. */
+	constexpr int SECURITY_LEVEL = 2;
 
 	template <typename F>
 	[[nodiscard]] auto find(const ca::dl::foreign_library& library, const ca::sv::str name, F*& function) noexcept -> bool {
@@ -163,23 +181,54 @@ namespace {
 		return done;
 	}
 
-	[[nodiscard]] auto agree(void* const provider, const ca::tls::group group, const ca::span<const ca::byte> peer, const ca::span<ca::byte> share, const ca::span<ca::byte> secret) noexcept -> ca::result<void> {
-
-		const functions& f = of(provider);
-		void* const own = group == ca::tls::group::x25519
+	/* A new key pair of group; null when there is none. */
+	[[nodiscard]] auto new_pair(const functions& f, const ca::tls::group group) noexcept -> void* {
+		return group == ca::tls::group::x25519
 			? ca::dl::foreign_call(f._evp_pkey_q_keygen, nullptr, nullptr, "X25519")
 			: ca::dl::foreign_call(f._evp_pkey_q_keygen, nullptr, nullptr, "EC", "P-256");
+	}
+
+	[[nodiscard]] auto offer(void* const provider, const ca::tls::group group, const ca::span<ca::byte> share) noexcept -> ca::result<void*> {
+
+		const functions& f = of(provider);
+		void* const own = new_pair(f, group);
 		if (own == nullptr) [[unlikely]]
 			return refused(f);
-		void* const theirs = peer_key(f, own, group, peer);
-		const bool done = theirs != nullptr && put_share(f, own, share) && derive(f, own, theirs, secret);
-		ca::dl::foreign_call(f._evp_pkey_free, theirs);
+		if (put_share(f, own, share)) [[likely]]
+			return own;
 		ca::dl::foreign_call(f._evp_pkey_free, own);
+		return refused(f);
+	}
+
+	[[nodiscard]] auto complete(void* const provider, void* const own, const ca::tls::group group, const ca::span<const ca::byte> peer, const ca::span<ca::byte> secret) noexcept -> ca::result<void> {
+
+		const functions& f = of(provider);
+		void* const theirs = peer_key(f, own, group, peer);
+		const bool done = theirs != nullptr && derive(f, own, theirs, secret);
+		ca::dl::foreign_call(f._evp_pkey_free, theirs);
 		return done ? ca::result<void>{} : ca::result<void>{refused(f)};
+	}
+
+	[[nodiscard]] auto agree(void* const provider, const ca::tls::group group, const ca::span<const ca::byte> peer, const ca::span<ca::byte> share, const ca::span<ca::byte> secret) noexcept -> ca::result<void> {
+
+		const auto own = offer(provider, group, share);
+		if (!own) [[unlikely]]
+			return own.propagate();
+		const auto done = complete(provider, *own, group, peer, secret);
+		ca::dl::foreign_call(of(provider)._evp_pkey_free, *own);
+		return done;
 	}
 
 
 	// -- SIGNATURE ----------------------------------------------------------
+
+	/* Whether key is an EC key on the curve OpenSSL calls curve. */
+	[[nodiscard]] auto is_on(const functions& f, const void* const key, const ca::sv::str curve) noexcept -> bool {
+
+		char name[32] = {};
+		ca::usz length = 0U;
+		return ca::dl::foreign_call(f._evp_pkey_get_group_name, key, name, sizeof(name), &length) == 1 && ca::sv::str{name} == curve;
+	}
 
 	/* How key signs; false for a key TLS 1.3 has no use of here. */
 	[[nodiscard]] auto scheme_of(const functions& f, const void* const key, ca::tls::signature_scheme& scheme) noexcept -> bool {
@@ -192,12 +241,9 @@ namespace {
 		case ED25519:
 			scheme = ca::tls::signature_scheme::ed25519;
 			return true;
-		case EC: {
-			char name[32] = {};
-			ca::usz length = 0U;
+		case EC:
 			scheme = ca::tls::signature_scheme::ecdsa_secp256r1_sha256;
-			return ca::dl::foreign_call(f._evp_pkey_get_group_name, key, name, sizeof(name), &length) == 1 && ca::sv::str{name} == ca::sv::str{"prime256v1"};
-		}
+			return is_on(f, key, "prime256v1");
 		default:
 			return false;
 		}
@@ -239,7 +285,175 @@ namespace {
 		return size;
 	}
 
-	constexpr ca::tls::crypto_table TABLE{sha256_begin, sha256_add, sha256_end, aead_begin, aead_end, seal, open, agree, load_key, free_key, sign};
+	/* Whether key is of the kind scheme is for. */
+	[[nodiscard]] auto fits(const functions& f, const void* const key, const ca::tls::signature_scheme scheme) noexcept -> bool {
+
+		const int kind = ca::dl::foreign_call(f._evp_pkey_get_base_id, key);
+		switch (scheme) {
+		case ca::tls::signature_scheme::ecdsa_secp256r1_sha256:
+			return kind == EC && is_on(f, key, "prime256v1");
+		case ca::tls::signature_scheme::ecdsa_secp384r1_sha384:
+			return kind == EC && is_on(f, key, "secp384r1");
+		case ca::tls::signature_scheme::rsa_pss_rsae_sha256:
+			return kind == RSA && ca::dl::foreign_call(f._evp_pkey_get_bits, key) >= 2048;
+		case ca::tls::signature_scheme::ed25519:
+			return kind == ED25519;
+		}
+		return false;
+	}
+
+	[[nodiscard]] auto verify(void* const provider, void* const key, const ca::tls::signature_scheme scheme, const ca::span<const ca::byte> content, const ca::span<const ca::byte> signature) noexcept -> ca::result<void> {
+
+		const functions& f = of(provider);
+		if (!fits(f, key, scheme))
+			return refused(f);
+		void* const context = ca::dl::foreign_call(f._evp_md_ctx_new);
+		if (context == nullptr) [[unlikely]]
+			return ca::failure{ca::errc::out_of_memory};
+		const void* hash = nullptr;
+		if (scheme == ca::tls::signature_scheme::ecdsa_secp384r1_sha384)
+			hash = ca::dl::foreign_call(f._evp_sha384);
+		else if (scheme != ca::tls::signature_scheme::ed25519)
+			hash = ca::dl::foreign_call(f._evp_sha256);
+		void* options = nullptr;
+		bool done = ca::dl::foreign_call(f._evp_digest_verify_init, context, &options, hash, nullptr, key) == 1;
+		if (done && scheme == ca::tls::signature_scheme::rsa_pss_rsae_sha256)
+			done = ca::dl::foreign_call(f._evp_pkey_ctx_set_rsa_padding, options, PSS_PADDING) == 1 && ca::dl::foreign_call(f._evp_pkey_ctx_set_rsa_pss_saltlen, options, SALT_AS_DIGEST) == 1;
+		done = done && ca::dl::foreign_call(f._evp_digest_verify, context, signature.data(), signature.size(), content.data(), content.size()) == 1;
+		ca::dl::foreign_call(f._evp_md_ctx_free, context);
+		return done ? ca::result<void>{} : ca::result<void>{refused(f)};
+	}
+
+
+	// -- CERTIFICATES -------------------------------------------------------
+
+	[[nodiscard]] auto new_roots(void* const provider, const bool of_system) noexcept -> ca::result<void*> {
+
+		const functions& f = of(provider);
+		void* const store = ca::dl::foreign_call(f._x509_store_new);
+		if (store == nullptr) [[unlikely]]
+			return ca::failure{ca::errc::out_of_memory};
+		if (!of_system || ca::dl::foreign_call(f._x509_store_set_default_paths, store) == 1) [[likely]] {
+			ca::dl::foreign_call(f._err_clear_error);
+			return store;
+		}
+		ca::dl::foreign_call(f._x509_store_free, store);
+		return refused(f);
+	}
+
+	/* A certificate from DER; null when it is none, or has something after it. */
+	[[nodiscard]] auto read_certificate(const functions& f, const ca::span<const ca::byte> der) noexcept -> void* {
+
+		const ca::byte* at = der.data();
+		void* const certificate = ca::dl::foreign_call(f._d2i_x509, nullptr, &at, static_cast<long>(der.size()));
+		if (certificate == nullptr || at == der.data() + der.size())
+			return certificate;
+		ca::dl::foreign_call(f._x509_free, certificate);
+		return nullptr;
+	}
+
+	[[nodiscard]] auto add_root(void* const provider, void* const roots, const ca::span<const ca::byte> der) noexcept -> ca::result<void> {
+
+		const functions& f = of(provider);
+		void* const certificate = read_certificate(f, der);
+		if (certificate == nullptr)
+			return refused(f);
+		const bool added = ca::dl::foreign_call(f._x509_store_add_cert, roots, certificate) == 1;
+		ca::dl::foreign_call(f._x509_free, certificate);
+		return added ? ca::result<void>{} : ca::result<void>{refused(f)};
+	}
+
+	auto free_roots(void* const provider, void* const roots) noexcept -> void {
+		ca::dl::foreign_call(of(provider)._x509_store_free, roots);
+	}
+
+	/* Has the check of context fail unless the certificate is for name. */
+	[[nodiscard]] auto expect_name(const functions& f, void* const context, const ca::sv::str name) noexcept -> bool {
+
+		if (!ca::tls::impl::is_server_name(name))
+			return false;
+		char text[ca::tls::impl::MAX_NAME + 1U] = {};
+		ca::copy_bytes(text, name.data(), name.size());
+		void* const rules = ca::dl::foreign_call(f._x509_store_ctx_get0_param, context);
+		ca::dl::foreign_call(f._x509_verify_param_set_auth_level, rules, SECURITY_LEVEL);
+		ca::dl::foreign_call(f._x509_verify_param_set_hostflags, rules, NAME_FLAGS);
+		if (ca::tls::impl::is_address(name))
+			return ca::dl::foreign_call(f._x509_verify_param_set1_ip_asc, rules, text) == 1;
+		return ca::dl::foreign_call(f._x509_verify_param_set1_host, rules, text, name.size()) == 1;
+	}
+
+	[[nodiscard]] auto reason_of(const int error) noexcept -> ca::tls::alert {
+		switch (error) {
+		case NOT_YET_VALID:
+		case EXPIRED:
+			return ca::tls::alert::certificate_expired;
+		case NO_ISSUER:
+		case SELF_SIGNED:
+		case SELF_SIGNED_IN_CHAIN:
+		case NO_LOCAL_ISSUER:
+		case NO_LEAF_SIGNATURE:
+		case UNTRUSTED:
+			return ca::tls::alert::unknown_ca;
+		default:
+			return ca::tls::alert::bad_certificate;
+		}
+	}
+
+	/* leaf's public key, once it is found good for name with others and the roots. */
+	[[nodiscard]] auto judge(const functions& f, void* const roots, void* const leaf, void* const others, const ca::sv::str name) noexcept -> ca::result<void*, ca::tls::alert> {
+
+		void* const context = ca::dl::foreign_call(f._x509_store_ctx_new);
+		const bool ready = context != nullptr && ca::dl::foreign_call(f._x509_store_ctx_init, context, roots, leaf, others) == 1
+			&& ca::dl::foreign_call(f._x509_store_ctx_set_default, context, "ssl_server") == 1;
+		ca::tls::alert why = ca::tls::alert::internal_error;
+		void* key = nullptr;
+		if (ready) [[likely]] {
+			why = ca::tls::alert::bad_certificate;
+			if (expect_name(f, context, name)) {
+				if (ca::dl::foreign_call(f._x509_verify_cert, context) == 1)
+					key = ca::dl::foreign_call(f._x509_get_pubkey, leaf);
+				else
+					why = reason_of(ca::dl::foreign_call(f._x509_store_ctx_get_error, context));
+			}
+		}
+		ca::dl::foreign_call(f._x509_store_ctx_free, context);
+		if (key == nullptr)
+			return ca::failure{why};
+		return key;
+	}
+
+	[[nodiscard]] auto verify_chain(void* const provider, void* const roots, const ca::borrowed_slice<const ca::span<const ca::byte>> chain, const ca::sv::str name) noexcept -> ca::result<void*, ca::tls::alert> {
+
+		const functions& f = of(provider);
+		void* const all = ca::dl::foreign_call(f._openssl_sk_new_null);
+		if (all == nullptr) [[unlikely]]
+			return ca::failure{ca::tls::alert::internal_error};
+		void* leaf = nullptr;
+		bool whole = !chain.empty();
+		for (const ca::span<const ca::byte> der : chain) {
+			void* const certificate = read_certificate(f, der);
+			whole = certificate != nullptr;
+			if (!whole)
+				break;
+			leaf = leaf == nullptr ? certificate : leaf;
+			if (ca::dl::foreign_call(f._openssl_sk_push, all, certificate) <= 0) [[unlikely]] {
+				ca::dl::foreign_call(f._x509_free, certificate);
+				whole = false;
+				break;
+			}
+		}
+		ca::result<void*, ca::tls::alert> judged = ca::failure{ca::tls::alert::bad_certificate};
+		if (whole)
+			judged = judge(f, roots, leaf, all, name);
+		ca::dl::foreign_call(f._openssl_sk_pop_free, all, f._x509_free);
+		ca::dl::foreign_call(f._err_clear_error);
+		return judged;
+	}
+
+	constexpr ca::tls::crypto_table TABLE{
+		sha256_begin, sha256_add, sha256_end, aead_begin, aead_end, seal, open, agree, load_key, free_key, sign,
+		offer, complete, new_roots, add_root, free_roots, verify_chain, verify,
+	};
 
 } // namespace
 
@@ -290,6 +504,30 @@ ca::tls::openssl::openssl(ca::dl::foreign_library&& library, const ca::tls::impl
 	found = find(library, "EVP_sha256", functions._evp_sha256) && found;
 	found = find(library, "EVP_DigestSignInit", functions._evp_digest_sign_init) && found;
 	found = find(library, "EVP_DigestSign", functions._evp_digest_sign) && found;
+	found = find(library, "EVP_sha384", functions._evp_sha384) && found;
+	found = find(library, "EVP_DigestVerifyInit", functions._evp_digest_verify_init) && found;
+	found = find(library, "EVP_DigestVerify", functions._evp_digest_verify) && found;
+	found = find(library, "d2i_X509", functions._d2i_x509) && found;
+	found = find(library, "X509_free", functions._x509_free) && found;
+	found = find(library, "X509_get_pubkey", functions._x509_get_pubkey) && found;
+	found = find(library, "X509_STORE_new", functions._x509_store_new) && found;
+	found = find(library, "X509_STORE_free", functions._x509_store_free) && found;
+	found = find(library, "X509_STORE_add_cert", functions._x509_store_add_cert) && found;
+	found = find(library, "X509_STORE_set_default_paths", functions._x509_store_set_default_paths) && found;
+	found = find(library, "X509_STORE_CTX_new", functions._x509_store_ctx_new) && found;
+	found = find(library, "X509_STORE_CTX_free", functions._x509_store_ctx_free) && found;
+	found = find(library, "X509_STORE_CTX_init", functions._x509_store_ctx_init) && found;
+	found = find(library, "X509_STORE_CTX_set_default", functions._x509_store_ctx_set_default) && found;
+	found = find(library, "X509_STORE_CTX_get0_param", functions._x509_store_ctx_get0_param) && found;
+	found = find(library, "X509_STORE_CTX_get_error", functions._x509_store_ctx_get_error) && found;
+	found = find(library, "X509_verify_cert", functions._x509_verify_cert) && found;
+	found = find(library, "X509_VERIFY_PARAM_set_auth_level", functions._x509_verify_param_set_auth_level) && found;
+	found = find(library, "X509_VERIFY_PARAM_set_hostflags", functions._x509_verify_param_set_hostflags) && found;
+	found = find(library, "X509_VERIFY_PARAM_set1_host", functions._x509_verify_param_set1_host) && found;
+	found = find(library, "X509_VERIFY_PARAM_set1_ip_asc", functions._x509_verify_param_set1_ip_asc) && found;
+	found = find(library, "OPENSSL_sk_new_null", functions._openssl_sk_new_null) && found;
+	found = find(library, "OPENSSL_sk_push", functions._openssl_sk_push) && found;
+	found = find(library, "OPENSSL_sk_pop_free", functions._openssl_sk_pop_free) && found;
 	found = find(library, "CRYPTO_free", functions._crypto_free) && found;
 	found = find(library, "ERR_clear_error", functions._err_clear_error) && found;
 	if (found) [[likely]]

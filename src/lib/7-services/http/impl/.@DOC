@@ -10,6 +10,8 @@ allocator.
 | `default_options` | the options of a server given none |
 | `client_core` | the table of a client's connections, which of them a call gets, their memory |
 | `client_connection` | a socket to a server, its engine, its timer and the call it carries |
+| `client_tls` | the host a client's connection is for, and its TLS engine |
+| `authority_of` | an endpoint as the authority of a request, and the host in one |
 | `call_table` | the calls into the types of a `client<H, A>` |
 | `default_client_options` | the options of a client, and of a `fetch`, given none |
 

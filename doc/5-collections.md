@@ -16,7 +16,7 @@ Layer 5: the owning data structures, and formatting, which only needs them and t
 | `concurrent/` | `spsc_queue`, `mpmc_queue`, `channel`: queues shared between threads |
 | `fs/` | `fs::path` |
 | `http/` | `http::h1_engine`, `http::h2_engine`: HTTP/1 and HTTP/2 over bytes, without I/O; requests, fields, dates |
-| `tls/` | `tls::server_engine`: TLS 1.3 over bytes; `credentials`; `tls::crypto`, where the cryptography plugs in |
+| `tls/` | `tls::server_engine` and `tls::client_engine`: TLS 1.3 over bytes; `credentials`; `roots`; `tls::crypto`, where the cryptography plugs in |
 | `trace/` | `ca::report`, `ca::context`: owned error traces with formatted messages |
 
 ### The rules every collection follows
@@ -4813,7 +4813,7 @@ Over nothing: assign a usable one before any call.
 
 ```c++
 h1_client_core(char* const input, char* const output, ca::http::field* const fields, const ca::http::engine_limits& limits) noexcept
-: _input{input}, _output{output}, _fields{fields}, _input_size{limits.max_head + limits.input_buffer}, _output_size{limits.output_buffer}, _max_fields{limits.max_fields}, _max_head{limits.max_head}, _max_body{limits.max_body}, _at{0U}, _end{0U}, _pinned{0U}, _unconsumed{0U}, _output_at{0U}, _output_end{0U}, _stream{0U}, _request_left{0U}, _interims{0U}, _response{}, _scanner{0U, 0U}, _body{limits.max_body, limits.max_head}, _request{request_state::done}, _exchange{false}, _head_read{false}, _is_head{false}, _idempotent{false}, _moved{false}, _dropping{false}, _heard{false}, _last{false}, _ended{false};
+: _input{input}, _output{output}, _fields{fields}, _input_size{limits.max_head + limits.input_buffer}, _output_size{limits.output_buffer}, _max_fields{limits.max_fields}, _max_head{limits.max_head}, _max_body{limits.max_body}, _at{0U}, _end{0U}, _pinned{0U}, _unconsumed{0U}, _output_at{0U}, _output_end{0U}, _stream{0U}, _request_left{0U}, _interims{0U}, _response{}, _scanner{0U, 0U}, _body{limits.max_body, limits.max_head}, _request{request_state::done}, _exchange{false}, _head_read{false}, _is_head{false}, _idempotent{false}, _moved{false}, _dropping{false}, _heard{false}, _last{false}, _ended{false}, _cut{false};
 ```
 
 Over max_head + input_buffer bytes at input, output_buffer at output and max_fields fields, as limits says.
@@ -4921,6 +4921,14 @@ constexpr auto receive_end(void) noexcept -> void;
 ```
 
 The peer will send no more.
+
+### function `h1_client_core::receive_cut`
+
+```c++
+constexpr auto receive_cut(void) noexcept -> void;
+```
+
+The connection ended, and not by the peer's word: a body that lasts until the end is not whole then, but errc::connection_reset.
 
 ### function `h1_client_core::next_event`
 
@@ -11099,12 +11107,14 @@ Growable string of wchar_t, from the heap. make_in\<wstr>(arena, text) puts one 
 
 ## `tls/`
 
-TLS 1.3 for servers, without the network and without the cryptography: ca does the protocol, and calls through `tls::crypto` for the mathematics. Programs that want an HTTPS server give `ca::http::server_options` an identity (layer 7) and need nothing else from here.
+TLS 1.3, without the network and without the cryptography: ca does the protocol, and calls through `tls::crypto` for the mathematics. Programs that want an HTTPS server give `ca::http::server_options` an identity, those that ask one give `ca::http::client_options` whom to trust (layer 7), and need nothing else from here.
 
 | Name | Is |
 |---|---|
 | `tls::server_engine<A>` | the server side of a connection: records in, plaintext out, plaintext in, records out |
+| `tls::client_engine<A>` | the client side, used the same way |
 | `tls::credentials<A>`, `tls::identity` | a certificate chain and its key, from PEM; what connections borrow of them |
+| `tls::roots<A>`, `tls::trust` | the certificates a client trusts others by; what connections borrow of them |
 | `tls::crypto`, `tls::crypto_table` | the cryptography, as a table of functions and what they work with |
 | `tls::sha256_state`, `tls::aead_state` | the memory an implementation keeps a computation in |
 | `tls::cipher`, `tls::group`, `tls::signature_scheme`, `tls::private_key` | what the functions are asked for |
@@ -11114,7 +11124,7 @@ This is new code nobody outside has reviewed. Keep a proven TLS proxy in front o
 
 ### The cryptography
 
-`crypto_table` is all of it: SHA-256, two ciphers, a key agreement, loading a key and signing with it. The one implementation there is, `ca::tls::openssl` (layer 6), asks the host's libcrypto. Another one is a filled table; nothing else changes, and functions can be replaced one at a time by forwarding the others. Its states live in `crypto_state`, large enough for an implementation that keeps everything there and allocates nothing.
+`crypto_table` is all of it: SHA-256, two ciphers, a key agreement, loading a key and signing with it, and for clients checking certificates and signatures. The one implementation there is, `ca::tls::openssl` (layer 6), asks the host's libcrypto. Another one is a filled table; nothing else changes, and functions can be replaced one at a time by forwarding the others. Its states live in `crypto_state`, large enough for an implementation that keeps everything there and allocates nothing.
 
 ```c++
 #include "ca/crypto.hpp"
@@ -11152,15 +11162,49 @@ auto main(void) -> int {
 }
 ```
 
-### The engine
+### The engines
 
 Like `http::h1_engine`, it does no I/O. The loop is: receive, `advance`, take `plaintext()`, `send`, write `output()`. `advance` also answers the handshake, so `output()` is to be written after it whether or not there was plaintext.
 
 - **Spoken**: TLS 1.3 only; AES-128-GCM and ChaCha20-Poly1305, the client choosing; X25519 and P-256, asking again when the client guessed another group; P-256, RSA (2048 to 4096 bits) and Ed25519 keys; ALPN; key updates.
-- **Not spoken**: TLS 1.2, early data (skipped), session resumption, client certificates, choosing a certificate by the name asked for, the client side.
+- **Not spoken**: TLS 1.2, early data (skipped), session resumption, client certificates, choosing a certificate by the name asked for.
 - A connection holds 33 KiB of buffers: a record is opened, and written, in one piece.
 - Every failure is an alert: `alert_of` names it, and the peer is told.
 - `peer_closed()` tells an end the peer meant from a transport that was cut.
+
+### The client side
+
+`client_engine` is told who the server should be, and does not say `is_established()` before the server proved it: a certificate for that name, valid today, that leads to one of the `roots`, and a signature by its key. There is no way to skip this. To talk to a server that signed its own certificate, trust that certificate.
+
+```c++
+#include "ca/client_engine.hpp"
+#include "ca/error.hpp"
+#include "ca/openssl.hpp"
+#include "ca/roots.hpp"
+
+auto main(void) -> int {
+	auto openssl = ca::tls::openssl::make();
+	if (!openssl)
+		return openssl.error().cleanup() ? 1 : 2;
+	auto roots = ca::tls::roots<>::system(openssl->crypto());
+	if (!roots)
+		return 3;
+	auto engine = ca::tls::client_engine<>::make(roots->trust(), "example.org");
+	if (!engine || engine->output().empty() || engine->is_established())
+		return 4;
+	const auto nobody = ca::tls::client_engine<>::make(roots->trust(), "");
+	if (nobody || nobody.error() != ca::errc::invalid_argument)
+		return 5;
+	return engine->cleanup() && roots->cleanup() && openssl->cleanup() ? 0 : 6;
+}
+```
+
+- **The client speaks first**: `output()` holds its hello from the start.
+- **Names** are compared with those the certificate lists (subjectAltName), never with its subject; a wildcard stands for one label. An IP address is compared with the addresses it lists.
+- **Refusals** are alerts of the client's own: `unknown_ca`, `certificate_expired`, `bad_certificate` (another name among them), `decrypt_error` for a server without the key, `protocol_version` for one without TLS 1.3.
+- **Keys** of servers may be on P-384 too. RSA keys under 2048 bits and SHA-1 are refused.
+- Revoked certificates are not told from others: nothing is asked of the authorities.
+- The certificates of a server have to fit in 16 KiB.
 
 ## `tls/alert.hpp`
 
@@ -11191,6 +11235,165 @@ enum class cipher : ca::u16;
 ```
 
 The record ciphers of TLS 1.3 offered, by their cipher suite code: both with SHA-256, a 12-byte nonce and a 16-byte tag; keys of 16 and 32 bytes.
+
+## `tls/client_engine.hpp`
+
+### class `client_engine`
+
+```c++
+template <ca::is_allocator A = ca::heap>
+class client_engine final;
+```
+
+The client side of a TLS 1.3 connection, without I/O, used as ca::tls::server_engine is: what the server sends goes in by receive, or input_window and received; advance opens it; plaintext() is what it said, to be given back with consume. What there is to say goes in by send, and output() is what to write to the server, told with sent: from the start, as the client speaks first, and after every advance.
+
+is_established() says the server proved it is the one asked for. No resumption, early data or client certificate. A failure of advance is a TLS alert (ca::tls::alert_of), which output() then holds for the server; the connection is over.
+
+### alias `client_engine::rebind`
+
+```c++
+template <ca::is_allocator B>
+using rebind = ca::tls::client_engine<B>;
+```
+
+The same engine over allocator B.
+
+### function `client_engine::client_engine`
+
+```c++
+client_engine(self&& other) noexcept
+: _core{ca::exchange(other._core, nullptr)}, _allocator{other._allocator};
+```
+
+Takes other's connection, views of it staying valid; other is left over nothing.
+
+### function `client_engine::make_in`
+
+```c++
+[[nodiscard]] static auto make_in(const A& allocator, const ca::tls::trust& trust, const ca::sv::str name, const ca::borrowed_slice<const ca::sv::str> protocols = {}) noexcept -> ca::result<self>;
+```
+
+An engine for one new connection to the server called name, a host name or an IP address without port, which its certificate must be for; its memory from allocator. trust comes from ca::tls::roots; protocols are the application protocols offered (ALPN), the preferred first; all three outlive the engine. errc::invalid_argument for trust that holds nothing, a name that cannot be one, an empty protocol, or over 512 bytes of them.
+
+### function `client_engine::make`
+
+```c++
+[[nodiscard]] static auto make(const ca::tls::trust& trust, const ca::sv::str name, const ca::borrowed_slice<const ca::sv::str> protocols = {}) noexcept -> ca::result<self> requires ca::is_stateless_allocator<A>;
+```
+
+make_in over A{}.
+
+### function `client_engine::is_established`
+
+```c++
+[[nodiscard]] auto is_established(void) const noexcept -> bool;
+```
+
+Whether the handshake is done, and send takes bytes.
+
+### function `client_engine::protocol`
+
+```c++
+[[nodiscard]] auto protocol(void) const noexcept -> ca::sv::str;
+```
+
+The application protocol agreed on, empty when the server named none.
+
+### function `client_engine::peer_closed`
+
+```c++
+[[nodiscard]] auto peer_closed(void) const noexcept -> bool;
+```
+
+Whether the server said it is done sending. A transport that ends without it may have been cut by someone else.
+
+### function `client_engine::output`
+
+```c++
+[[nodiscard]] auto output(void) const noexcept -> ca::span<const ca::byte>;
+```
+
+The bytes to send to the server.
+
+### function `client_engine::plaintext`
+
+```c++
+[[nodiscard]] auto plaintext(void) const noexcept -> ca::span<const ca::byte>;
+```
+
+What the server said, until consumed.
+
+### function `client_engine::receive`
+
+```c++
+[[nodiscard]] auto receive(const ca::span<const ca::byte> bytes) noexcept -> ca::usz;
+```
+
+Copies as much of bytes as there is room for; returns how many.
+
+### function `client_engine::input_window`
+
+```c++
+[[nodiscard]] auto input_window(void) noexcept -> ca::span<ca::byte>;
+```
+
+Room to read into; ends the view plaintext() gave.
+
+### function `client_engine::received`
+
+```c++
+auto received(const ca::usz count) noexcept -> void;
+```
+
+count bytes were put at the start of input_window().
+
+### function `client_engine::advance`
+
+```c++
+[[nodiscard]] auto advance(void) noexcept -> ca::result<void>;
+```
+
+Opens what was received, up to the next plaintext: none after it means more input is needed.
+
+### function `client_engine::consume`
+
+```c++
+auto consume(const ca::usz count) noexcept -> void;
+```
+
+The first count bytes of plaintext() were taken.
+
+### function `client_engine::send`
+
+```c++
+[[nodiscard]] auto send(const ca::span<const ca::byte> bytes) noexcept -> ca::usz;
+```
+
+Encrypts bytes for the server, up to the room there is; returns how many. None until is_established().
+
+### function `client_engine::sent`
+
+```c++
+auto sent(const ca::usz count) noexcept -> void;
+```
+
+The first count bytes of output() went to the server.
+
+### function `client_engine::close`
+
+```c++
+auto close(void) noexcept -> void;
+```
+
+Tells the server nothing more is sent.
+
+### function `client_engine::cleanup`
+
+```c++
+[[nodiscard]] auto cleanup(void) noexcept -> ca::result<void>;
+```
+
+Forgets the keys and gives the memory back; the engine is over nothing after.
 
 ## `tls/credentials.hpp`
 
@@ -11320,8 +11523,12 @@ The cryptography TLS stands on, and all of it: whoever fills this table provides
 - _aead_begin, _aead_end: sets a key in a state, and forgets it.
 - _seal, _open: encrypts, decrypts text in place, with a 12-byte nonce and 16-byte tag; _open fails, the text then worthless, unless tag is right.
 - _agree: makes a new key pair, writes its public share and what it shares with peer's. Fails for a peer share that is no valid point, or makes an all-zero secret.
-- _load_key, _free_key: a private key from DER (PKCS #8, SEC 1 or PKCS #1).
-- _sign: signs content by the key's scheme (which does the hashing); returns the size, at most 512.
+- _load_key, _free_key: a private key from DER (PKCS #8, SEC 1 or PKCS #1). _free_key also takes what _offer and _verify_chain gave.
+- _sign: signs content by the key's scheme (which does the hashing); returns the size, at most 512. Clients need the rest, servers do not:
+- _offer, _complete: _agree in two steps, for the side that speaks first: makes a key pair and writes its public share, then what it shares with peer's.
+- _new_roots, _add_root, _free_roots: a set of trusted certificates, empty or, when the flag is set, those the system trusts; adds one from DER.
+- _verify_chain: whether the first certificate of a chain (DER) is one for a TLS server called name, a host name or an IP address, never empty, valid now, and leads to a root by the others. Returns its public key; fails with the alert that says why not.
+- _verify: whether signature is content's by a key _verify_chain gave. Fails as well when the key is not of the kind and size the scheme names.
 
 ## `tls/group.hpp`
 
@@ -11369,6 +11576,82 @@ struct private_key final;
 ```
 
 A signing key held by an implementation of ca::tls::crypto, and how it signs.
+
+## `tls/roots.hpp`
+
+### class `roots`
+
+```c++
+template <ca::is_allocator A = ca::heap>
+class roots final;
+```
+
+The certificates a client trusts others by, loaded once and shared by every connection through trust(): the system's, one's own, or both. A only holds a certificate while it is read.
+
+### alias `roots::rebind`
+
+```c++
+template <ca::is_allocator B>
+using rebind = ca::tls::roots<B>;
+```
+
+The same roots over allocator B.
+
+### function `roots::make_in`
+
+```c++
+[[nodiscard]] static auto make_in(const A& allocator, const ca::tls::crypto& crypto, const ca::sv::str pem) noexcept -> ca::result<self>;
+```
+
+The certificates of a PEM text, and no others: a private authority's, or a server's own when it signed it itself. The memory comes from allocator, the cryptography is crypto's. errc::invalid_argument for a text without any, or with a broken one.
+
+### function `roots::make`
+
+```c++
+[[nodiscard]] static auto make(const ca::tls::crypto& crypto, const ca::sv::str pem) noexcept -> ca::result<self> requires ca::is_stateless_allocator<A>;
+```
+
+make_in over A{}.
+
+### function `roots::system_in`
+
+```c++
+[[nodiscard]] static auto system_in(const A& allocator, const ca::tls::crypto& crypto) noexcept -> ca::result<self>;
+```
+
+The certificates the system trusts, where crypto looks for them. On a system that has none, every server is refused.
+
+### function `roots::system`
+
+```c++
+[[nodiscard]] static auto system(const ca::tls::crypto& crypto) noexcept -> ca::result<self> requires ca::is_stateless_allocator<A>;
+```
+
+system_in over A{}.
+
+### function `roots::trust`
+
+```c++
+[[nodiscard]] auto trust(void) const noexcept -> ca::tls::trust;
+```
+
+What connections use, valid until cleanup().
+
+### function `roots::add`
+
+```c++
+[[nodiscard]] auto add(ca::sv::str pem) noexcept -> ca::result<void>;
+```
+
+Trusts the certificates of a PEM text too. Fails as make does; those before a broken one are trusted then.
+
+### function `roots::cleanup`
+
+```c++
+[[nodiscard]] auto cleanup(void) noexcept -> ca::result<void>;
+```
+
+Gives the certificates back.
 
 ## `tls/server_engine.hpp`
 
@@ -11537,17 +11820,47 @@ Forgets the keys and gives the memory back; the engine is over nothing after.
 enum class signature_scheme : ca::u16;
 ```
 
-How a server's key signs, by its code: an EC key on P-256, an RSA key, an Ed25519 key.
+How a server's key signs, by its code: an EC key on P-256 or P-384, an RSA key, an Ed25519 key. Clients take all four; servers here have no use of P-384 yet.
+
+## `tls/trust.hpp`
+
+### class `trust`
+
+```c++
+class trust final;
+```
+
+What a client judges servers by, borrowed from the ca::tls::roots that made it: the trusted certificates, and the cryptography. The default one holds nothing: no TLS.
+
+### function `trust::trust`
+
+```c++
+constexpr trust(const ca::tls::crypto& crypto, void* const roots) noexcept
+: _crypto{crypto}, _roots{roots};
+```
+
+roots is what crypto's new_roots gave.
+
+### function `trust::holds`
+
+```c++
+[[nodiscard]] constexpr auto holds(void) const noexcept -> bool;
+```
+
+Whether it is one.
 
 ## `tls/impl/`
 
-The parts of the TLS engine.
+The parts of the TLS engines.
 
 | File | Holds |
 |---|---|
-| `engine_core` | records over borrowed memory: what `server_engine` and an HTTP connection are made of |
-| `server_handshake` | the handshake in messages, knowing nothing of records: QUIC carries the same ones |
-| `client_hello` | reading a ClientHello |
+| `engine_core` | records over borrowed memory, for either side: what `server_engine`, `client_engine` and HTTP connections are made of |
+| `server_handshake`, `client_handshake` | the handshake in messages, knowing nothing of records: QUIC carries the same ones |
+| `client_hello`, `server_hello` | reading a ClientHello, a ServerHello |
+| `handshake_message` | what both handshakes know of messages: types, sizes, what is signed |
+| `transcript` | the hash of the messages, and what a Finished says |
+| `server_name` | which names a server can have, and which of them are addresses |
 | `key_schedule` | HMAC, HKDF and the secrets of RFC 8446 7.1 |
 | `record_keys` | the key, nonce and count of one direction |
 | `byte_reader`, `byte_writer` | big-endian fields; the reader checks bounds, once at the end |
@@ -11675,6 +11988,138 @@ count bytes were written at end().
 
 Room for a size of size bytes, filled in by close once what it counts is written; returns where it is.
 
+## `tls/impl/client_handshake.hpp`
+
+### class `client_handshake`
+
+```c++
+class client_handshake final;
+```
+
+The client's side of a TLS 1.3 handshake, in messages, as server_handshake is the server's: write_hello, receive_hello until has_keys(), receive until owes_flight(), then write_flight. Messages are whole, their 4-byte header included. Every failure is an alert.
+
+The server is judged as soon as its certificates come, and nothing is said past the hellos before it proved it has the key of the first.
+
+### variable `client_handshake::IS_CLIENT`
+
+```c++
+static constexpr bool IS_CLIENT = true;
+```
+
+Which side it is.
+
+### variable `client_handshake::MAX_PROTOCOLS`
+
+```c++
+static constexpr ca::usz MAX_PROTOCOLS = 512U;
+```
+
+The size of the longest list of application protocols, each with one byte more.
+
+### variable `client_handshake::MAX_COOKIE`
+
+```c++
+static constexpr ca::usz MAX_COOKIE = 4096U;
+```
+
+The size of the longest cookie given back to a server.
+
+### variable `client_handshake::HELLO_ROOM`
+
+```c++
+static constexpr ca::usz HELLO_ROOM = 1024U + 6U + MAX_COOKIE;
+```
+
+The room write_hello and receive_hello write in.
+
+### variable `client_handshake::FLIGHT_ROOM`
+
+```c++
+static constexpr ca::usz FLIGHT_ROOM = 64U;
+```
+
+The room write_flight writes in.
+
+### function `client_handshake::client_handshake`
+
+```c++
+client_handshake(const ca::tls::trust& trust, ca::sv::str name, ca::borrowed_slice<const ca::sv::str> protocols) noexcept;
+```
+
+For one connection to the server called name, an is_server_name; protocols are the application protocols offered, the preferred first, MAX_PROTOCOLS bytes at most. trust, name and protocols outlive it.
+
+### function `client_handshake::has_keys`
+
+```c++
+[[nodiscard]] auto has_keys(void) const noexcept -> bool;
+```
+
+Whether a server's hello was agreed to: client() and server() are set.
+
+### function `client_handshake::owes_flight`
+
+```c++
+[[nodiscard]] auto owes_flight(void) const noexcept -> bool;
+```
+
+Whether the server is done, and was found good: write_flight is next.
+
+### function `client_handshake::protocol`
+
+```c++
+[[nodiscard]] auto protocol(void) const noexcept -> ca::sv::str;
+```
+
+The application protocol the server chose, empty when it named none.
+
+### function `client_handshake::client`
+
+```c++
+[[nodiscard]] auto client(void) const noexcept -> const ca::tls::impl::secret&;
+```
+
+The secrets of the handshake's keys, then those of the application's, set once owes_flight().
+
+### function `client_handshake::write_hello`
+
+```c++
+[[nodiscard]] auto write_hello(ca::byte* out) noexcept -> ca::result<ca::usz>;
+```
+
+Writes the ClientHello to out, HELLO_ROOM bytes, and returns its size.
+
+### function `client_handshake::receive_hello`
+
+```c++
+[[nodiscard]] auto receive_hello(ca::span<const ca::byte> message, ca::byte* out) noexcept -> ca::result<ca::usz>;
+```
+
+Takes a ServerHello. When it asks for another hello, writes that to out, HELLO_ROOM bytes, and returns its size; otherwise 0, and has_keys().
+
+### function `client_handshake::receive`
+
+```c++
+[[nodiscard]] auto receive(ca::span<const ca::byte> message) noexcept -> ca::result<void>;
+```
+
+Takes the server's next message, sent under server().
+
+### function `client_handshake::write_flight`
+
+```c++
+[[nodiscard]] auto write_flight(ca::byte* out) noexcept -> ca::usz;
+```
+
+Writes the last messages to out, FLIGHT_ROOM bytes, to be sent under client().
+
+### function `client_handshake::wipe`
+
+```c++
+auto wipe(void) noexcept -> void;
+```
+
+Forgets every secret, and gives the keys back.
+
 ## `tls/impl/client_hello.hpp`
 
 ### struct `client_hello`
@@ -11703,17 +12148,18 @@ Whether value is among the 16-bit numbers of list.
 
 ## `tls/impl/engine_core.hpp`
 
-### class `engine_core`
+### class `basic_engine_core`
 
 ```c++
-class engine_core final;
+template <typename H>
+class basic_engine_core final;
 ```
 
-The records of a TLS server connection, over borrowed memory: ca::tls::server_engine without its allocator. Stays where it is made; cleanup() before its memory goes.
+The records of a TLS connection, over borrowed memory: ca::tls::server_engine or ca::tls::client_engine without its allocator, H being the handshake of its side. Stays where it is made; cleanup() before its memory goes.
 
 Input holds, in order: plaintext not yet taken (application data, or the start of a handshake message), then records not yet opened. Records are opened in place.
 
-### variable `engine_core::MAX_TEXT`
+### variable `basic_engine_core::MAX_TEXT`
 
 ```c++
 static constexpr ca::usz MAX_TEXT = 16384U;
@@ -11721,7 +12167,7 @@ static constexpr ca::usz MAX_TEXT = 16384U;
 
 The largest text of a record.
 
-### variable `engine_core::INPUT`
+### variable `basic_engine_core::INPUT`
 
 ```c++
 static constexpr ca::usz INPUT = 5U + MAX_TEXT + 256U;
@@ -11729,7 +12175,7 @@ static constexpr ca::usz INPUT = 5U + MAX_TEXT + 256U;
 
 Room for the largest record received.
 
-### variable `engine_core::RESERVE`
+### variable `basic_engine_core::RESERVE`
 
 ```c++
 static constexpr ca::usz RESERVE = 256U;
@@ -11737,7 +12183,7 @@ static constexpr ca::usz RESERVE = 256U;
 
 Room kept in the output for what is sent beside application data.
 
-### variable `engine_core::OUTPUT`
+### variable `basic_engine_core::OUTPUT`
 
 ```c++
 static constexpr ca::usz OUTPUT = 5U + MAX_TEXT + 1U + 16U + RESERVE;
@@ -11745,7 +12191,7 @@ static constexpr ca::usz OUTPUT = 5U + MAX_TEXT + 1U + 16U + RESERVE;
 
 Room for the largest record sent, and the reserve.
 
-### variable `engine_core::MEMORY`
+### variable `basic_engine_core::MEMORY`
 
 ```c++
 static constexpr ca::usz MEMORY = INPUT + OUTPUT;
@@ -11753,15 +12199,15 @@ static constexpr ca::usz MEMORY = INPUT + OUTPUT;
 
 Bytes it works in.
 
-### function `engine_core::engine_core`
+### function `basic_engine_core::basic_engine_core`
 
 ```c++
-engine_core(void* memory, const ca::tls::identity& identity, ca::borrowed_slice<const ca::sv::str> protocols) noexcept;
+basic_engine_core(void* memory, const H& handshake) noexcept;
 ```
 
-For a new connection, over MEMORY bytes at memory.
+For a new connection, over MEMORY bytes at memory, handshake not begun.
 
-### function `engine_core::input_ended`
+### function `basic_engine_core::input_ended`
 
 ```c++
 [[nodiscard]] auto input_ended(void) const noexcept -> bool;
@@ -11769,7 +12215,7 @@ For a new connection, over MEMORY bytes at memory.
 
 Whether the peer is done sending: it said so, or its transport ended.
 
-### function `engine_core::peer_closed`
+### function `basic_engine_core::peer_closed`
 
 ```c++
 [[nodiscard]] auto peer_closed(void) const noexcept -> bool;
@@ -11777,13 +12223,95 @@ Whether the peer is done sending: it said so, or its transport ended.
 
 Whether the peer said it is done sending.
 
-### function `engine_core::cleanup`
+### function `basic_engine_core::start`
+
+```c++
+[[nodiscard]] auto start(void) noexcept -> ca::result<void>;
+```
+
+Says what comes first: once, before anything else.
+
+### function `basic_engine_core::cleanup`
 
 ```c++
 auto cleanup(void) noexcept -> void;
 ```
 
 Forgets the keys.
+
+### alias `engine_core`
+
+```c++
+using engine_core = ca::tls::impl::basic_engine_core<ca::tls::impl::server_handshake>;
+```
+
+A server's side of a connection.
+
+### alias `client_engine_core`
+
+```c++
+using client_engine_core = ca::tls::impl::basic_engine_core<ca::tls::impl::client_handshake>;
+```
+
+A client's side of one.
+
+## `tls/impl/handshake_message.hpp`
+
+### variable `CLIENT_HELLO`
+
+```c++
+inline constexpr ca::u32 CLIENT_HELLO = 1U;
+```
+
+The types of handshake messages, their first byte (RFC 8446 4).
+
+### variable `MAX_SHARE`
+
+```c++
+inline constexpr ca::usz MAX_SHARE = 65U;
+```
+
+The size of the largest public share.
+
+### variable `SIGNED_SIZE`
+
+```c++
+inline constexpr ca::usz SIGNED_SIZE = 64U + 33U + 1U + ca::tls::impl::SECRET_SIZE;
+```
+
+The size of what a CertificateVerify signs.
+
+### variable `?`
+
+```c++
+inline constexpr ca::byte RETRY_RANDOM[32] =;
+```
+
+The random of a ServerHello that asks for another hello: SHA-256 of "HelloRetryRequest".
+
+### function `share_size`
+
+```c++
+[[nodiscard]] constexpr auto share_size(const ca::tls::group group) noexcept -> ca::usz;
+```
+
+The size of a public share of group.
+
+### function `message_body`
+
+```c++
+[[nodiscard]] auto message_body(ca::span<const ca::byte> message, ca::u32 type) noexcept -> ca::result<ca::span<const ca::byte>>;
+```
+
+The body of a whole message, which must be of type. Fails with an alert.
+
+### function `write_signed_content`
+
+```c++
+auto write_signed_content(const ca::tls::impl::secret& hash, ca::byte (&out)[ca::tls::impl::SIGNED_SIZE]) noexcept -> void;
+```
+
+What a server signs in its CertificateVerify, from the hash of the messages before it.
 
 ## `tls/impl/key_schedule.hpp`
 
@@ -11810,6 +12338,14 @@ HKDF-Expand-Label of RFC 8446 7.1 into out, at most 32 bytes; context at most 32
 ```
 
 Derive-Secret of RFC 8446 7.1, the messages given by their hash.
+
+### function `handshake_secret`
+
+```c++
+[[nodiscard]] auto handshake_secret(const ca::tls::crypto& crypto, const ca::tls::impl::secret& shared) noexcept -> ca::tls::impl::secret;
+```
+
+The Handshake Secret from what the key exchange gave, without a pre-shared key; then the Master Secret from it.
 
 ### function `empty_hash`
 
@@ -11939,6 +12475,14 @@ class server_handshake final;
 
 The server's side of a TLS 1.3 handshake, in messages: how they travel, in records or in QUIC, is its user's. receive_hello until has_keys(), write_flight, then receive_finished. Messages are whole, their 4-byte header included. Every failure is an alert.
 
+### variable `server_handshake::IS_CLIENT`
+
+```c++
+static constexpr bool IS_CLIENT = false;
+```
+
+Which side it is.
+
 ### variable `server_handshake::HELLO_ROOM`
 
 ```c++
@@ -12026,6 +12570,117 @@ auto wipe(void) noexcept -> void;
 ```
 
 Forgets every secret.
+
+## `tls/impl/server_hello.hpp`
+
+### struct `server_hello`
+
+```c++
+struct server_hello final;
+```
+
+What a ServerHello says, as views of it. One that asks for another hello has a group or a cookie or both, and no share; another has a group, 0 when absent, and a share.
+
+### function `read_server_hello`
+
+```c++
+[[nodiscard]] auto read_server_hello(ca::span<const ca::byte> body) noexcept -> ca::result<ca::tls::impl::server_hello>;
+```
+
+Reads the body of a ServerHello. Fails with an alert: for one that is malformed, repeats an extension or has one nobody asked for, or is not TLS 1.3's (alert::protocol_version).
+
+## `tls/impl/server_name.hpp`
+
+### variable `MAX_NAME`
+
+```c++
+inline constexpr ca::usz MAX_NAME = 253U;
+```
+
+The size of the longest host name.
+
+### function `is_server_name`
+
+```c++
+[[nodiscard]] auto is_server_name(ca::sv::str name) noexcept -> bool;
+```
+
+Whether name can be a server's: a host name in ASCII without a dot at its end, or an IP address without brackets.
+
+### function `is_address`
+
+```c++
+[[nodiscard]] auto is_address(ca::sv::str name) noexcept -> bool;
+```
+
+Whether a server's name is an IP address, which is never sent as a name (RFC 6066 3): no top-level domain is made of digits, and no host name has a colon.
+
+## `tls/impl/transcript.hpp`
+
+### class `transcript`
+
+```c++
+class transcript final;
+```
+
+The hash of the messages of a handshake, both sides', in order.
+
+### function `transcript::transcript`
+
+```c++
+transcript(void) noexcept
+: _state{};
+```
+
+Not begun.
+
+### function `transcript::begin`
+
+```c++
+auto begin(const ca::tls::crypto& crypto) noexcept -> void;
+```
+
+No message yet.
+
+### function `transcript::add`
+
+```c++
+auto add(const ca::tls::crypto& crypto, ca::span<const ca::byte> message) noexcept -> void;
+```
+
+One more message, whole, its header included.
+
+### function `transcript::restart`
+
+```c++
+auto restart(const ca::tls::crypto& crypto) noexcept -> void;
+```
+
+Puts the hash of the messages so far, a first ClientHello, in their place: before a ServerHello that asks for another (RFC 8446 4.4.1).
+
+### function `transcript::hash`
+
+```c++
+[[nodiscard]] auto hash(const ca::tls::crypto& crypto) const noexcept -> ca::tls::impl::secret;
+```
+
+The hash of the messages so far.
+
+### function `transcript::finished_mac`
+
+```c++
+[[nodiscard]] auto finished_mac(const ca::tls::crypto& crypto, const ca::tls::impl::secret& secret) const noexcept -> ca::tls::impl::secret;
+```
+
+What a Finished says now from the side whose handshake secret is given.
+
+### function `transcript::wipe`
+
+```c++
+auto wipe(void) noexcept -> void;
+```
+
+Forgets it.
 
 ## `trace/`
 

@@ -8,6 +8,7 @@
 #include "5-collections/tls/alert_of.hpp"
 #include "5-collections/tls/impl/alert_codes.hpp"
 #include "5-collections/tls/impl/engine_core.hpp"
+#include "5-collections/tls/impl/handshake_message.hpp"
 
 
 namespace {
@@ -16,7 +17,6 @@ namespace {
 	constexpr ca::u8 ALERT = 21U;
 	constexpr ca::u8 HANDSHAKE = 22U;
 	constexpr ca::u8 APPLICATION_DATA = 23U;
-	constexpr ca::u8 KEY_UPDATE = 24U;
 	constexpr ca::usz HEADER = 5U;
 	constexpr ca::usz TAG = 16U;
 	constexpr ca::usz MESSAGE_HEADER = 4U;
@@ -48,11 +48,13 @@ namespace {
 
 // -- LIFECYCLE --------------------------------------------------------------
 
-ca::tls::impl::engine_core::engine_core(void* const memory, const ca::tls::identity& identity, const ca::borrowed_slice<const ca::sv::str> protocols) noexcept
-: _crypto{identity.crypto()}, _handshake{identity, protocols}, _reads{}, _writes{}, _in{static_cast<ca::byte*>(memory)}, _out{static_cast<ca::byte*>(memory) + INPUT}, _text_at{0U}, _text_end{0U}, _raw_at{0U}, _raw_end{0U}, _out_at{0U}, _out_end{0U}, _skippable{0U}, _failure{}, _failed{false}, _established{false}, _peer_closed{false}, _input_ended{false}, _closed{false}, _owes_update{false}, _gathering{false}, _changed{false} {
+template <typename H>
+ca::tls::impl::basic_engine_core<H>::basic_engine_core(void* const memory, const H& handshake) noexcept
+: _crypto{handshake.crypto()}, _handshake{handshake}, _reads{}, _writes{}, _in{static_cast<ca::byte*>(memory)}, _out{static_cast<ca::byte*>(memory) + INPUT}, _text_at{0U}, _text_end{0U}, _raw_at{0U}, _raw_end{0U}, _out_at{0U}, _out_end{0U}, _skippable{0U}, _failure{}, _failed{false}, _established{false}, _peer_closed{false}, _input_ended{false}, _closed{false}, _owes_update{false}, _gathering{false}, _changed{false} {
 }
 
-auto ca::tls::impl::engine_core::cleanup(void) noexcept -> void {
+template <typename H>
+auto ca::tls::impl::basic_engine_core<H>::cleanup(void) noexcept -> void {
 
 	_reads.wipe(_crypto);
 	_writes.wipe(_crypto);
@@ -60,10 +62,25 @@ auto ca::tls::impl::engine_core::cleanup(void) noexcept -> void {
 }
 
 
+/* What a client says first; a server waits for it. */
+template <typename H>
+[[nodiscard]] auto ca::tls::impl::basic_engine_core<H>::start(void) noexcept -> ca::result<void> {
+
+	if constexpr (H::IS_CLIENT) {
+		const auto hello = _handshake.write_hello(_out + HEADER);
+		if (!hello) [[unlikely]]
+			return hello.propagate();
+		this->_put_plain(HANDSHAKE, *hello);
+	}
+	return ca::result<void>{};
+}
+
+
 // -- INPUT ------------------------------------------------------------------
 
 /* Everything held is moved to the front first. */
-[[nodiscard]] auto ca::tls::impl::engine_core::input_window(void) noexcept -> ca::span<ca::byte> {
+template <typename H>
+[[nodiscard]] auto ca::tls::impl::basic_engine_core<H>::input_window(void) noexcept -> ca::span<ca::byte> {
 
 	if (_failed || this->input_ended())
 		return ca::span<ca::byte>{};
@@ -80,20 +97,24 @@ auto ca::tls::impl::engine_core::cleanup(void) noexcept -> void {
 	return ca::span<ca::byte>{_in + _raw_end, INPUT - _raw_end};
 }
 
-auto ca::tls::impl::engine_core::received(const ca::usz count) noexcept -> void {
+template <typename H>
+auto ca::tls::impl::basic_engine_core<H>::received(const ca::usz count) noexcept -> void {
 	_raw_end += count;
 }
 
-auto ca::tls::impl::engine_core::receive_end(void) noexcept -> void {
+template <typename H>
+auto ca::tls::impl::basic_engine_core<H>::receive_end(void) noexcept -> void {
 	_input_ended = true;
 }
 
-auto ca::tls::impl::engine_core::consume(const ca::usz count) noexcept -> void {
+template <typename H>
+auto ca::tls::impl::basic_engine_core<H>::consume(const ca::usz count) noexcept -> void {
 	_text_at += ca::min(count, this->plaintext().size());
 }
 
 /* Opens records until there is plaintext, or no whole record. */
-[[nodiscard]] auto ca::tls::impl::engine_core::advance(void) noexcept -> ca::result<void> {
+template <typename H>
+[[nodiscard]] auto ca::tls::impl::basic_engine_core<H>::advance(void) noexcept -> ca::result<void> {
 
 	if (_failed)
 		return ca::failure{_failure};
@@ -103,7 +124,8 @@ auto ca::tls::impl::engine_core::consume(const ca::usz count) noexcept -> void {
 	return done;
 }
 
-[[nodiscard]] auto ca::tls::impl::engine_core::_advance(void) noexcept -> ca::result<void> {
+template <typename H>
+[[nodiscard]] auto ca::tls::impl::basic_engine_core<H>::_advance(void) noexcept -> ca::result<void> {
 
 	while (!_peer_closed && this->plaintext().empty()) {
 		const ca::usz held = _raw_end - _raw_at;
@@ -128,7 +150,8 @@ auto ca::tls::impl::engine_core::consume(const ca::usz count) noexcept -> void {
 }
 
 /* Opens the record at _raw_at, whole, and deals with what is in it. */
-[[nodiscard]] auto ca::tls::impl::engine_core::_open_record(const ca::u8 type, const ca::usz size) noexcept -> ca::result<void> {
+template <typename H>
+[[nodiscard]] auto ca::tls::impl::basic_engine_core<H>::_open_record(const ca::u8 type, const ca::usz size) noexcept -> ca::result<void> {
 
 	ca::byte* const header = _in + _raw_at;
 	ca::byte* const text = header + HEADER;
@@ -192,7 +215,8 @@ auto ca::tls::impl::engine_core::consume(const ca::usz count) noexcept -> void {
 	return this->_take_messages();
 }
 
-[[nodiscard]] auto ca::tls::impl::engine_core::_take_alert(const ca::span<const ca::byte> text) noexcept -> ca::result<void> {
+template <typename H>
+[[nodiscard]] auto ca::tls::impl::basic_engine_core<H>::_take_alert(const ca::span<const ca::byte> text) noexcept -> ca::result<void> {
 
 	if (text.size() != 2U)
 		return refused(ca::tls::alert::decode_error);
@@ -207,7 +231,8 @@ auto ca::tls::impl::engine_core::consume(const ca::usz count) noexcept -> void {
 // -- HANDSHAKE --------------------------------------------------------------
 
 /* Takes every whole message gathered. */
-[[nodiscard]] auto ca::tls::impl::engine_core::_take_messages(void) noexcept -> ca::result<void> {
+template <typename H>
+[[nodiscard]] auto ca::tls::impl::basic_engine_core<H>::_take_messages(void) noexcept -> ca::result<void> {
 
 	while (_text_end - _text_at >= MESSAGE_HEADER) {
 		const ca::byte* const header = _in + _text_at;
@@ -220,41 +245,103 @@ auto ca::tls::impl::engine_core::consume(const ca::usz count) noexcept -> void {
 		const auto taken = this->_take_message(ca::span<const ca::byte>{header, size});
 		if (!taken)
 			return taken.propagate();
-		if (_text_at != _text_end)
+		if (*taken && _text_at != _text_end)
 			return refused(ca::tls::alert::unexpected_message);
 	}
 	_gathering = _text_at != _text_end;
 	return ca::result<void>{};
 }
 
-/* Every message a client sends changes keys, so ends its record. */
-[[nodiscard]] auto ca::tls::impl::engine_core::_take_message(const ca::span<const ca::byte> message) noexcept -> ca::result<void> {
+/* Returns whether the message ends its record: one that changes keys does, as all a client sends. */
+template <typename H>
+[[nodiscard]] auto ca::tls::impl::basic_engine_core<H>::_take_message(const ca::span<const ca::byte> message) noexcept -> ca::result<bool> {
 
 	if (_established) {
-		if (message[0U] != KEY_UPDATE)
+		if (H::IS_CLIENT && message[0U] == ca::tls::impl::NEW_SESSION_TICKET)
+			return false;
+		if (message[0U] != ca::tls::impl::KEY_UPDATE)
 			return refused(ca::tls::alert::unexpected_message);
 		if (message.size() != MESSAGE_HEADER + 1U)
 			return refused(ca::tls::alert::decode_error);
 		if (message[MESSAGE_HEADER] > 1U)
 			return refused(ca::tls::alert::illegal_parameter);
 		_owes_update = _owes_update || message[MESSAGE_HEADER] == 1U;
-		return _reads.update(_crypto) ? ca::result<void>{} : ca::result<void>{refused(ca::tls::alert::internal_error)};
+		if (!_reads.update(_crypto)) [[unlikely]]
+			return refused(ca::tls::alert::internal_error);
+		return true;
 	}
-	if (!_handshake.has_keys())
-		return this->_answer_hello(message);
-	const auto finished = _handshake.receive_finished(message);
-	if (!finished)
-		return finished.propagate();
-	if (!_reads.set(_crypto, _handshake.cipher(), _handshake.client_traffic())) [[unlikely]]
+	if constexpr (H::IS_CLIENT) {
+		if (!_handshake.has_keys())
+			return this->_take_hello(message);
+		const auto taken = _handshake.receive(message);
+		if (!taken)
+			return taken.propagate();
+		if (!_handshake.owes_flight())
+			return false;
+		const auto ended = this->_end_handshake();
+		if (!ended) [[unlikely]]
+			return ended.propagate();
+		return true;
+	}
+	else {
+		if (!_handshake.has_keys()) {
+			const auto answered = this->_answer_hello(message);
+			if (!answered)
+				return answered.propagate();
+			return true;
+		}
+		const auto finished = _handshake.receive_finished(message);
+		if (!finished)
+			return finished.propagate();
+		if (!_reads.set(_crypto, _handshake.cipher(), _handshake.client_traffic())) [[unlikely]]
+			return refused(ca::tls::alert::internal_error);
+		_handshake.wipe();
+		_established = true;
+		return true;
+	}
+}
+
+/* The server's hello, or one that asks for another, said here then. */
+template <typename H>
+[[nodiscard]] auto ca::tls::impl::basic_engine_core<H>::_take_hello(const ca::span<const ca::byte> message) noexcept -> ca::result<bool> requires H::IS_CLIENT {
+
+	if (this->_room(HEADER + H::HELLO_ROOM) < HEADER + H::HELLO_ROOM) [[unlikely]]
+		return refused(ca::tls::alert::internal_error);
+	const auto again = _handshake.receive_hello(message, _out + _out_end + HEADER);
+	if (!again)
+		return again.propagate();
+	if (*again != 0U) {
+		this->_put_plain(HANDSHAKE, *again);
+		return true;
+	}
+	if (!_reads.set(_crypto, _handshake.cipher(), _handshake.server()) || !_writes.set(_crypto, _handshake.cipher(), _handshake.client())) [[unlikely]]
+		return refused(ca::tls::alert::internal_error);
+	return true;
+}
+
+/* The client's last messages; what it says after is application data. */
+template <typename H>
+[[nodiscard]] auto ca::tls::impl::basic_engine_core<H>::_end_handshake(void) noexcept -> ca::result<void> requires H::IS_CLIENT {
+
+	constexpr ca::usz WHOLE = HEADER + 1U + HEADER + H::FLIGHT_ROOM + 1U + TAG;
+	if (this->_room(WHOLE) < WHOLE) [[unlikely]]
+		return refused(ca::tls::alert::internal_error);
+	_out[_out_end + HEADER] = 1U;
+	this->_put_plain(CHANGE_CIPHER_SPEC, 1U);
+	const auto sealed = this->_put_sealed(HANDSHAKE, _handshake.write_flight(_out + _out_end + HEADER));
+	if (!sealed) [[unlikely]]
+		return sealed;
+	if (!_reads.set(_crypto, _handshake.cipher(), _handshake.server_traffic()) || !_writes.set(_crypto, _handshake.cipher(), _handshake.client_traffic())) [[unlikely]]
 		return refused(ca::tls::alert::internal_error);
 	_handshake.wipe();
 	_established = true;
 	return ca::result<void>{};
 }
 
-[[nodiscard]] auto ca::tls::impl::engine_core::_answer_hello(const ca::span<const ca::byte> message) noexcept -> ca::result<void> {
+template <typename H>
+[[nodiscard]] auto ca::tls::impl::basic_engine_core<H>::_answer_hello(const ca::span<const ca::byte> message) noexcept -> ca::result<void> requires (!H::IS_CLIENT) {
 
-	if (this->_room(HEADER + ca::tls::impl::server_handshake::HELLO_ROOM + HEADER + 1U) < HEADER + ca::tls::impl::server_handshake::HELLO_ROOM + HEADER + 1U) [[unlikely]]
+	if (this->_room(HEADER + H::HELLO_ROOM + HEADER + 1U) < HEADER + H::HELLO_ROOM + HEADER + 1U) [[unlikely]]
 		return refused(ca::tls::alert::internal_error);
 	const auto hello = _handshake.receive_hello(message, _out + _out_end + HEADER);
 	if (!hello)
@@ -287,7 +374,8 @@ auto ca::tls::impl::engine_core::consume(const ca::usz count) noexcept -> void {
 // -- OUTPUT -----------------------------------------------------------------
 
 /* What is left at the end of the output, brought to wanted when moving what it holds can. */
-[[nodiscard]] auto ca::tls::impl::engine_core::_room(const ca::usz wanted) noexcept -> ca::usz {
+template <typename H>
+[[nodiscard]] auto ca::tls::impl::basic_engine_core<H>::_room(const ca::usz wanted) noexcept -> ca::usz {
 
 	if (OUTPUT - _out_end < wanted && _out_at != 0U) {
 		ca::move_bytes(_out, _out + _out_at, _out_end - _out_at);
@@ -297,7 +385,8 @@ auto ca::tls::impl::engine_core::consume(const ca::usz count) noexcept -> void {
 	return OUTPUT - _out_end;
 }
 
-[[nodiscard]] auto ca::tls::impl::engine_core::send(const ca::span<const ca::byte> bytes) noexcept -> ca::usz {
+template <typename H>
+[[nodiscard]] auto ca::tls::impl::basic_engine_core<H>::send(const ca::span<const ca::byte> bytes) noexcept -> ca::usz {
 
 	if (!_established || _closed || _failed)
 		return 0U;
@@ -328,7 +417,8 @@ auto ca::tls::impl::engine_core::consume(const ca::usz count) noexcept -> void {
 	return taken;
 }
 
-auto ca::tls::impl::engine_core::sent(const ca::usz count) noexcept -> void {
+template <typename H>
+auto ca::tls::impl::basic_engine_core<H>::sent(const ca::usz count) noexcept -> void {
 
 	_out_at += ca::min(count, _out_end - _out_at);
 	if (_out_at != _out_end)
@@ -337,7 +427,8 @@ auto ca::tls::impl::engine_core::sent(const ca::usz count) noexcept -> void {
 	_out_end = 0U;
 }
 
-auto ca::tls::impl::engine_core::close(void) noexcept -> void {
+template <typename H>
+auto ca::tls::impl::basic_engine_core<H>::close(void) noexcept -> void {
 
 	if (_closed || _failed)
 		return;
@@ -346,14 +437,16 @@ auto ca::tls::impl::engine_core::close(void) noexcept -> void {
 }
 
 /* Makes a record of the size bytes put HEADER after the end of the output. */
-auto ca::tls::impl::engine_core::_put_plain(const ca::u8 type, const ca::usz size) noexcept -> void {
+template <typename H>
+auto ca::tls::impl::basic_engine_core<H>::_put_plain(const ca::u8 type, const ca::usz size) noexcept -> void {
 
 	put_header(_out + _out_end, type, size);
 	_out_end += HEADER + size;
 }
 
 /* _put_plain, encrypted; takes 17 bytes more. */
-[[nodiscard]] auto ca::tls::impl::engine_core::_put_sealed(const ca::u8 type, const ca::usz size) noexcept -> ca::result<void> {
+template <typename H>
+[[nodiscard]] auto ca::tls::impl::basic_engine_core<H>::_put_sealed(const ca::u8 type, const ca::usz size) noexcept -> ca::result<void> {
 
 	ca::byte* const header = _out + _out_end;
 	ca::byte* const text = header + HEADER;
@@ -366,9 +459,10 @@ auto ca::tls::impl::engine_core::_put_plain(const ca::u8 type, const ca::usz siz
 }
 
 /* Tells the peer the keys change, and changes them; asks nothing of its own. */
-[[nodiscard]] auto ca::tls::impl::engine_core::_put_update(void) noexcept -> ca::result<void> {
+template <typename H>
+[[nodiscard]] auto ca::tls::impl::basic_engine_core<H>::_put_update(void) noexcept -> ca::result<void> {
 
-	const ca::byte message[5] = {KEY_UPDATE, 0U, 0U, 1U, 0U};
+	const ca::byte message[5] = {ca::tls::impl::KEY_UPDATE, 0U, 0U, 1U, 0U};
 	ca::copy_bytes(_out + _out_end + HEADER, message, sizeof(message));
 	_owes_update = false;
 	const auto sealed = this->_put_sealed(HANDSHAKE, sizeof(message));
@@ -377,7 +471,8 @@ auto ca::tls::impl::engine_core::_put_plain(const ca::u8 type, const ca::usz siz
 	return _writes.update(_crypto) ? ca::result<void>{} : ca::result<void>{refused(ca::tls::alert::internal_error)};
 }
 
-auto ca::tls::impl::engine_core::_put_alert(const ca::tls::alert alert) noexcept -> void {
+template <typename H>
+auto ca::tls::impl::basic_engine_core<H>::_put_alert(const ca::tls::alert alert) noexcept -> void {
 
 	constexpr ca::usz WHOLE = HEADER + 2U + 1U + TAG;
 	if (this->_room(WHOLE) < WHOLE) [[unlikely]]
@@ -392,10 +487,17 @@ auto ca::tls::impl::engine_core::_put_alert(const ca::tls::alert alert) noexcept
 }
 
 /* Ends the connection, telling the peer why unless it is the one that told. */
-auto ca::tls::impl::engine_core::_fail(const ca::error error) noexcept -> void {
+template <typename H>
+auto ca::tls::impl::basic_engine_core<H>::_fail(const ca::error error) noexcept -> void {
 
 	_failure = error;
 	 _failed = true;
 	if (!_peer_closed && !_closed)
 		this->_put_alert(ca::tls::alert_of(error).value_or(ca::tls::alert::internal_error));
 }
+
+
+// -- SIDES ------------------------------------------------------------------
+
+template class ca::tls::impl::basic_engine_core<ca::tls::impl::server_handshake>;
+template class ca::tls::impl::basic_engine_core<ca::tls::impl::client_handshake>;

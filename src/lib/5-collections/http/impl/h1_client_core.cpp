@@ -130,7 +130,7 @@ auto ca::http::impl::h1_client_core::received(const ca::usz count) noexcept -> v
 	case ca::http::impl::body_step::more:
 		if (!_ended)
 			return event{};
-		if (!_body.is_until_close())
+		if (_cut || !_body.is_until_close())
 			return this->_fail(ca::errc::connection_reset);
 		break;
 	case ca::http::impl::body_step::done:
@@ -404,4 +404,5 @@ auto ca::http::impl::h1_client_core::replay(void) noexcept -> void {
 	_output_at = 0U;
 	     _last = false;
 	    _ended = false;
+	      _cut = false;
 }

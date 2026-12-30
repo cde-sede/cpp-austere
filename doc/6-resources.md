@@ -5335,7 +5335,9 @@ Implementations of `ca::tls::crypto`.
 |---|---|
 | `tls::openssl` | the host's libcrypto (OpenSSL 3), loaded when made |
 
-It is loaded with `dl::foreign_library`: programs do not link against it, build without its headers, and only need it when they make one. In a program without libc it brings the host's libc in, and only the thread that made it may use it, so one thread may serve HTTPS there.
+It is loaded with `dl::foreign_library`: programs do not link against it, build without its headers, and only need it when they make one. In a program without libc it brings the host's libc in, and only the thread that made it may use it, so one thread may speak HTTPS there.
+
+The certificates the system trusts (`tls::roots<>::system`) are those of the host's OpenSSL: its certificate directory, or what `SSL_CERT_FILE` and `SSL_CERT_DIR` name.
 
 ```c++
 #include "ca/credentials.hpp"

@@ -40,11 +40,12 @@ namespace ca {
 
 		// -- CLIENT ---------------------------------------------------------
 
-		/* @DOC Sends HTTP/1.1 requests from a reactor, building an H (is_call_handler) for each. In the
-		   clear only, to addresses: it knows neither TLS nor names, and follows no redirect.
+		/* @DOC Sends HTTP/1.1 requests from a reactor, building an H (is_call_handler) for each: over
+		   TLS when client_options::tls says so, in the clear otherwise; handlers do not see it. To
+		   addresses: it resolves no name, and follows no redirect.
 
-		   Connections are kept once their call is over, and carry the next one to the same endpoint; a
-		   connection carries one call at a time. When the peer closed a kept one just as a request
+		   Connections are kept once their call is over, and carry the next one to the same endpoint,
+		   and over TLS the same host; a connection carries one call at a time. When the peer closed a kept one just as a request
 		   went out, the request goes out again over a new one, once, if nothing came back and it may
 		   be repeated (GET, HEAD, PUT, DELETE, OPTIONS, TRACE, or none of it was sent).
 
@@ -156,7 +157,8 @@ namespace ca {
 
 				/* @DOC Sends request to endpoint, H built from context, and returns the call's name; its
 				   callbacks come from the reactor, never from here. A failure means there is no call, and
-				   no handler: errc::invalid_argument for a request that cannot be written, errc::no_space
+				   no handler: errc::invalid_argument for a request that cannot be written, or whose
+				   authority names no host a certificate could be for, errc::no_space
 				   for a head over the output buffer, errc::busy when max_connections calls are under way
 				   (start the next from on_close), errc::not_connected after drain() or cleanup(). */
 				[[nodiscard]] auto start(const ca::sys::ipv4_endpoint endpoint, const ca::http::outgoing_request& request, const context_type& context) noexcept -> ca::result<ca::http::call_id> requires ca::http::impl::has_context<H> {

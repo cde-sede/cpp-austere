@@ -24,6 +24,12 @@ namespace ca::tls::impl {
 	/* @DOC Derive-Secret of RFC 8446 7.1, the messages given by their hash. */
 	[[nodiscard]] auto derive_secret(const ca::tls::crypto& crypto, const ca::tls::impl::secret& secret, ca::sv::str label, const ca::tls::impl::secret& hash) noexcept -> ca::tls::impl::secret;
 
+	/* @DOC The Handshake Secret from what the key exchange gave, without a pre-shared key; then the
+	   Master Secret from it. */
+	[[nodiscard]] auto handshake_secret(const ca::tls::crypto& crypto, const ca::tls::impl::secret& shared) noexcept -> ca::tls::impl::secret;
+
+	[[nodiscard]] auto master_secret(const ca::tls::crypto& crypto, const ca::tls::impl::secret& handshake) noexcept -> ca::tls::impl::secret;
+
 	/* @DOC SHA-256 of nothing. */
 	[[nodiscard]] auto empty_hash(const ca::tls::crypto& crypto) noexcept -> ca::tls::impl::secret;
 

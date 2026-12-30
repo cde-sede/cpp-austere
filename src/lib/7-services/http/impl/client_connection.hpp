@@ -9,6 +9,7 @@
 #include "2-vocabulary/error.hpp"
 #include "2-vocabulary/result.hpp"
 #include "2-vocabulary/span.hpp"
+#include "2-vocabulary/sv/str.hpp"
 #include "3-system/net/ipv4_endpoint.hpp"
 #include "5-collections/http/impl/h1_client_core.hpp"
 #include "5-collections/http/response.hpp"
@@ -17,6 +18,7 @@
 #include "6-resources/io/timer.hpp"
 #include "6-resources/io/watcher.hpp"
 #include "7-services/http/call.hpp"
+#include "7-services/http/impl/client_tls.hpp"
 #include "7-services/http/outgoing_request.hpp"
 
 
@@ -33,6 +35,9 @@ namespace ca::http::impl {
 	   turns the engine's events into calls of the handler, and keeps the time. It lives in one block,
 	   from client_core, with the engine's buffers, and carries one call after another; between two it
 	   waits, watched, for the peer to close it or for its time to pass.
+
+	   Over TLS the bytes pass through a TLS engine of its own, a new one per socket. The end of the
+	   socket is only the end of the response then when the server said so: anybody can cut one.
 
 	   Everything goes through _advance, as in the server's connection: handlers are only called from
 	   there, and a call only ends there or in on_timer and end. Ending a call gives the connection
@@ -65,6 +70,7 @@ namespace ca::http::impl {
 			ca::http::impl::client_core* _client;
 			ca::http::call* _call;
 			ca::http::impl::h1_client_core _engine;
+			ca::http::impl::client_tls* _tls;
 			ca::sys::ipv4_endpoint _endpoint;
 			ca::i64 _due;
 			ca::error _broken;
@@ -83,8 +89,9 @@ namespace ca::http::impl {
 
 			// -- public lifecycle -------------------------------------------
 
-			/* @DOC To endpoint, without a socket yet, its engine over buffers. */
-			client_connection(ca::http::impl::client_core& client, void* buffers, ca::sys::ipv4_endpoint endpoint, ca::u32 slot) noexcept;
+			/* @DOC To endpoint, without a socket yet, its engine over buffers; tls is null for one in the
+			   clear. */
+			client_connection(ca::http::impl::client_core& client, void* buffers, ca::http::impl::client_tls* tls, ca::sys::ipv4_endpoint endpoint, ca::u32 slot) noexcept;
 
 			client_connection(const self&) = delete;
 
@@ -102,6 +109,11 @@ namespace ca::http::impl {
 
 			[[nodiscard]] auto endpoint(void) const noexcept -> ca::sys::ipv4_endpoint {
 				return _endpoint;
+			}
+
+			/* @DOC The host the server is to prove it is; empty in the clear. */
+			[[nodiscard]] auto host(void) const noexcept -> ca::sv::str {
+				return _tls != nullptr ? _tls->host() : ca::sv::str{};
 			}
 
 			/* @DOC The call it carries, or null. */
@@ -186,6 +198,16 @@ namespace ca::http::impl {
 			auto _check(const ca::result<void>& done) noexcept -> void;
 
 			auto _read(void) noexcept -> void;
+
+			auto _read_idle(void) noexcept -> void;
+
+			[[nodiscard]] auto _decrypt(void) noexcept -> ca::result<void>;
+
+			[[nodiscard]] auto _is_connecting(void) const noexcept -> bool;
+
+			[[nodiscard]] auto _has_output(void) const noexcept -> bool;
+
+			[[nodiscard]] auto _wants_input(void) const noexcept -> bool;
 
 			[[nodiscard]] auto _flush(void) noexcept -> bool;
 

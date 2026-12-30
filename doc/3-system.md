@@ -6066,7 +6066,7 @@ static_assert(!ca::syscall::has_table || ca::syscall::number::write == 1);
 namespace number;
 ```
 
-Syscall numbers of linux x86_64 implemented by kernel 7.0.0-44-generic.
+Syscall numbers of linux x86_64 implemented by kernel 7.0.0-42-generic.
 
 ### function `read`
 

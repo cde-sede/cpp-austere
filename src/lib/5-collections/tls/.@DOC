@@ -1,11 +1,14 @@
-TLS 1.3 for servers, without the network and without the cryptography: ca does the protocol, and
-calls through `tls::crypto` for the mathematics. Programs that want an HTTPS server give
-`ca::http::server_options` an identity (layer 7) and need nothing else from here.
+TLS 1.3, without the network and without the cryptography: ca does the protocol, and calls through
+`tls::crypto` for the mathematics. Programs that want an HTTPS server give `ca::http::server_options`
+an identity, those that ask one give `ca::http::client_options` whom to trust (layer 7), and need
+nothing else from here.
 
 | Name | Is |
 |---|---|
 | `tls::server_engine<A>` | the server side of a connection: records in, plaintext out, plaintext in, records out |
+| `tls::client_engine<A>` | the client side, used the same way |
 | `tls::credentials<A>`, `tls::identity` | a certificate chain and its key, from PEM; what connections borrow of them |
+| `tls::roots<A>`, `tls::trust` | the certificates a client trusts others by; what connections borrow of them |
 | `tls::crypto`, `tls::crypto_table` | the cryptography, as a table of functions and what they work with |
 | `tls::sha256_state`, `tls::aead_state` | the memory an implementation keeps a computation in |
 | `tls::cipher`, `tls::group`, `tls::signature_scheme`, `tls::private_key` | what the functions are asked for |
@@ -16,7 +19,7 @@ This is new code nobody outside has reviewed. Keep a proven TLS proxy in front o
 ### The cryptography
 
 `crypto_table` is all of it: SHA-256, two ciphers, a key agreement, loading a key and signing with
-it. The one implementation there is, `ca::tls::openssl` (layer 6), asks the host's libcrypto.
+it, and for clients checking certificates and signatures. The one implementation there is, `ca::tls::openssl` (layer 6), asks the host's libcrypto.
 Another one is a filled table; nothing else changes, and functions can be replaced one at a time by
 forwarding the others. Its states live in `crypto_state`, large enough for an implementation that
 keeps everything there and allocates nothing.
@@ -57,7 +60,7 @@ auto main(void) -> int {
 }
 ```
 
-### The engine
+### The engines
 
 Like `http::h1_engine`, it does no I/O. The loop is: receive, `advance`, take `plaintext()`, `send`,
 write `output()`. `advance` also answers the handshake, so `output()` is to be written after it
@@ -67,7 +70,47 @@ whether or not there was plaintext.
   P-256, asking again when the client guessed another group; P-256, RSA (2048 to 4096 bits) and
   Ed25519 keys; ALPN; key updates.
 - **Not spoken**: TLS 1.2, early data (skipped), session resumption, client certificates, choosing
-  a certificate by the name asked for, the client side.
+  a certificate by the name asked for.
 - A connection holds 33 KiB of buffers: a record is opened, and written, in one piece.
 - Every failure is an alert: `alert_of` names it, and the peer is told.
 - `peer_closed()` tells an end the peer meant from a transport that was cut.
+
+### The client side
+
+`client_engine` is told who the server should be, and does not say `is_established()` before the
+server proved it: a certificate for that name, valid today, that leads to one of the `roots`, and a
+signature by its key. There is no way to skip this. To talk to a server that signed its own
+certificate, trust that certificate.
+
+```c++
+#include "ca/client_engine.hpp"
+#include "ca/error.hpp"
+#include "ca/openssl.hpp"
+#include "ca/roots.hpp"
+
+auto main(void) -> int {
+	auto openssl = ca::tls::openssl::make();
+	if (!openssl)
+		return openssl.error().cleanup() ? 1 : 2;
+	auto roots = ca::tls::roots<>::system(openssl->crypto());
+	if (!roots)
+		return 3;
+	auto engine = ca::tls::client_engine<>::make(roots->trust(), "example.org");
+	if (!engine || engine->output().empty() || engine->is_established())
+		return 4;
+	const auto nobody = ca::tls::client_engine<>::make(roots->trust(), "");
+	if (nobody || nobody.error() != ca::errc::invalid_argument)
+		return 5;
+	return engine->cleanup() && roots->cleanup() && openssl->cleanup() ? 0 : 6;
+}
+```
+
+- **The client speaks first**: `output()` holds its hello from the start.
+- **Names** are compared with those the certificate lists (subjectAltName), never with its subject; a
+  wildcard stands for one label. An IP address is compared with the addresses it lists.
+- **Refusals** are alerts of the client's own: `unknown_ca`, `certificate_expired`,
+  `bad_certificate` (another name among them), `decrypt_error` for a server without the key,
+  `protocol_version` for one without TLS 1.3.
+- **Keys** of servers may be on P-384 too. RSA keys under 2048 bits and SHA-1 are refused.
+- Revoked certificates are not told from others: nothing is asked of the authorities.
+- The certificates of a server have to fit in 16 KiB.

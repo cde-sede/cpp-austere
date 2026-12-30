@@ -66,6 +66,19 @@ QoZXYC7DJyfT0UZCD4FHvP1dvEIG8YX+YQpjr/INg5WabQRwE8owFsM7
 				[](void* p, ca::span<const ca::byte> d) noexcept -> ca::result<ca::tls::private_key> { return of(p).load_key(d); },
 				[](void* p, void* h) noexcept -> void { of(p).free_key(ca::tls::private_key{h, ca::tls::signature_scheme::ed25519}); },
 				[](void* p, const ca::tls::private_key& k, ca::span<const ca::byte> c, ca::span<ca::byte> s) noexcept -> ca::result<ca::usz> { return of(p).sign(k, c, s); },
+				[](void*, ca::tls::group, ca::span<ca::byte> share) noexcept -> ca::result<void*> {
+					ca::fill_bytes(share.data(), 9U, share.size());
+					return nullptr;
+				},
+				[](void*, void*, ca::tls::group, ca::span<const ca::byte>, ca::span<ca::byte> secret) noexcept -> ca::result<void> {
+					ca::fill_bytes(secret.data(), 0x42U, secret.size());
+					return {};
+				},
+				[](void* p, bool s) noexcept -> ca::result<void*> { return of(p).new_roots(s); },
+				[](void* p, void* r, ca::span<const ca::byte> d) noexcept -> ca::result<void> { return of(p).add_root(r, d); },
+				[](void* p, void* r) noexcept -> void { of(p).free_roots(r); },
+				[](void* p, void* r, ca::borrowed_slice<const ca::span<const ca::byte>> c, ca::sv::str n) noexcept -> ca::result<void*, ca::tls::alert> { return of(p).verify_chain(r, c, n); },
+				[](void* p, void* k, ca::tls::signature_scheme a, ca::span<const ca::byte> c, ca::span<const ca::byte> s) noexcept -> ca::result<void> { return of(p).verify(k, a, c, s); },
 			};
 
 			auto crypto(void) noexcept -> ca::tls::crypto {

@@ -1,6 +1,6 @@
 HTTP servers and clients, each at two levels: whole messages, or a handler called as things happen.
-Servers speak HTTP/1.0, 1.1 and 2, over TLS 1.3 when given an identity; clients speak HTTP/1.1 in the
-clear.
+Servers speak HTTP/1.0, 1.1 and 2, over TLS 1.3 when given an identity; clients speak HTTP/1.1, over
+TLS 1.3 when told whom to trust.
 
 | Name | For |
 |---|---|
@@ -260,7 +260,8 @@ from `on_writable`, through `send` and `finish`.
 
 - **Copies**: `start` copies the head, and what does not fit of the body, so nothing of the request
   has to outlive it.
-- **Connections** are kept after a call and reused for the same endpoint, one call at a time each.
+- **Connections** are kept after a call and reused for the same endpoint, and over TLS the same
+  host, one call at a time each.
   At `max_connections` an idle one is given up for another endpoint; when all are busy, `start` fails
   with `errc::busy`. A connection is free again when `on_close` runs, so the next call starts there.
 - **Sent again**: a kept connection is looked at before it is used again, and left when the peer
@@ -272,5 +273,35 @@ from `on_writable`, through `send` and `finish`.
 - **Ending**: `call.abort()` ends one call, `drain()` lets those under way end and takes no more,
   `cleanup()` ends them all.
 
-It takes addresses, not names: there is no resolver yet. It does no TLS, no HTTP/2, no proxy, and
-follows no redirect.
+It takes addresses, not names: there is no resolver yet. It does no HTTP/2, no proxy, and follows no
+redirect.
+
+### Asking over HTTPS
+
+With whom to trust in its options a client, or a `fetch`, speaks HTTPS, and only that; handlers do not
+change. `authority` is then who the server has to prove it is, whatever the endpoint; without one, its
+certificate has to be for the endpoint's address.
+
+```c++
+#include "ca/fetch.hpp"
+#include "ca/openssl.hpp"
+#include "ca/roots.hpp"
+
+[[nodiscard]] auto is_up(const ca::sys::ipv4_endpoint endpoint) noexcept -> bool {
+	auto openssl = ca::tls::openssl::make();
+	if (!openssl)
+		return false;
+	auto roots = ca::tls::roots<>::system(openssl->crypto());
+	if (!roots)
+		return false;
+	auto reply = ca::http::fetch(endpoint, {.authority = "example.org"}, {.limits = {.max_body = 1048576U}, .tls = roots->trust()});
+	const bool up = reply && reply->status() == 200U;
+	return (!reply || reply->cleanup()) && roots->cleanup() && openssl->cleanup() && up;
+}
+```
+
+- **Refused**: a call to a server that is not who it should be ends with the alert that says why, given
+  by `ca::tls::alert_of(error)`, before anything of the request is sent. See `5-collections/tls`.
+- **Cut**: a body without a length ends with the connection. When the server did not say so itself, the
+  call fails with `errc::connection_reset`: the rest may have been withheld by someone else.
+- A connection takes 33 KiB more. Its handshake counts in `connect_timeout`.

@@ -94,6 +94,7 @@ namespace ca::http::impl {
 			bool _heard;
 			bool _last;
 			bool _ended;
+			bool _cut;
 
 
 		public:
@@ -108,7 +109,7 @@ namespace ca::http::impl {
 			/* @DOC Over max_head + input_buffer bytes at input, output_buffer at output and max_fields
 			   fields, as limits says. */
 			h1_client_core(char* const input, char* const output, ca::http::field* const fields, const ca::http::engine_limits& limits) noexcept
-			: _input{input}, _output{output}, _fields{fields}, _input_size{limits.max_head + limits.input_buffer}, _output_size{limits.output_buffer}, _max_fields{limits.max_fields}, _max_head{limits.max_head}, _max_body{limits.max_body}, _at{0U}, _end{0U}, _pinned{0U}, _unconsumed{0U}, _output_at{0U}, _output_end{0U}, _stream{0U}, _request_left{0U}, _interims{0U}, _response{}, _scanner{0U, 0U}, _body{limits.max_body, limits.max_head}, _request{request_state::done}, _exchange{false}, _head_read{false}, _is_head{false}, _idempotent{false}, _moved{false}, _dropping{false}, _heard{false}, _last{false}, _ended{false} {
+			: _input{input}, _output{output}, _fields{fields}, _input_size{limits.max_head + limits.input_buffer}, _output_size{limits.output_buffer}, _max_fields{limits.max_fields}, _max_head{limits.max_head}, _max_body{limits.max_body}, _at{0U}, _end{0U}, _pinned{0U}, _unconsumed{0U}, _output_at{0U}, _output_end{0U}, _stream{0U}, _request_left{0U}, _interims{0U}, _response{}, _scanner{0U, 0U}, _body{limits.max_body, limits.max_head}, _request{request_state::done}, _exchange{false}, _head_read{false}, _is_head{false}, _idempotent{false}, _moved{false}, _dropping{false}, _heard{false}, _last{false}, _ended{false}, _cut{false} {
 			}
 
 
@@ -181,6 +182,14 @@ namespace ca::http::impl {
 			/* @DOC The peer will send no more. */
 			constexpr auto receive_end(void) noexcept -> void {
 				_ended = true;
+			}
+
+			/* @DOC The connection ended, and not by the peer's word: a body that lasts until the end
+			   is not whole then, but errc::connection_reset. */
+			constexpr auto receive_cut(void) noexcept -> void {
+
+				_ended = true;
+				  _cut = true;
 			}
 
 			/* @DOC The next event the input holds; nothing when it needs more input, or body bytes to be

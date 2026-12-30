@@ -32,7 +32,7 @@ auto main(void) -> int {
 
 ## `http/`
 
-HTTP servers and clients, each at two levels: whole messages, or a handler called as things happen. Servers speak HTTP/1.0, 1.1 and 2, over TLS 1.3 when given an identity; clients speak HTTP/1.1 in the clear.
+HTTP servers and clients, each at two levels: whole messages, or a handler called as things happen. Servers speak HTTP/1.0, 1.1 and 2, over TLS 1.3 when given an identity; clients speak HTTP/1.1, over TLS 1.3 when told whom to trust.
 
 | Name | For |
 |---|---|
@@ -264,12 +264,38 @@ auto main(void) -> int {
 `client<H>` with a handler of its own streams both ways, as `server<H>` does: `on_response` when the head is there, `on_body` for each piece, given back with `consume`, `on_body_end`, and always `on_close`, with the reason when the call failed. A request with `.streamed = true` gets its body from `on_writable`, through `send` and `finish`.
 
 - **Copies**: `start` copies the head, and what does not fit of the body, so nothing of the request has to outlive it.
-- **Connections** are kept after a call and reused for the same endpoint, one call at a time each. At `max_connections` an idle one is given up for another endpoint; when all are busy, `start` fails with `errc::busy`. A connection is free again when `on_close` runs, so the next call starts there.
+- **Connections** are kept after a call and reused for the same endpoint, and over TLS the same host, one call at a time each. At `max_connections` an idle one is given up for another endpoint; when all are busy, `start` fails with `errc::busy`. A connection is free again when `on_close` runs, so the next call starts there.
 - **Sent again**: a kept connection is looked at before it is used again, and left when the peer closed it or sent bytes nobody asked for. It may still be closed just as a request goes out: the request is then sent once more, over a new one, if nothing came back and its method may be repeated. A POST that may have arrived fails with `errc::connection_reset` instead: only the program knows.
 - **Timeouts** bound the connection, each wait and, with `total_timeout`, the whole call: `errc::timed_out`. A handler that holds bytes back is not timed.
 - **Ending**: `call.abort()` ends one call, `drain()` lets those under way end and takes no more, `cleanup()` ends them all.
 
-It takes addresses, not names: there is no resolver yet. It does no TLS, no HTTP/2, no proxy, and follows no redirect.
+It takes addresses, not names: there is no resolver yet. It does no HTTP/2, no proxy, and follows no redirect.
+
+### Asking over HTTPS
+
+With whom to trust in its options a client, or a `fetch`, speaks HTTPS, and only that; handlers do not change. `authority` is then who the server has to prove it is, whatever the endpoint; without one, its certificate has to be for the endpoint's address.
+
+```c++
+#include "ca/fetch.hpp"
+#include "ca/openssl.hpp"
+#include "ca/roots.hpp"
+
+[[nodiscard]] auto is_up(const ca::sys::ipv4_endpoint endpoint) noexcept -> bool {
+	auto openssl = ca::tls::openssl::make();
+	if (!openssl)
+		return false;
+	auto roots = ca::tls::roots<>::system(openssl->crypto());
+	if (!roots)
+		return false;
+	auto reply = ca::http::fetch(endpoint, {.authority = "example.org"}, {.limits = {.max_body = 1048576U}, .tls = roots->trust()});
+	const bool up = reply && reply->status() == 200U;
+	return (!reply || reply->cleanup()) && roots->cleanup() && openssl->cleanup() && up;
+}
+```
+
+- **Refused**: a call to a server that is not who it should be ends with the alert that says why, given by `ca::tls::alert_of(error)`, before anything of the request is sent. See `5-collections/tls`.
+- **Cut**: a body without a length ends with the connection. When the server did not say so itself, the call fails with `errc::connection_reset`: the rest may have been withheld by someone else.
+- A connection takes 33 KiB more. Its handshake counts in `connect_timeout`.
 
 ## `http/buffered_call.hpp`
 
@@ -437,9 +463,9 @@ template <typename H, ca::is_allocator A = ca::heap>
 class client final : private ca::http::impl::client_core;
 ```
 
-Sends HTTP/1.1 requests from a reactor, building an H (is_call_handler) for each. In the clear only, to addresses: it knows neither TLS nor names, and follows no redirect.
+Sends HTTP/1.1 requests from a reactor, building an H (is_call_handler) for each: over TLS when client_options::tls says so, in the clear otherwise; handlers do not see it. To addresses: it resolves no name, and follows no redirect.
 
-Connections are kept once their call is over, and carry the next one to the same endpoint; a connection carries one call at a time. When the peer closed a kept one just as a request went out, the request goes out again over a new one, once, if nothing came back and it may be repeated (GET, HEAD, PUT, DELETE, OPTIONS, TRACE, or none of it was sent).
+Connections are kept once their call is over, and carry the next one to the same endpoint, and over TLS the same host; a connection carries one call at a time. When the peer closed a kept one just as a request went out, the request goes out again over a new one, once, if nothing came back and it may be repeated (GET, HEAD, PUT, DELETE, OPTIONS, TRACE, or none of it was sent).
 
 One client belongs to one reactor, so to one thread, and stays put from the first start() to cleanup(). Memory comes from A: a table of connections at make, one block per connection, one per call, and what a large body leaves to send. H may still be incomplete where the type is named, so a handler can hold a pointer to its client and start the next call.
 
@@ -515,7 +541,7 @@ The call named id, or nothing when it is over. On the reactor's thread. Linear i
 [[nodiscard]] auto start(const ca::sys::ipv4_endpoint endpoint, const ca::http::outgoing_request& request, const context_type& context) noexcept -> ca::result<ca::http::call_id> requires ca::http::impl::has_context<H>;
 ```
 
-Sends request to endpoint, H built from context, and returns the call's name; its callbacks come from the reactor, never from here. A failure means there is no call, and no handler: errc::invalid_argument for a request that cannot be written, errc::no_space for a head over the output buffer, errc::busy when max_connections calls are under way (start the next from on_close), errc::not_connected after drain() or cleanup().
+Sends request to endpoint, H built from context, and returns the call's name; its callbacks come from the reactor, never from here. A failure means there is no call, and no handler: errc::invalid_argument for a request that cannot be written, or whose authority names no host a certificate could be for, errc::no_space for a head over the output buffer, errc::busy when max_connections calls are under way (start the next from on_close), errc::not_connected after drain() or cleanup().
 
 ### function `client::drain`
 
@@ -544,8 +570,9 @@ struct client_options final;
 How a client treats its connections. Times are in nanoseconds, negative for no limit; past one, the call ends with errc::timed_out.
 
 - limits: what each response may send and hold. Bodies have no limit unless given one: a handler takes them in pieces.
+- tls: whom to trust, from ca::tls::roots, which outlive the client; it then speaks HTTPS only, to servers whose certificate is for the host of the request's authority. Without one it speaks HTTP.
 - max_connections: connections at once, so calls at once, idle ones included; an idle one makes room for a call to another endpoint.
-- connect_timeout: for the connection to be made.
+- connect_timeout: for the connection to be made, its TLS handshake included.
 - write_timeout: between two pieces of a request the peer reads.
 - response_timeout: from the request sent to the whole head of the response.
 - body_timeout: between two pieces of a body, while the handler wants more.
@@ -840,7 +867,7 @@ What a client is to ask, borrowed for the time of the call that takes it: write 
 
 - method: any but CONNECT.
 - target: the path and the query, percent-encoded already: "/a?b=c".
-- authority: the host the request is for, with its port when it is not 80; the endpoint's address when empty.
+- authority: the host the request is for, with its port when it is not 80, or 443 over TLS; the endpoint's address when empty. Over TLS the server has to prove it is that host.
 - fields: header fields. Naming one that frames the message (host, content-length, transfer-encoding, connection, ...) is errc::invalid_argument.
 - body: the whole body, copied.
 - streamed: the handler sends the body instead, from on_writable, and body is empty.
@@ -1073,6 +1100,8 @@ The untyped halves of `http::server` and `http::client`, compiled once for every
 | `default_options` | the options of a server given none |
 | `client_core` | the table of a client's connections, which of them a call gets, their memory |
 | `client_connection` | a socket to a server, its engine, its timer and the call it carries |
+| `client_tls` | the host a client's connection is for, and its TLS engine |
+| `authority_of` | an endpoint as the authority of a request, and the host in one |
 | `call_table` | the calls into the types of a `client<H, A>` |
 | `default_client_options` | the options of a client, and of a `fetch`, given none |
 
@@ -1081,6 +1110,32 @@ A connection does everything in one loop, `_advance`: settle what the handler le
 Closing takes two steps, for a socket closed with input unread makes the kernel reset the connection and drop what the peer had not read yet: the sending side is shut first, and input dropped until the peer closes or `linger_timeout` passes.
 
 A client's connection works the same way, from its own `_advance`. A call has a block of its own, apart from the connection's, so the connection is back in the table, ready for another call, before `on_close` runs. A socket the peer hung up is no longer watched, since epoll would report it for ever; what it still holds is read as the handler consumes.
+
+## `http/impl/authority_of.hpp`
+
+### variable `ENDPOINT_TEXT`
+
+```c++
+inline constexpr ca::usz ENDPOINT_TEXT = 24U;
+```
+
+The size of the longest endpoint as text.
+
+### function `authority_of`
+
+```c++
+[[nodiscard]] auto authority_of(ca::sys::ipv4_endpoint endpoint, bool secure, char (&to)[ca::http::impl::ENDPOINT_TEXT]) noexcept -> ca::sv::str;
+```
+
+endpoint as an authority, over to, without the port the scheme implies: 443 when secure, 80 otherwise.
+
+### function `host_of`
+
+```c++
+[[nodiscard]] auto host_of(ca::sv::str authority) noexcept -> ca::sv::str;
+```
+
+The host of an authority: without its port, nor the brackets of an IPv6 address. Empty for one that has none.
 
 ## `http/impl/call_table.hpp`
 
@@ -1102,6 +1157,8 @@ class client_connection final : public ca::io::watcher<ca::http::impl::client_co
 
 One connection of a client to an endpoint: moves bytes between its socket and its engine, turns the engine's events into calls of the handler, and keeps the time. It lives in one block, from client_core, with the engine's buffers, and carries one call after another; between two it waits, watched, for the peer to close it or for its time to pass.
 
+Over TLS the bytes pass through a TLS engine of its own, a new one per socket. The end of the socket is only the end of the response then when the server said so: anybody can cut one.
+
 Everything goes through _advance, as in the server's connection: handlers are only called from there, and a call only ends there or in on_timer and end. Ending a call gives the connection back, or releases it, before the handler hears of it, so nothing here is touched after.
 
 A connection kept from an earlier call may have been closed by the peer while the request was on its way. When nothing came back and the request may be repeated, it goes out again, once, over a new socket.
@@ -1109,10 +1166,18 @@ A connection kept from an earlier call may have been closed by the peer while th
 ### function `client_connection::client_connection`
 
 ```c++
-client_connection(ca::http::impl::client_core& client, void* buffers, ca::sys::ipv4_endpoint endpoint, ca::u32 slot) noexcept;
+client_connection(ca::http::impl::client_core& client, void* buffers, ca::http::impl::client_tls* tls, ca::sys::ipv4_endpoint endpoint, ca::u32 slot) noexcept;
 ```
 
-To endpoint, without a socket yet, its engine over buffers.
+To endpoint, without a socket yet, its engine over buffers; tls is null for one in the clear.
+
+### function `client_connection::host`
+
+```c++
+[[nodiscard]] auto host(void) const noexcept -> ca::sv::str;
+```
+
+The host the server is to prove it is; empty in the clear.
 
 ### function `client_connection::current`
 
@@ -1259,6 +1324,48 @@ auto end_call(ca::http::call& c, const ca::result<void>& done) noexcept -> void;
 ```
 
 Tells c's handler, and takes the memory of both back.
+
+## `http/impl/client_tls.hpp`
+
+### class `client_tls`
+
+```c++
+class client_tls final;
+```
+
+The TLS side of a client's connection: the host the server is to prove it is, and an engine, begun anew for each socket. Stays where it is made.
+
+### function `client_tls::client_tls`
+
+```c++
+client_tls(const ca::tls::trust& trust, ca::sv::str host) noexcept;
+```
+
+For connections to host, an is_server_name, copied; no engine yet.
+
+### function `client_tls::is_open`
+
+```c++
+[[nodiscard]] auto is_open(void) const noexcept -> bool;
+```
+
+Whether there is an engine.
+
+### function `client_tls::open`
+
+```c++
+[[nodiscard]] auto open(void) noexcept -> ca::result<void>;
+```
+
+Begins a handshake, on a new engine.
+
+### function `client_tls::close`
+
+```c++
+auto close(void) noexcept -> void;
+```
+
+Forgets the engine and its keys.
 
 ## `http/impl/connection.hpp`
 

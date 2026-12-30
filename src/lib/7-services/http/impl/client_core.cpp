@@ -13,8 +13,11 @@
 #include "4-lifecycle/memory/allocation.hpp"
 #include "5-collections/http/field.hpp"
 #include "5-collections/http/impl/h1_memory.hpp"
+#include "5-collections/tls/impl/server_name.hpp"
+#include "7-services/http/impl/authority_of.hpp"
 #include "7-services/http/impl/client_connection.hpp"
 #include "7-services/http/impl/client_core.hpp"
+#include "7-services/http/impl/client_tls.hpp"
 
 
 namespace {
@@ -119,8 +122,12 @@ auto ca::http::impl::client_core::drain(void) noexcept -> void {
 
 	if (_slots == nullptr || _closed) [[unlikely]]
 		return ca::failure{ca::errc::not_connected};
+	char text[ca::http::impl::ENDPOINT_TEXT];
+	const ca::sv::str host = _options.tls.holds() ? ca::http::impl::host_of(request.authority.empty() ? ca::http::impl::authority_of(endpoint, true, text) : request.authority) : ca::sv::str{};
+	if (_options.tls.holds() && !ca::tls::impl::is_server_name(host)) [[unlikely]]
+		return ca::failure{ca::errc::invalid_argument};
 	bool made = false;
-	const auto connection = this->_connection_to(endpoint, made);
+	const auto connection = this->_connection_to(endpoint, host, made);
 	if (!connection)
 		return connection.propagate();
 	ca::http::impl::client_connection& taken = **connection;
@@ -168,17 +175,23 @@ auto ca::http::impl::client_core::end_call(ca::http::call& c, const ca::result<v
 
 // -- CONNECTIONS ------------------------------------------------------------
 
-[[nodiscard]] auto ca::http::impl::client_core::_connection_layout(ca::usz& alignment) const noexcept -> ca::usz {
+/* The size of a connection's block, and where its parts start. */
+[[nodiscard]] auto ca::http::impl::client_core::_connection_layout(ca::usz& buffers, ca::usz& tls, ca::usz& alignment) const noexcept -> ca::usz {
 
-	ca::usz buffers = sizeof(ca::http::impl::client_connection);
-	(void)ca::align_up(buffers, alignof(ca::http::field));
 	alignment = ca::max(alignof(ca::http::impl::client_connection), alignof(ca::http::field));
-	return buffers + ca::http::impl::h1_memory(_options.limits);
+	  buffers = sizeof(ca::http::impl::client_connection);
+	(void)ca::align_up(buffers, alignof(ca::http::field));
+	tls = buffers + ca::http::impl::h1_memory(_options.limits);
+	if (!_options.tls.holds())
+		return tls;
+	alignment = ca::max(alignment, alignof(ca::http::impl::client_tls));
+	(void)ca::align_up(tls, alignof(ca::http::impl::client_tls));
+	return tls + sizeof(ca::http::impl::client_tls);
 }
 
-/* An idle connection to endpoint, or a new one, without its socket: in a free slot, or in place of
+/* An idle connection to endpoint, and over TLS to host, or a new one, without its socket: in a free slot, or in place of
    the idle one that would go first. errc::busy when every connection carries a call. */
-[[nodiscard]] auto ca::http::impl::client_core::_connection_to(const ca::sys::ipv4_endpoint endpoint, bool& made) noexcept -> ca::result<ca::http::impl::client_connection*> {
+[[nodiscard]] auto ca::http::impl::client_core::_connection_to(const ca::sys::ipv4_endpoint endpoint, const ca::sv::str host, bool& made) noexcept -> ca::result<ca::http::impl::client_connection*> {
 
 	ca::u32 slot = NO_SLOT;
 	ca::http::impl::client_connection* oldest = nullptr;
@@ -190,7 +203,7 @@ auto ca::http::impl::client_core::end_call(ca::http::call& c, const ca::result<v
 		}
 		if (!c->is_ready())
 			continue;
-		if (c->endpoint() == endpoint) {
+		if (c->endpoint() == endpoint && c->host() == host) {
 			if (c->is_fresh())
 				return c;
 			this->release(*c);
@@ -207,14 +220,17 @@ auto ca::http::impl::client_core::end_call(ca::http::call& c, const ca::result<v
 		this->release(*oldest);
 	}
 
+	ca::usz buffers = 0U;
+	ca::usz tls = 0U;
 	ca::usz alignment = 0U;
-	const ca::usz size = this->_connection_layout(alignment);
+	const ca::usz size = this->_connection_layout(buffers, tls, alignment);
 	const auto block = _table->_allocate(*this, size, alignment);
 	if (!block) [[unlikely]]
 		return block.propagate();
 	char* const memory = static_cast<char*>(block->data());
 	ca::http::impl::client_connection* const c = reinterpret_cast<ca::http::impl::client_connection*>(memory);
-	ca::construct_at(c, *this, memory + (size - ca::http::impl::h1_memory(_options.limits)), endpoint, slot);
+	ca::http::impl::client_tls* const secured = _options.tls.holds() ? ::new (memory + tls, ca::impl::placement{}) ca::http::impl::client_tls{_options.tls, host} : nullptr;
+	ca::construct_at(c, *this, memory + buffers, secured, endpoint, slot);
 	_slots[slot] = c;
 	++_connections;
 	made = true;
@@ -226,8 +242,10 @@ auto ca::http::impl::client_core::release(ca::http::impl::client_connection& con
 	connection.close();
 	_slots[connection.slot()] = nullptr;
 	--_connections;
+	ca::usz buffers = 0U;
+	ca::usz tls = 0U;
 	ca::usz alignment = 0U;
-	const ca::usz size = this->_connection_layout(alignment);
+	const ca::usz size = this->_connection_layout(buffers, tls, alignment);
 	ca::destroy_at(&connection);
 	_table->_deallocate(*this, ca::allocation{&connection, size}, alignment);
 }

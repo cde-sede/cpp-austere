@@ -213,7 +213,7 @@ auto ca::http::impl::server_core::on_readable(ca::io::reactor&) noexcept -> void
 	ca::tls::impl::engine_core* secured = nullptr;
 	if (_options.tls.holds()) {
 		secured = reinterpret_cast<ca::tls::impl::engine_core*>(memory + tls);
-		ca::construct_at(secured, memory + tls + sizeof(ca::tls::impl::engine_core), _options.tls, _options.http2 ? ca::borrowed_slice<const ca::sv::str>{PROTOCOLS} : ca::borrowed_slice<const ca::sv::str>{PROTOCOLS}.without_prefix(1U));
+		ca::construct_at(secured, memory + tls + sizeof(ca::tls::impl::engine_core), ca::tls::impl::server_handshake{_options.tls, _options.http2 ? ca::borrowed_slice<const ca::sv::str>{PROTOCOLS} : ca::borrowed_slice<const ca::sv::str>{PROTOCOLS}.without_prefix(1U)});
 	}
 	ca::construct_at(made, *this, memory + handler, memory + buffers, secured, fd, _free_slot, slot._serial);
 	if (!made->start()) [[unlikely]] {

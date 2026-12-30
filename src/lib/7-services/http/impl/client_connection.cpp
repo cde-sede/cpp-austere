@@ -15,8 +15,8 @@
 #include "3-system/time/now.hpp"
 #include "4-lifecycle/memory/allocation.hpp"
 #include "5-collections/http/impl/h1_memory.hpp"
-#include "5-collections/http/impl/head_writer.hpp"
 #include "6-resources/io/interest.hpp"
+#include "7-services/http/impl/authority_of.hpp"
 #include "7-services/http/impl/client_connection.hpp"
 #include "7-services/http/impl/client_core.hpp"
 
@@ -26,35 +26,23 @@ namespace {
 	constexpr int SOCKET_FLAGS = ca::fs::cloexec_t::OPEN_VALUE | ca::fs::nonblock_t::OPEN_VALUE;
 	constexpr ca::i64 NEVER = ca::limits<ca::i64>::max();
 	constexpr ca::u32 MAX_FLUSHES = 16U;
-	constexpr ca::usz ENDPOINT_TEXT = 24U;
-
-	/* endpoint as an authority, without the port 80, over to. */
-	[[nodiscard]] auto authority_of(const ca::sys::ipv4_endpoint endpoint, char (&to)[ENDPOINT_TEXT]) noexcept -> ca::sv::str {
-
-		ca::http::impl::head_writer out{to, to + ENDPOINT_TEXT, true};
-		for (ca::u32 i = 0U; i < 4U; ++i) {
-			if (i != 0U)
-				out.put(".");
-			out.put_number(endpoint.octet(i));
-		}
-		if (endpoint.port() != 80U) {
-			out.put(":");
-			out.put_number(endpoint.port());
-		}
-		return ca::sv::str{to, static_cast<ca::usz>(out._at - to)};
-	}
 
 } // namespace
 
 
 // -- LIFECYCLE --------------------------------------------------------------
 
-ca::http::impl::client_connection::client_connection(ca::http::impl::client_core& client, void* const buffers, const ca::sys::ipv4_endpoint endpoint, const ca::u32 slot) noexcept
-: _client{&client}, _call{nullptr}, _engine{ca::http::impl::h1_client_core_over(buffers, client.options().limits)}, _endpoint{endpoint}, _due{NEVER}, _broken{}, _fd{-1}, _slot{slot}, _waits{wait::nothing}, _connecting{false}, _reused{false}, _hung{false}, _advancing{false}, _called{false}, _progressed{false} {
+ca::http::impl::client_connection::client_connection(ca::http::impl::client_core& client, void* const buffers, ca::http::impl::client_tls* const tls, const ca::sys::ipv4_endpoint endpoint, const ca::u32 slot) noexcept
+: _client{&client}, _call{nullptr}, _engine{ca::http::impl::h1_client_core_over(buffers, client.options().limits)}, _tls{tls}, _endpoint{endpoint}, _due{NEVER}, _broken{}, _fd{-1}, _slot{slot}, _waits{wait::nothing}, _connecting{false}, _reused{false}, _hung{false}, _advancing{false}, _called{false}, _progressed{false} {
 }
 
 [[nodiscard]] auto ca::http::impl::client_connection::open(void) noexcept -> ca::result<void> {
 
+	if (_tls != nullptr) {
+		const auto begun = _tls->open();
+		if (!begun) [[unlikely]]
+			return begun;
+	}
 	const auto made = ca::sys::tcp_connect(_endpoint, SOCKET_FLAGS);
 	if (!made) [[unlikely]]
 		return made.propagate();
@@ -67,8 +55,15 @@ ca::http::impl::client_connection::client_connection(ca::http::impl::client_core
 	return _client->reactor().watch(*this, _fd, ca::io::interest::writable);
 }
 
+/* Over TLS the server is told, when its socket has room: that nothing more comes, or what was wrong. */
 auto ca::http::impl::client_connection::close(void) noexcept -> void {
 
+	if (_tls != nullptr && _tls->is_open()) {
+		_tls->engine().close();
+		if (_fd != -1 && !_connecting && !_hung)
+			(void)ca::sys::send(_fd, _tls->engine().output());
+		_tls->close();
+	}
 	(void)_client->reactor().cancel(*this);
 	if (this->is_watched())
 		(void)_client->reactor().unwatch(*this);
@@ -90,7 +85,7 @@ auto ca::http::impl::client_connection::end(const ca::error why) noexcept -> voi
 
 [[nodiscard]] auto ca::http::impl::client_connection::is_fresh(void) noexcept -> bool {
 
-	this->_read();
+	this->_read_idle();
 	return this->is_ready();
 }
 
@@ -113,8 +108,8 @@ auto ca::http::impl::client_connection::end(const ca::error why) noexcept -> voi
 
 	if (request.streamed ? !request.body.empty() : request.length.has_value()) [[unlikely]]
 		return ca::failure{ca::errc::invalid_argument};
-	char text[ENDPOINT_TEXT];
-	const ca::sv::str authority = request.authority.empty() ? authority_of(_endpoint, text) : request.authority;
+	char text[ca::http::impl::ENDPOINT_TEXT];
+	const ca::sv::str authority = request.authority.empty() ? ca::http::impl::authority_of(_endpoint, _tls != nullptr, text) : request.authority;
 	const auto stream = _engine.begin(request.method, request.target, authority, request.fields, request.streamed ? request.length : ca::optional<ca::u64>{request.body.size()});
 	if (!stream) [[unlikely]]
 		return stream.propagate();
@@ -150,7 +145,7 @@ auto ca::http::impl::client_connection::_end_call(const ca::result<void>& done) 
 	c._connection = nullptr;
 	        _call = nullptr;
 	   _advancing = false;
-	if (done && _engine.is_ready() && !_hung && client.keeps_connections()) {
+	if (done && _engine.is_ready() && !_hung && !this->_has_output() && client.keeps_connections()) {
 		_reused = true;
 		this->_wait();
 	}
@@ -172,10 +167,13 @@ auto ca::http::impl::client_connection::_free_tail(ca::http::call& c) noexcept -
 
 auto ca::http::impl::client_connection::on_readable(ca::io::reactor&) noexcept -> void {
 
-	this->_read();
-	if (_call != nullptr)
+	if (_call != nullptr) {
+		this->_read();
 		this->_advance();
-	else if (_engine.is_finished())
+		return;
+	}
+	this->_read_idle();
+	if (_engine.is_finished())
 		_client->release(*this);
 }
 
@@ -242,6 +240,13 @@ auto ca::http::impl::client_connection::_advance(void) noexcept -> void {
 			this->_end_call(ca::failure{_call->_why});
 			return;
 		}
+		if (_tls != nullptr) {
+			const auto opened = this->_decrypt();
+			if (!opened) {
+				this->_end_call(opened);
+				return;
+			}
+		}
 		if (_reused && _engine.input_ended() && _engine.can_replay()) {
 			const auto reopened = this->_reopen();
 			if (!reopened) [[unlikely]] {
@@ -263,11 +268,13 @@ auto ca::http::impl::client_connection::_advance(void) noexcept -> void {
 			}
 			continue;
 		}
-		if (_hung && _engine.wants_input()) {
+		if (_tls != nullptr && !_tls->engine().plaintext().empty() && _engine.wants_input())
+			continue;
+		if (_hung && this->_wants_input()) {
 			this->_read();
 			continue;
 		}
-		if (_connecting || _engine.output().empty() || !this->_flush())
+		if (_connecting || !this->_has_output() || !this->_flush())
 			break;
 		++flushes;
 	}
@@ -323,22 +330,84 @@ auto ca::http::impl::client_connection::_check(const ca::result<void>& done) noe
 
 // -- BYTES ------------------------------------------------------------------
 
-/* Reads what the socket has into the engine. */
+/* Whether the server is still to be reached, or to prove who it is. */
+[[nodiscard]] auto ca::http::impl::client_connection::_is_connecting(void) const noexcept -> bool {
+	return _connecting || (_tls != nullptr && !_tls->engine().is_established());
+}
+
+/* Over TLS, the request waits for the handshake. */
+[[nodiscard]] auto ca::http::impl::client_connection::_has_output(void) const noexcept -> bool {
+
+	if (_tls == nullptr)
+		return !_engine.output().empty();
+	return !_tls->engine().output().empty() || (_tls->engine().is_established() && !_engine.output().empty());
+}
+
+/* Plaintext the engine has no room for holds the server back as a full engine does. */
+[[nodiscard]] auto ca::http::impl::client_connection::_wants_input(void) const noexcept -> bool {
+	return _engine.wants_input() && (_tls == nullptr || _tls->engine().plaintext().empty());
+}
+
+/* Hands the engine the plaintext it has room for. */
+[[nodiscard]] auto ca::http::impl::client_connection::_decrypt(void) noexcept -> ca::result<void> {
+
+	ca::tls::impl::client_engine_core& tls = _tls->engine();
+	for (;;) {
+		const auto advanced = tls.advance();
+		if (!advanced)
+			return advanced;
+		const ca::span<const ca::byte> text = tls.plaintext();
+		if (text.empty())
+			break;
+		const ca::span<char> window = _engine.input_window();
+		const ca::usz count = ca::min(window.size(), text.size());
+		if (count == 0U)
+			return ca::result<void>{};
+		ca::copy_bytes(window.data(), text.data(), count);
+		_engine.received(count);
+		tls.consume(count);
+	}
+	if (tls.peer_closed())
+		_engine.receive_end();
+	else if (tls.input_ended())
+		_engine.receive_cut();
+	return ca::result<void>{};
+}
+
+/* Reads what came between two calls: whatever the engine gets of it ends the connection, but TLS has
+   messages of its own. */
+auto ca::http::impl::client_connection::_read_idle(void) noexcept -> void {
+
+	this->_read();
+	if (_tls != nullptr && !this->_decrypt())
+		_engine.abandon();
+}
+
+/* Reads what the socket has into the engine it is for. */
 auto ca::http::impl::client_connection::_read(void) noexcept -> void {
 
-	const ca::span<char> window = _engine.input_window();
+	const ca::span<ca::byte> window = _tls != nullptr ? _tls->engine().input_window() : _engine.input_window().writable_bytes();
 	if (window.empty())
 		return;
-	const auto got = ca::sys::read(_fd, window.writable_bytes());
+	const auto got = ca::sys::read(_fd, window);
 	if (!got) {
 		if (got.error() == ca::errc::try_again && !_hung)
 			return;
 		if (got.error() != ca::errc::try_again)
 			_broken = got.error();
-		_engine.receive_end();
+		if (_tls != nullptr)
+			_tls->engine().receive_end();
+		else
+			_engine.receive_end();
 		return;
 	}
 	_progressed = true;
+	if (_tls != nullptr) {
+		if (*got == 0U)
+			_tls->engine().receive_end();
+		_tls->engine().received(*got);
+		return;
+	}
 	if (*got == 0U)
 		_engine.receive_end();
 	_engine.received(*got);
@@ -348,14 +417,21 @@ auto ca::http::impl::client_connection::_read(void) noexcept -> void {
    but the peer may have answered before: that is still read. */
 [[nodiscard]] auto ca::http::impl::client_connection::_flush(void) noexcept -> bool {
 
-	const auto sent = ca::sys::send(_fd, _engine.output().bytes());
+	if (_tls != nullptr)
+		_engine.sent(_tls->engine().send(_engine.output().bytes()));
+	const auto sent = ca::sys::send(_fd, _tls != nullptr ? _tls->engine().output() : _engine.output().bytes());
 	if (sent) {
-		_engine.sent(*sent);
+		if (_tls != nullptr)
+			_tls->engine().sent(*sent);
+		else
+			_engine.sent(*sent);
 		_progressed = true;
 		return true;
 	}
 	if (sent.error() == ca::errc::try_again)
 		return false;
+	if (_tls != nullptr)
+		_tls->engine().sent(_tls->engine().output().size());
 	if (!_reused || !_engine.can_replay())
 		_engine.stop_sending();
 	else
@@ -398,8 +474,8 @@ auto ca::http::impl::client_connection::_call_soon(void) noexcept -> void {
    earlier than due: on_timer puts it off then. */
 auto ca::http::impl::client_connection::_wait(void) noexcept -> void {
 
-	const bool writes = _connecting || !_engine.output().empty();
-	const ca::u32 interest = (!_connecting && _engine.wants_input() ? ca::io::interest::readable : ca::io::interest::none) | (writes ? ca::io::interest::writable : ca::io::interest::none);
+	const bool writes = _connecting || (_call != nullptr && this->_has_output());
+	const ca::u32 interest = (!_connecting && this->_wants_input() ? ca::io::interest::readable : ca::io::interest::none) | (writes ? ca::io::interest::writable : ca::io::interest::none);
 	if (!_hung) {
 		const auto changed = _client->reactor().change(*this, interest);
 		if (!changed) [[unlikely]] {
@@ -415,7 +491,7 @@ auto ca::http::impl::client_connection::_wait(void) noexcept -> void {
 		 what = wait::next_call;
 		delay = options.idle_timeout;
 	}
-	else if (_connecting) {
+	else if (this->_is_connecting()) {
 		 what = wait::connection;
 		delay = options.connect_timeout;
 	}
@@ -433,7 +509,7 @@ auto ca::http::impl::client_connection::_wait(void) noexcept -> void {
 		 what = wait::head;
 		delay = options.response_timeout;
 	}
-	if (what != _waits || (_progressed && what != wait::head))
+	if (what != _waits || (_progressed && what != wait::head && what != wait::connection))
 		_due = what == wait::nothing ? NEVER : ca::http::impl::client_core::after(delay);
 	if (_call != nullptr)
 		_due = ca::min(_due, _call->_deadline);

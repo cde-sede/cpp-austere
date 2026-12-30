@@ -61,6 +61,21 @@ auto ca::tls::impl::expand_label(const ca::tls::crypto& crypto, const ca::tls::i
 	return derived;
 }
 
+[[nodiscard]] auto ca::tls::impl::handshake_secret(const ca::tls::crypto& crypto, const ca::tls::impl::secret& shared) noexcept -> ca::tls::impl::secret {
+
+	const ca::byte zeros[ca::tls::impl::SECRET_SIZE] = {};
+	const ca::tls::impl::secret early = ca::tls::impl::hmac(crypto, zeros, zeros);
+	const ca::tls::impl::secret salt = ca::tls::impl::derive_secret(crypto, early, "derived", ca::tls::impl::empty_hash(crypto));
+	return ca::tls::impl::hmac(crypto, salt._bytes, shared._bytes);
+}
+
+[[nodiscard]] auto ca::tls::impl::master_secret(const ca::tls::crypto& crypto, const ca::tls::impl::secret& handshake) noexcept -> ca::tls::impl::secret {
+
+	const ca::byte zeros[ca::tls::impl::SECRET_SIZE] = {};
+	const ca::tls::impl::secret salt = ca::tls::impl::derive_secret(crypto, handshake, "derived", ca::tls::impl::empty_hash(crypto));
+	return ca::tls::impl::hmac(crypto, salt._bytes, zeros);
+}
+
 [[nodiscard]] auto ca::tls::impl::empty_hash(const ca::tls::crypto& crypto) noexcept -> ca::tls::impl::secret {
 
 	ca::tls::sha256_state state;

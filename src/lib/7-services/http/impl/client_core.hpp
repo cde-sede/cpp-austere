@@ -6,6 +6,7 @@
 #include "1-primitives/integers/u64.hpp"
 #include "1-primitives/integers/usz.hpp"
 #include "2-vocabulary/result.hpp"
+#include "2-vocabulary/sv/str.hpp"
 #include "3-system/net/ipv4_endpoint.hpp"
 #include "6-resources/io/reactor.hpp"
 #include "7-services/http/call.hpp"
@@ -134,9 +135,9 @@ namespace ca::http::impl {
 
 			// -- private methods --------------------------------------------
 
-			[[nodiscard]] auto _connection_to(ca::sys::ipv4_endpoint endpoint, bool& made) noexcept -> ca::result<ca::http::impl::client_connection*>;
+			[[nodiscard]] auto _connection_to(ca::sys::ipv4_endpoint endpoint, ca::sv::str host, bool& made) noexcept -> ca::result<ca::http::impl::client_connection*>;
 
-			[[nodiscard]] auto _connection_layout(ca::usz& alignment) const noexcept -> ca::usz;
+			[[nodiscard]] auto _connection_layout(ca::usz& buffers, ca::usz& tls, ca::usz& alignment) const noexcept -> ca::usz;
 
 			[[nodiscard]] auto _call_layout(ca::usz& handler, ca::usz& alignment) const noexcept -> ca::usz;
 

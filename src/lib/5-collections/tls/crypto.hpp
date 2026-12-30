@@ -3,13 +3,17 @@
 
 #include "1-primitives/integers/byte.hpp"
 #include "1-primitives/integers/usz.hpp"
+#include "2-vocabulary/borrowed_slice.hpp"
 #include "2-vocabulary/result.hpp"
 #include "2-vocabulary/span.hpp"
+#include "2-vocabulary/sv/str.hpp"
+#include "5-collections/tls/alert.hpp"
 #include "5-collections/tls/cipher.hpp"
 #include "5-collections/tls/crypto_state.hpp"
 #include "5-collections/tls/crypto_table.hpp"
 #include "5-collections/tls/group.hpp"
 #include "5-collections/tls/private_key.hpp"
+#include "5-collections/tls/signature_scheme.hpp"
 
 
 // -- CA NAMESPACE -----------------------------------------------------------
@@ -108,8 +112,40 @@ namespace ca {
 					_table->_free_key(_provider, key._handle);
 				}
 
+				auto free_key(void* const key) const noexcept -> void {
+					_table->_free_key(_provider, key);
+				}
+
 				[[nodiscard]] auto sign(const ca::tls::private_key& key, const ca::span<const ca::byte> content, const ca::span<ca::byte> signature) const noexcept -> ca::result<ca::usz> {
 					return _table->_sign(_provider, key, content, signature);
+				}
+
+				[[nodiscard]] auto offer(const ca::tls::group group, const ca::span<ca::byte> share) const noexcept -> ca::result<void*> {
+					return _table->_offer(_provider, group, share);
+				}
+
+				[[nodiscard]] auto complete(void* const offered, const ca::tls::group group, const ca::span<const ca::byte> peer, const ca::span<ca::byte> secret) const noexcept -> ca::result<void> {
+					return _table->_complete(_provider, offered, group, peer, secret);
+				}
+
+				[[nodiscard]] auto new_roots(const bool of_system) const noexcept -> ca::result<void*> {
+					return _table->_new_roots(_provider, of_system);
+				}
+
+				[[nodiscard]] auto add_root(void* const roots, const ca::span<const ca::byte> der) const noexcept -> ca::result<void> {
+					return _table->_add_root(_provider, roots, der);
+				}
+
+				auto free_roots(void* const roots) const noexcept -> void {
+					_table->_free_roots(_provider, roots);
+				}
+
+				[[nodiscard]] auto verify_chain(void* const roots, const ca::borrowed_slice<const ca::span<const ca::byte>> chain, const ca::sv::str name) const noexcept -> ca::result<void*, ca::tls::alert> {
+					return _table->_verify_chain(_provider, roots, chain, name);
+				}
+
+				[[nodiscard]] auto verify(void* const key, const ca::tls::signature_scheme scheme, const ca::span<const ca::byte> content, const ca::span<const ca::byte> signature) const noexcept -> ca::result<void> {
+					return _table->_verify(_provider, key, scheme, content, signature);
 				}
 
 		}; // class crypto

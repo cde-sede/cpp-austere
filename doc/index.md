@@ -78,10 +78,10 @@ c++ -std=c++2c -nostdinc++ -fno-exceptions -fno-rtti -I src/lib prog.cpp -nostdl
 | [2-vocabulary](2-vocabulary.md) | 72 | 24/24 |
 | [3-system](3-system.md) | 318 | 7/7 |
 | [4-lifecycle](4-lifecycle.md) | 50 | 72/72 |
-| [5-collections](5-collections.md) | 170 | 49/49 |
+| [5-collections](5-collections.md) | 178 | 49/49 |
 | [6-resources](6-resources.md) | 90 | 11/11 |
-| [7-services](7-services.md) | 30 | 0/0 |
-| [ca](ca.md) | 242 | 0/0 |
+| [7-services](7-services.md) | 32 | 0/0 |
+| [ca](ca.md) | 245 | 0/0 |
 
 ## [1-primitives](1-primitives.md)
 
@@ -839,7 +839,7 @@ Layer 3: the boundary with the operating system.
 - [`syscall/vdso.hpp`](3-system.md#syscallvdsohpp) - Address of function name in the vDSO, the shared object the kernel maps into every process (clock...
 - [`syscall/impl/enter.hpp`](3-system.md#syscallimplenterhpp) - enter(number, args...) makes syscall number with exactly the arguments given, 0 to 6, and returns...
 - [`syscall/impl/read_own.hpp`](3-system.md#syscallimplreadownhpp)
-- [`syscall/table/linux_x86_64.hpp`](3-system.md#syscalltablelinuxx8664hpp) - Syscall numbers of linux x86_64 implemented by kernel 7.0.0-44-generic.
+- [`syscall/table/linux_x86_64.hpp`](3-system.md#syscalltablelinuxx8664hpp) - Syscall numbers of linux x86_64 implemented by kernel 7.0.0-42-generic.
 - [`text/format_float.hpp`](3-system.md#textformatfloathpp) - Writes value as printf's %\<conversion> would (conversion one of f F e E g G a A), with precision...
 - [`text/format_float_shortest.hpp`](3-system.md#textformatfloatshortesthpp) - Writes the fewest %g digits that read back as the same value: 0.1 is "0.1", not "0.10000000000000...
 - [`text/parse_integer.hpp`](3-system.md#textparseintegerhpp) - The integer text spells, the whole of it, in base (2 to 36; letters either case above 9): an opti...
@@ -1092,6 +1092,7 @@ Layer 5: the owning data structures, and formatting, which only needs them and t
 - [`tls/alert.hpp`](5-collections.md#tlsalerthpp) - Why a TLS connection ended, as told to the other side (RFC 8446 6).
 - [`tls/alert_of.hpp`](5-collections.md#tlsalertofhpp) - The alert in an error of a TLS engine, sent or received; nothing for another error.
 - [`tls/cipher.hpp`](5-collections.md#tlscipherhpp) - The record ciphers of TLS 1.3 offered, by their cipher suite code: both with SHA-256, a 12-byte n...
+- [`tls/client_engine.hpp`](5-collections.md#tlsclientenginehpp) - The client side of a TLS 1.3 connection, without I/O, used as ca::tls::server_engine is: what the...
 - [`tls/credentials.hpp`](5-collections.md#tlscredentialshpp) - The certificates and the private key of a server, loaded once and shared by every connection thro...
 - [`tls/crypto.hpp`](5-collections.md#tlscryptohpp) - An implementation of the cryptography, borrowed: a crypto_table and the provider its functions wo...
 - [`tls/crypto_state.hpp`](5-collections.md#tlscryptostatehpp) - N bytes an implementation of ca::tls::crypto keeps a running computation in: a type of its own, o...
@@ -1099,18 +1100,25 @@ Layer 5: the owning data structures, and formatting, which only needs them and t
 - [`tls/group.hpp`](5-collections.md#tlsgrouphpp) - The key exchanges offered, by their code: public shares of 32 bytes for x25519, of 65 for secp256...
 - [`tls/identity.hpp`](5-collections.md#tlsidentityhpp) - What a server proves itself with, borrowed from the ca::tls::credentials that made it: the certif...
 - [`tls/private_key.hpp`](5-collections.md#tlsprivatekeyhpp) - A signing key held by an implementation of ca::tls::crypto, and how it signs.
+- [`tls/roots.hpp`](5-collections.md#tlsrootshpp) - The certificates a client trusts others by, loaded once and shared by every connection through tr...
 - [`tls/server_engine.hpp`](5-collections.md#tlsserverenginehpp) - The server side of a TLS 1.3 connection, without I/O: what the peer sends goes in by receive, or...
-- [`tls/signature_scheme.hpp`](5-collections.md#tlssignatureschemehpp) - How a server's key signs, by its code: an EC key on P-256, an RSA key, an Ed25519 key.
+- [`tls/signature_scheme.hpp`](5-collections.md#tlssignatureschemehpp) - How a server's key signs, by its code: an EC key on P-256 or P-384, an RSA key, an Ed25519 key.
+- [`tls/trust.hpp`](5-collections.md#tlstrusthpp) - What a client judges servers by, borrowed from the ca::tls::roots that made it: the trusted certi...
 - [`tls/impl/alert_codes.hpp`](5-collections.md#tlsimplalertcodeshpp) - TLS alerts as ca::error codes, past the HTTP statuses: ALERT_BASE + alert.
 - [`tls/impl/byte_reader.hpp`](5-collections.md#tlsimplbytereaderhpp) - Reads the big-endian fields of a message.
 - [`tls/impl/byte_writer.hpp`](5-collections.md#tlsimplbytewriterhpp) - Writes the big-endian fields of a message into memory its user knows is large enough.
+- [`tls/impl/client_handshake.hpp`](5-collections.md#tlsimplclienthandshakehpp) - The client's side of a TLS 1.3 handshake, in messages, as server_handshake is the server's: write...
 - [`tls/impl/client_hello.hpp`](5-collections.md#tlsimplclienthellohpp) - What a ClientHello offers, as views of it: lists are without their size, and empty when absent.
-- [`tls/impl/engine_core.hpp`](5-collections.md#tlsimplenginecorehpp) - The records of a TLS server connection, over borrowed memory: ca::tls::server_engine without its...
+- [`tls/impl/engine_core.hpp`](5-collections.md#tlsimplenginecorehpp) - The records of a TLS connection, over borrowed memory: ca::tls::server_engine or ca::tls::client_...
+- [`tls/impl/handshake_message.hpp`](5-collections.md#tlsimplhandshakemessagehpp) - The types of handshake messages, their first byte (RFC 8446 4).
 - [`tls/impl/key_schedule.hpp`](5-collections.md#tlsimplkeyschedulehpp) - HMAC-SHA-256 of message under key, at most 64 bytes.
 - [`tls/impl/pem.hpp`](5-collections.md#tlsimplpemhpp) - One block of a PEM text: what follows BEGIN, and the base64 up to END.
 - [`tls/impl/record_keys.hpp`](5-collections.md#tlsimplrecordkeyshpp) - What protects the records of one direction: a key, a nonce and the count of records, all from a t...
 - [`tls/impl/secret.hpp`](5-collections.md#tlsimplsecrethpp) - The size of SHA-256's digests, and so of every secret here.
 - [`tls/impl/server_handshake.hpp`](5-collections.md#tlsimplserverhandshakehpp) - The server's side of a TLS 1.3 handshake, in messages: how they travel, in records or in QUIC, is...
+- [`tls/impl/server_hello.hpp`](5-collections.md#tlsimplserverhellohpp) - What a ServerHello says, as views of it.
+- [`tls/impl/server_name.hpp`](5-collections.md#tlsimplservernamehpp) - The size of the longest host name.
+- [`tls/impl/transcript.hpp`](5-collections.md#tlsimpltranscripthpp) - The hash of the messages of a handshake, both sides', in order.
 - [`trace/context.hpp`](5-collections.md#tracecontexthpp) - Adds a formatted frame here (the caller) and returns the report to return, as E of a result<T, ca...
 - [`trace/report.hpp`](5-collections.md#tracereporthpp) - ca::report: an error and its trace, owned.
 
@@ -1217,7 +1225,7 @@ Layer 7: services, whole protocol endpoints a program runs on a reactor.
 - [`http/buffered_handler.hpp`](7-services.md#httpbufferedhandlerhpp) - The handler (is_handler) behind serve and make_simple: it gathers the whole body, then calls F once.
 - [`http/call.hpp`](7-services.md#httpcallhpp) - One request of a client and the response to it, as a handler sees them: ca::http::exchange for th...
 - [`http/call_id.hpp`](7-services.md#httpcallidhpp) - Names a call of a client for as long as the client lives: never reused, so it can be kept past th...
-- [`http/client.hpp`](7-services.md#httpclienthpp) - Sends HTTP/1.1 requests from a reactor, building an H (is_call_handler) for each.
+- [`http/client.hpp`](7-services.md#httpclienthpp) - Sends HTTP/1.1 requests from a reactor, building an H (is_call_handler) for each: over TLS when c...
 - [`http/client_options.hpp`](7-services.md#httpclientoptionshpp) - How a client treats its connections.
 - [`http/exchange.hpp`](7-services.md#httpexchangehpp) - One request and the response to it, as a handler sees them.
 - [`http/exchange_end.hpp`](7-services.md#httpexchangeendhpp) - How an exchange ended, for on_close:
@@ -1233,9 +1241,11 @@ Layer 7: services, whole protocol endpoints a program runs on a reactor.
 - [`http/serve.hpp`](7-services.md#httpservehpp) - Answers requests on endpoint with f, on this thread, for as long as the program runs: the whole s...
 - [`http/server.hpp`](7-services.md#httpserverhpp) - Answers HTTP requests on a reactor, building an H (is_handler) for each.
 - [`http/server_options.hpp`](7-services.md#httpserveroptionshpp) - How a server treats its connections.
+- [`http/impl/authority_of.hpp`](7-services.md#httpimplauthorityofhpp) - The size of the longest endpoint as text.
 - [`http/impl/call_table.hpp`](7-services.md#httpimplcalltablehpp) - What an untyped client_core calls of the ca::http::client<H, A> over it: the handler's size, how...
 - [`http/impl/client_connection.hpp`](7-services.md#httpimplclientconnectionhpp) - One connection of a client to an endpoint: moves bytes between its socket and its engine, turns t...
 - [`http/impl/client_core.hpp`](7-services.md#httpimplclientcorehpp) - ca::http::client without its types: the connections, idle or not, and the memory of them and of t...
+- [`http/impl/client_tls.hpp`](7-services.md#httpimplclienttlshpp) - The TLS side of a client's connection: the host the server is to prove it is, and an engine, begu...
 - [`http/impl/connection.hpp`](7-services.md#httpimplconnectionhpp) - One accepted socket: moves bytes between it and its engine, turns the engine's events into calls...
 - [`http/impl/context_of.hpp`](7-services.md#httpimplcontextofhpp) - The context of handlers that have none.
 - [`http/impl/default_client_options.hpp`](7-services.md#httpimpldefaultclientoptionshpp) - The options of a client given none.
@@ -1273,6 +1283,7 @@ The include facade: what programs include.
 - [`child.hpp`](ca.md#childhpp) - `#include "ca/child.hpp"`: 6-resources/process/child.hpp.
 - [`cipher.hpp`](ca.md#cipherhpp) - `#include "ca/cipher.hpp"`: 5-collections/tls/cipher.hpp.
 - [`client.hpp`](ca.md#clienthpp) - `#include "ca/client.hpp"`: 7-services/http/client.hpp.
+- [`client_engine.hpp`](ca.md#clientenginehpp) - `#include "ca/client_engine.hpp"`: 5-collections/tls/client_engine.hpp.
 - [`client_options.hpp`](ca.md#clientoptionshpp) - `#include "ca/client_options.hpp"`: 7-services/http/client_options.hpp.
 - [`clip_space.hpp`](ca.md#clipspacehpp) - `#include "ca/clip_space.hpp"`: 5-collections/matrix/clip_space.hpp.
 - [`collect.hpp`](ca.md#collecthpp) - `#include "ca/collect.hpp"`: 5-collections/array/collect.hpp.
@@ -1431,6 +1442,7 @@ The include facade: what programs include.
 - [`response_event_kind.hpp`](ca.md#responseeventkindhpp) - `#include "ca/response_event_kind.hpp"`: 5-collections/http/response_event_kind.hpp.
 - [`result.hpp`](ca.md#resulthpp) - `#include "ca/result.hpp"`: 2-vocabulary/result.hpp.
 - [`ring_buffer.hpp`](ca.md#ringbufferhpp) - `#include "ca/ring_buffer.hpp"`: 5-collections/io/ring_buffer.hpp.
+- [`roots.hpp`](ca.md#rootshpp) - `#include "ca/roots.hpp"`: 5-collections/tls/roots.hpp.
 - [`rotation.hpp`](ca.md#rotationhpp) - `#include "ca/rotation.hpp"`: 5-collections/matrix/rotation.hpp.
 - [`scaling.hpp`](ca.md#scalinghpp) - `#include "ca/scaling.hpp"`: 5-collections/matrix/scaling.hpp.
 - [`scope.hpp`](ca.md#scopehpp) - `#include "ca/scope.hpp"`: 6-resources/thread/scope.hpp.
@@ -1474,6 +1486,7 @@ The include facade: what programs include.
 - [`traits.hpp`](ca.md#traitshpp) - `#include "ca/traits.hpp"`: 1-primitives/traits/.
 - [`translation.hpp`](ca.md#translationhpp) - `#include "ca/translation.hpp"`: 5-collections/matrix/translation.hpp.
 - [`trapped.hpp`](ca.md#trappedhpp) - `#include "ca/trapped.hpp"`: 4-lifecycle/trapped.hpp.
+- [`trust.hpp`](ca.md#trusthpp) - `#include "ca/trust.hpp"`: 5-collections/tls/trust.hpp.
 - [`tuple.hpp`](ca.md#tuplehpp) - `#include "ca/tuple.hpp"`: 2-vocabulary/tuple.hpp.
 - [`u16str.hpp`](ca.md#u16strhpp) - `#include "ca/u16str.hpp"`: 5-collections/string/u16str.hpp.
 - [`u32str.hpp`](ca.md#u32strhpp) - `#include "ca/u32str.hpp"`: 5-collections/string/u32str.hpp.

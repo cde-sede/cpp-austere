@@ -15,6 +15,7 @@
 #include "5-collections/tls/identity.hpp"
 #include "5-collections/tls/impl/client_hello.hpp"
 #include "5-collections/tls/impl/secret.hpp"
+#include "5-collections/tls/impl/transcript.hpp"
 
 
 // -- CA TLS IMPL NAMESPACE --------------------------------------------------
@@ -50,7 +51,7 @@ namespace ca::tls::impl {
 			ca::tls::identity _identity;
 			ca::borrowed_slice<const ca::sv::str> _offered;
 			ca::sv::str _protocol;
-			ca::tls::sha256_state _transcript;
+			ca::tls::impl::transcript _transcript;
 			ca::tls::impl::secret _handshake;
 			ca::tls::impl::secret _client;
 			ca::tls::impl::secret _server;
@@ -65,6 +66,9 @@ namespace ca::tls::impl {
 		public:
 
 			// -- public constants -------------------------------------------
+
+			/* @DOC Which side it is. */
+			static constexpr bool IS_CLIENT = false;
 
 			/* @DOC The room receive_hello writes in. */
 			static constexpr ca::usz HELLO_ROOM = 160U;
@@ -81,6 +85,10 @@ namespace ca::tls::impl {
 
 
 			// -- accessors --------------------------------------------------
+
+			[[nodiscard]] auto crypto(void) const noexcept -> const ca::tls::crypto& {
+				return _identity.crypto();
+			}
 
 			/* @DOC Whether a hello was agreed to: client() and server() are set, write_flight is next. */
 			[[nodiscard]] auto has_keys(void) const noexcept -> bool {
@@ -143,12 +151,6 @@ namespace ca::tls::impl {
 		private:
 
 			// -- private methods --------------------------------------------
-
-			auto _record(ca::span<const ca::byte> message) noexcept -> void;
-
-			[[nodiscard]] auto _hash(void) const noexcept -> ca::tls::impl::secret;
-
-			[[nodiscard]] auto _finished_mac(const ca::tls::impl::secret& secret) const noexcept -> ca::tls::impl::secret;
 
 			[[nodiscard]] auto _choose_cipher(const ca::tls::impl::client_hello& hello) noexcept -> ca::result<void>;
 

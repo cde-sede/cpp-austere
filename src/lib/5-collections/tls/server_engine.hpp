@@ -20,6 +20,7 @@
 #include "4-lifecycle/memory/is_stateless_allocator.hpp"
 #include "5-collections/tls/identity.hpp"
 #include "5-collections/tls/impl/engine_core.hpp"
+#include "5-collections/tls/impl/server_handshake.hpp"
 
 
 // -- CA NAMESPACE -----------------------------------------------------------
@@ -103,7 +104,7 @@ namespace ca {
 					if (!block) [[unlikely]]
 						return block.propagate();
 					core* const made = static_cast<core*>(block->data());
-					ca::construct_at(made, static_cast<ca::byte*>(block->data()) + sizeof(core), identity, protocols);
+					ca::construct_at(made, static_cast<ca::byte*>(block->data()) + sizeof(core), ca::tls::impl::server_handshake{identity, protocols});
 					return self{allocator, made};
 				}
 

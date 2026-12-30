@@ -1,9 +1,12 @@
 // expect: exit 0
 // ca::tls::openssl behind ca::tls::crypto, and what stands on it: SHA-256, HMAC (RFC 4231), the key
 // schedule (the secrets of RFC 8448 3), both ciphers and their tampering, both key agreements
-// (with the base point as the peer, the secret is one's own share), keys that are refused, PEM.
+// (with the base point as the peer, the secret is one's own share), in one step or two, keys that are
+// refused, PEM, a signature made by another program with a certified P-384 key.
 #include "5-collections/tls/credentials.hpp"
 #include "6-resources/tls/openssl.hpp"
+#include "5-collections/tls/roots.hpp"
+#include "tls/authority.hpp"
 #include "tls/client.hpp"
 
 namespace {
@@ -97,6 +100,18 @@ namespace {
 		peer[64] = 0U;
 		if (c.agree(ca::tls::group::secp256r1, peer, share, secret))
 			return 35;
+		for (const ca::tls::group group : {ca::tls::group::x25519, ca::tls::group::secp256r1}) {
+			const ca::usz size = group == ca::tls::group::x25519 ? 32U : 65U;
+			ca::byte answer[65];
+			ca::byte theirs[32];
+			const auto offered = c.offer(group, ca::span<ca::byte>{share, size});
+			if (!offered || !c.agree(group, ca::span<const ca::byte>{share, size}, ca::span<ca::byte>{answer, size}, theirs) || !c.complete(*offered, group, ca::span<const ca::byte>{answer, size}, secret))
+				return 36;
+			c.free_key(*offered);
+			for (int i = 0; i < 32; ++i)
+				if (secret[i] != theirs[i])
+					return 37;
+		}
 		return 0;
 	}
 
@@ -128,6 +143,37 @@ namespace {
 		return 0;
 	}
 
+	auto signatures(const ca::tls::crypto& c) noexcept -> int {
+		auto roots = ca::tls::roots<>::make(c, tls_test::ROOT);
+		auto certified = ca::tls::credentials<>::make(c, tls_test::P384_CHAIN, tls_test::CHAIN_KEY);
+		if (!roots || !certified)
+			return 50;
+		ca::tls::impl::byte_reader list{certified->identity().certificates().without_prefix(8U)};
+		ca::span<const ca::byte> chain[2];
+		for (ca::span<const ca::byte>& one : chain) {
+			one = list.vector(3U);
+			(void)list.vector(2U);
+		}
+		void* const store = roots->trust().roots();
+		const auto key = c.verify_chain(store, chain, "localhost");
+		if (!key || c.verify_chain(store, chain, "") || c.verify_chain(store, {}, "localhost") || c.verify_chain(store, ca::borrowed_slice<const ca::span<const ca::byte>>{chain, 1U}, "localhost"))
+			return 51;
+		ca::byte signature[(sizeof(tls_test::P384_SIGNATURE) - 1U) / 2U];
+		unhex(tls_test::P384_SIGNATURE, signature);
+		using scheme = ca::tls::signature_scheme;
+		const ca::sv::str content = "content";
+		if (!c.verify(*key, scheme::ecdsa_secp384r1_sha384, content, signature) || c.verify(*key, scheme::ecdsa_secp384r1_sha384, ca::sv::str{"contents"}, signature))
+			return 52;
+		if (c.verify(*key, scheme::ecdsa_secp256r1_sha256, content, signature) || c.verify(*key, scheme::rsa_pss_rsae_sha256, content, signature) || c.verify(*key, scheme::ed25519, content, signature) || c.verify(*key, scheme::ecdsa_secp384r1_sha384, content, {}))
+			return 53;
+		ca::byte unlisted[(sizeof(tls_test::P384_SHA256_SIGNATURE) - 1U) / 2U];
+		unhex(tls_test::P384_SHA256_SIGNATURE, unlisted);
+		if (c.verify(*key, scheme::ecdsa_secp256r1_sha256, content, unlisted))
+			return 55;
+		c.free_key(*key);
+		return certified->cleanup() && roots->cleanup() ? 0 : 54;
+	}
+
 } // namespace
 
 auto main(void) -> int {
@@ -144,5 +190,7 @@ auto main(void) -> int {
 		failed = agreements(c);
 	if (failed == 0)
 		failed = keys(c);
+	if (failed == 0)
+		failed = signatures(c);
 	return openssl->cleanup() ? failed : 3;
 }

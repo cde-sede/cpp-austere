@@ -4,13 +4,13 @@
 #include "1-primitives/integers/byte.hpp"
 #include "1-primitives/integers/u8.hpp"
 #include "1-primitives/integers/usz.hpp"
-#include "2-vocabulary/borrowed_slice.hpp"
 #include "2-vocabulary/error.hpp"
 #include "2-vocabulary/result.hpp"
 #include "2-vocabulary/span.hpp"
 #include "2-vocabulary/sv/str.hpp"
 #include "5-collections/tls/alert.hpp"
-#include "5-collections/tls/identity.hpp"
+#include "5-collections/tls/crypto.hpp"
+#include "5-collections/tls/impl/client_handshake.hpp"
 #include "5-collections/tls/impl/record_keys.hpp"
 #include "5-collections/tls/impl/server_handshake.hpp"
 
@@ -22,25 +22,27 @@ namespace ca::tls::impl {
 
 	// -- ENGINE CORE --------------------------------------------------------
 
-	/* @DOC The records of a TLS server connection, over borrowed memory: ca::tls::server_engine
-	   without its allocator. Stays where it is made; cleanup() before its memory goes.
+	/* @DOC The records of a TLS connection, over borrowed memory: ca::tls::server_engine or
+	   ca::tls::client_engine without its allocator, H being the handshake of its side. Stays where it
+	   is made; cleanup() before its memory goes.
 
 	   Input holds, in order: plaintext not yet taken (application data, or the start of a handshake
 	   message), then records not yet opened. Records are opened in place. */
-	class engine_core final {
+	template <typename H>
+	class basic_engine_core final {
 
 
 		private:
 
 			// -- private types ----------------------------------------------
 
-			using self = ca::tls::impl::engine_core;
+			using self = ca::tls::impl::basic_engine_core<H>;
 
 
 			// -- private members --------------------------------------------
 
 			ca::tls::crypto _crypto;
-			ca::tls::impl::server_handshake _handshake;
+			H _handshake;
 			ca::tls::impl::record_keys _reads;
 			ca::tls::impl::record_keys _writes;
 			ca::byte* _in;
@@ -85,10 +87,10 @@ namespace ca::tls::impl {
 
 			// -- public lifecycle -------------------------------------------
 
-			/* @DOC For a new connection, over MEMORY bytes at memory. */
-			engine_core(void* memory, const ca::tls::identity& identity, ca::borrowed_slice<const ca::sv::str> protocols) noexcept;
+			/* @DOC For a new connection, over MEMORY bytes at memory, handshake not begun. */
+			basic_engine_core(void* memory, const H& handshake) noexcept;
 
-			engine_core(const self&) = delete;
+			basic_engine_core(const self&) = delete;
 
 
 			// -- assignment operators ---------------------------------------
@@ -127,6 +129,9 @@ namespace ca::tls::impl {
 
 			// -- methods ----------------------------------------------------
 
+			/* @DOC Says what comes first: once, before anything else. */
+			[[nodiscard]] auto start(void) noexcept -> ca::result<void>;
+
 			[[nodiscard]] auto input_window(void) noexcept -> ca::span<ca::byte>;
 
 			auto received(ca::usz count) noexcept -> void;
@@ -159,9 +164,13 @@ namespace ca::tls::impl {
 
 			[[nodiscard]] auto _take_messages(void) noexcept -> ca::result<void>;
 
-			[[nodiscard]] auto _take_message(ca::span<const ca::byte> message) noexcept -> ca::result<void>;
+			[[nodiscard]] auto _take_message(ca::span<const ca::byte> message) noexcept -> ca::result<bool>;
 
-			[[nodiscard]] auto _answer_hello(ca::span<const ca::byte> message) noexcept -> ca::result<void>;
+			[[nodiscard]] auto _answer_hello(ca::span<const ca::byte> message) noexcept -> ca::result<void> requires (!H::IS_CLIENT);
+
+			[[nodiscard]] auto _take_hello(ca::span<const ca::byte> message) noexcept -> ca::result<bool> requires H::IS_CLIENT;
+
+			[[nodiscard]] auto _end_handshake(void) noexcept -> ca::result<void> requires H::IS_CLIENT;
 
 			[[nodiscard]] auto _room(ca::usz wanted) noexcept -> ca::usz;
 
@@ -175,7 +184,13 @@ namespace ca::tls::impl {
 
 			auto _fail(ca::error error) noexcept -> void;
 
-	}; // class engine_core
+	}; // class basic_engine_core
+
+	/* @DOC A server's side of a connection. */
+	using engine_core = ca::tls::impl::basic_engine_core<ca::tls::impl::server_handshake>;
+
+	/* @DOC A client's side of one. */
+	using client_engine_core = ca::tls::impl::basic_engine_core<ca::tls::impl::client_handshake>;
 
 } // namespace ca::tls::impl
 
