@@ -37,6 +37,9 @@
 #   // dll: NAME SOURCE [FLAGS...]
 #                              the same for a test of Windows only (skipped elsewhere): NAME.dll,
 #                              without the C runtime nor an entry point unless FLAGS give them
+#   // prebuilt: PATH COMMAND  a test of Windows only that loads a DLL ca does not build, which
+#                              COMMAND puts at PATH: skipped without it; the test sees its full
+#                              path as the string CA_TEST_PREBUILT
 #
 # WINDOWS=1 (a mingw CXX): links against the C runtime only, runs the program with RUN, takes exit
 # status 29 (STATUS_ILLEGAL_INSTRUCTION, truncated) as a trap, and skips a test, naming what is
@@ -116,6 +119,12 @@ if [ -n "$shared" ] && [ "$WINDOWS" != 1 ] && [ "$MACOS" != 1 ]; then
 	done <<EOF
 $shared
 EOF
+fi
+prebuilt=$(sed -n 's|^// prebuilt: ||p' "$test")
+if [ -n "$prebuilt" ]; then
+	[ "$WINDOWS" != 1 ] && skip "Windows only"
+	[ -f "${prebuilt%% *}" ] || skip "needs ${prebuilt%% *}: run ${prebuilt#* }"
+	extra=-DCA_TEST_PREBUILT=\"$PWD/${prebuilt%% *}\"
 fi
 dlls=$(sed -n 's|^// dll: ||p' "$test")
 [ -n "$dlls" ] && [ "$WINDOWS" != 1 ] && skip "Windows only"
