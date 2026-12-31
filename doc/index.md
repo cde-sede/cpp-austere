@@ -75,8 +75,8 @@ c++ -std=c++2c -nostdinc++ -fno-exceptions -fno-rtti -I src/lib prog.cpp -nostdl
 | Layer | Headers | Documented entities |
 |---|---|---|
 | [1-primitives](1-primitives.md) | 398 | 222/222 |
-| [2-vocabulary](2-vocabulary.md) | 77 | 24/24 |
-| [3-system](3-system.md) | 318 | 7/7 |
+| [2-vocabulary](2-vocabulary.md) | 78 | 24/24 |
+| [3-system](3-system.md) | 319 | 7/7 |
 | [4-lifecycle](4-lifecycle.md) | 50 | 72/72 |
 | [5-collections](5-collections.md) | 204 | 51/51 |
 | [6-resources](6-resources.md) | 89 | 11/11 |
@@ -526,6 +526,7 @@ Layer 2: the value types every signature in ca is written with.
 - [`io/is_stream.hpp`](2-vocabulary.md#ioisstreamhpp) - Both a reader and a writer: bytes go in by write, come out by read.
 - [`io/is_windowed_writer.hpp`](2-vocabulary.md#ioiswindowedwriterhpp) - A writer that lends its own buffer, so formatting writes in place, without a copy.
 - [`io/is_writer.hpp`](2-vocabulary.md#ioiswriterhpp) - A byte sink print and printf can target.
+- [`random/generator.hpp`](2-vocabulary.md#randomgeneratorhpp) - Pseudo-random numbers: a fast generator to seed, and what to draw from it.
 - [`sv/basic.hpp`](2-vocabulary.md#svbasichpp) - String views: read-only runs of code units they do not own.
 - [`sv/partitioned.hpp`](2-vocabulary.md#svpartitionedhpp) - What partition and partition_last return (str.partition): the text before the separator, the sepa...
 - [`sv/splits.hpp`](2-vocabulary.md#svsplitshpp) - The pieces of a split, computed while iterating, nothing allocated: `for (sv::str field : line.sp...
@@ -829,6 +830,7 @@ Layer 3: the boundary with the operating system.
 - [`process/impl/start_child.hpp`](3-system.md#processimplstartchildhpp)
 - [`process/impl/wait_status_of.hpp`](3-system.md#processimplwaitstatusofhpp)
 - [`random/getentropy.hpp`](3-system.md#randomgetentropyhpp) - Fills buffer from the kernel's secure random source, any size (fetched 256 bytes at a time).
+- [`random/seeded.hpp`](3-system.md#randomseededhpp) - A generator in a state the system drew: 256 bits from ca::sys::getentropy, another sequence at ev...
 - [`sync/condition.hpp`](3-system.md#syncconditionhpp) - Threads sleeping until another signals a change made under a mutex: a sequence number bumped by e...
 - [`sync/latch.hpp`](3-system.md#synclatchhpp) - A countdown threads wait on until it reaches zero, once: std::latch.
 - [`sync/mutex.hpp`](3-system.md#syncmutexhpp) - Mutual exclusion in one 32-bit word: 0 unlocked, 1 locked, 2 locked with sleepers (Drepper's fute...
@@ -1429,7 +1431,7 @@ The include facade: what programs include.
 - [`priority_queue.hpp`](ca.md#priorityqueuehpp) - `#include "ca/priority_queue.hpp"`: 5-collections/array/priority_queue.hpp.
 - [`private_key.hpp`](ca.md#privatekeyhpp) - `#include "ca/private_key.hpp"`: 5-collections/tls/private_key.hpp.
 - [`process.hpp`](ca.md#processhpp) - `#include "ca/process.hpp"`: 3-system/process/, 6-resources/process/.
-- [`random.hpp`](ca.md#randomhpp) - `#include "ca/random.hpp"`: 3-system/random/.
+- [`random.hpp`](ca.md#randomhpp) - `#include "ca/random.hpp"`: 2-vocabulary/random/, 3-system/random/.
 - [`reactor.hpp`](ca.md#reactorhpp) - `#include "ca/reactor.hpp"`: 6-resources/io/reactor.hpp.
 - [`read_line.hpp`](ca.md#readlinehpp) - `#include "ca/read_line.hpp"`: 5-collections/io/read_line.hpp.
 - [`read_to_end.hpp`](ca.md#readtoendhpp) - `#include "ca/read_to_end.hpp"`: 5-collections/io/read_to_end.hpp.

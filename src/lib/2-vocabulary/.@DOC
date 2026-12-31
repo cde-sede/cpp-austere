@@ -9,6 +9,7 @@ touches the system; these types own nothing beyond what they hold inline.
 | views | `span<T>` (memory), `borrowed_slice<T>` (sequences), `sv::` (text) |
 | flags | `option_set`, `is_option`, `inverted`: compile-time option algebra |
 | text | `ca::unicode`: decoding, validation, transcoding, character properties |
+| chance | `ca::random::generator`: seeded pseudo-random numbers, unbiased ranges |
 | I/O contracts | `io::is_writer`, `io::is_reader` and their buffered forms |
 | executors | `is_executor`, `work`, `work_item<Self>`: where work is posted, and what is |
 
@@ -188,6 +189,7 @@ cannot fail. They compare with `<`, or with a function given last where one fits
 | `partition(test)` | elements passing the test first; returns how many | O(n) |
 | `rotate(count)` | the element at count first, those before it last | O(n) |
 | `dedup()` | the first of each run of equal elements in front; returns how many | O(n) |
+| `shuffle(g)`, `sample(g, k)`, `choice(g)` | a random order, k random elements, one: drawn from a `ca::random::generator` | O(n), O(k), O(1) |
 
 ```c++
 #include "ca/array.hpp"

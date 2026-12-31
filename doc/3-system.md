@@ -5521,22 +5521,12 @@ posix_spawn, or posix_spawnp when search, with actions (null for none) and optio
 
 ## `random/`
 
-`sys::getentropy(buffer)` fills a buffer of any size from the kernel's secure random source, fetched 256 bytes at a time (the limit of one getentropy call). It is the right source for keys, nonces and hash seeds; it is too slow to call per random number, so seed a fast generator from it instead.
+`sys::getentropy(buffer)` fills a buffer of any size from the kernel's secure random source, fetched 256 bytes at a time (the limit of one getentropy call). It is the right source for keys, nonces and hash seeds; it is too slow to call per random number, so seed a fast generator from it instead: `ca::random::seeded()` does, and returns a `ca::random::generator` in a state the system drew.
 
 ```c++
 #include "ca/integers.hpp"
 #include "ca/random.hpp"
 #include "ca/span.hpp"
-
-[[nodiscard]] static auto random_seed(void) noexcept -> ca::u64 {
-	ca::byte bytes[8]{};
-	if (!ca::sys::getentropy(bytes))
-		return 0x9E37'79B9'7F4A'7C15U;
-	ca::u64 seed = 0U;
-	for (const ca::byte b : bytes)
-		seed = seed << 8U | b;
-	return seed;
-}
 
 auto main(void) -> int {
 	ca::byte key[1000]{};
@@ -5545,7 +5535,14 @@ auto main(void) -> int {
 	ca::usz zeros = 0U;
 	for (const ca::byte b : key)
 		zeros += b == 0U ? 1U : 0U;
-	return zeros < 40U && random_seed() != random_seed() ? 0 : 2;
+	if (zeros >= 40U)
+		return 2;
+
+	auto generator = ca::random::seeded();
+	auto another = ca::random::seeded();
+	if (!generator || !another)
+		return 3;
+	return generator->next() != another->next() && generator->between(1, 6) <= 6 ? 0 : 4;
 }
 ```
 
@@ -5558,6 +5555,16 @@ auto main(void) -> int {
 ```
 
 Fills buffer from the kernel's secure random source, any size (fetched 256 bytes at a time). For keys and seeds.
+
+## `random/seeded.hpp`
+
+### function `seeded`
+
+```c++
+[[nodiscard]] auto seeded(void) noexcept -> ca::result<ca::random::generator>;
+```
+
+A generator in a state the system drew: 256 bits from ca::sys::getentropy, another sequence at every call. Fails as getentropy does.
 
 ## `sync/`
 

@@ -12,6 +12,7 @@ Layer 2: the value types every signature in ca is written with. Nothing here all
 | views | `span<T>` (memory), `borrowed_slice<T>` (sequences), `sv::` (text) |
 | flags | `option_set`, `is_option`, `inverted`: compile-time option algebra |
 | text | `ca::unicode`: decoding, validation, transcoding, character properties |
+| chance | `ca::random::generator`: seeded pseudo-random numbers, unbiased ranges |
 | I/O contracts | `io::is_writer`, `io::is_reader` and their buffered forms |
 | executors | `is_executor`, `work`, `work_item<Self>`: where work is posted, and what is |
 
@@ -163,6 +164,7 @@ The slice methods sort and search in place, on any of the sequences, without all
 | `partition(test)` | elements passing the test first; returns how many | O(n) |
 | `rotate(count)` | the element at count first, those before it last | O(n) |
 | `dedup()` | the first of each run of equal elements in front; returns how many | O(n) |
+| `shuffle(g)`, `sample(g, k)`, `choice(g)` | a random order, k random elements, one: drawn from a `ca::random::generator` | O(n), O(k), O(1) |
 
 ```c++
 #include "ca/array.hpp"
@@ -238,6 +240,17 @@ A trap the calling code can come back from, for a point written to carry on: the
 
 ## `borrowed_slice.hpp`
 
+### concept `impl::has_below`
+
+```c++
+template <typename G>
+concept has_below = requires (G& generator, const ca::usz bound) {
+    static_cast<ca::usz>(generator.below(bound));
+};
+```
+
+G draws integers under a bound, as ca::random::generator does: below(n) is in [0, n).
+
 ### class `impl::slice_methods`
 
 ```c++
@@ -286,6 +299,16 @@ All but the last count elements; empty when count >= size().
 ```
 
 Up to count elements from offset, both clamped: s[offset:offset + count].
+
+### function `impl::slice_methods::choice`
+
+```c++
+template <typename G>
+requires ca::impl::has_below<G>
+[[nodiscard]] constexpr auto choice(G& generator) noexcept -> ca::optional<T&>;
+```
+
+An element chosen at random, each as likely as the others, or nothing when empty: one draw from generator.
 
 ### function `impl::slice_methods::first`
 
@@ -433,6 +456,26 @@ constexpr auto dedup(void) noexcept -> ca::usz requires (!ca::is_const<T>);
 ```
 
 Moves the first element of each run of equal ones (==) to the front, in order, and returns how many they are: the distinct values of a sorted sequence. The repeats are left after them, in no particular order, for the owner to drop.
+
+### function `impl::slice_methods::shuffle`
+
+```c++
+template <typename G>
+requires ca::impl::has_below<G>
+constexpr auto shuffle(G& generator) noexcept -> void requires (!ca::is_const<T>);
+```
+
+Puts the elements in a random order, each of the n! as likely as the others, with n - 1 draws from generator, a ca::random::generator or anything whose below(n) gives an integer in [0, n) (Fisher and Yates).
+
+### function `impl::slice_methods::sample`
+
+```c++
+template <typename G>
+requires ca::impl::has_below<G>
+constexpr auto sample(G& generator, const ca::usz count) noexcept -> view_type requires (!ca::is_const<T>);
+```
+
+Moves count elements chosen at random, without repeats and in a random order, to the front and returns them: every choice as likely as the others, count draws. The other elements follow in no particular order. All of them, shuffled, when count >= size().
 
 ### function `impl::slice_methods::fill`
 
@@ -1789,6 +1832,205 @@ concept is_writer = requires (S& writer, const S& view, const ca::span<const ca:
 ```
 
 A byte sink print and printf can target. Errors are reported twice: each call returns its own (write(bytes) -> result\<void>: stop early when output is impossible), and the writer keeps the first one since the last check, sticky (one check point for deferred or scattered writes). error() peeks at it; clear_error() forgets it once handled, so it is not reported again; flush() writes out what is pending, then returns and clears it. Text passes as bytes: write(ca::sv::str{...}).
+
+## `random/`
+
+`ca::random::generator` is a pseudo-random generator: seeded with a number, it gives the same sequence in every run and on every machine, which is what a simulation, a test or a shuffle to reproduce wants. It is xoshiro256++: 32 bytes of state, a period of 2^256 - 1, a draw in about a nanosecond, constexpr. It is not for secrets, since a few outputs are enough to work out the state: keys, tokens and nonces come from `ca::sys::getentropy`.
+
+| Method | Draws |
+|---|---|
+| `next()` | 64 random bits |
+| `below(n)` | an integer in [0, n), without modulo bias |
+| `between(low, high)` | an integer in [low, high], of the type of its ends |
+| `uniform()`, `uniform<ca::f32>()` | a float in [0, 1) |
+| `uniform(low, high)` | a float in [low, high) |
+| `chance(p)` | true with probability p |
+| `fill(buffer)` | random bytes |
+
+```c++
+#include "ca/array.hpp"
+#include "ca/floats.hpp"
+#include "ca/integers.hpp"
+#include "ca/random.hpp"
+
+auto main(void) -> int {
+	ca::random::generator generator{2027U};
+	ca::random::generator replay{2027U};
+	if (generator.next() != replay.next())
+		return 1;
+
+	ca::usz faces[6] = {};
+	for (int i = 0; i < 6000; ++i)
+		++faces[generator.between(1, 6) - 1];
+	for (const ca::usz count : faces)
+		if (count < 850U || count > 1150U)
+			return 2;
+
+	const ca::f64 x = generator.uniform();
+	const ca::f64 angle = generator.uniform(0.0, 360.0);
+	if (x < 0.0 || x >= 1.0 || angle < 0.0 || angle >= 360.0)
+		return 3;
+
+	ca::array deck{1, 2, 3, 4, 5, 6, 7, 8, 9, 10};
+	deck.shuffle(generator);
+	const auto hand = deck.sample(generator, 3U);
+	const int card = deck.choice(generator).value_or(0);
+	int total = 0;
+	for (const int value : deck)
+		total += value;
+	return hand.size() == 3U && card >= 1 && card <= 10 && total == 55 ? 0 : 4;
+}
+```
+
+The sequences draw from it: `shuffle(generator)` puts the elements in a random order, `sample(generator, k)` moves k of them, chosen without repeats, to the front and returns them, and `choice(generator)` picks one. They take any object with a `below(n)` method, so a test can pass a generator of its own.
+
+### Seeds and threads
+
+`ca::random::generator{seed}` spreads the 64 bits of the seed over the state, so that seeds 1 and 2 have nothing in common. `ca::random::seeded()` asks the system for a state instead: a different sequence at every call, and the only function here that can fail. To replay a run, keep the four words `state(0)` to `state(3)` and hand them to `from_state`.
+
+A generator is not shared between threads. `fork()` returns a generator that continues the current sequence while the original jumps 2^128 draws ahead, so each thread or each part of a computation gets a sequence of its own that never meets the others, and the whole stays a function of the one seed.
+
+```c++
+#include "ca/integers.hpp"
+#include "ca/random.hpp"
+
+auto main(void) -> int {
+	auto drawn = ca::random::seeded();
+	if (!drawn)
+		return 1;
+	ca::random::generator saved = ca::random::generator::from_state(drawn->state(0U), drawn->state(1U), drawn->state(2U), drawn->state(3U));
+	if (drawn->next() != saved.next())
+		return 2;
+
+	ca::random::generator main_thread{7U};
+	ca::random::generator worker = main_thread.fork();
+	ca::usz same = 0U;
+	for (int i = 0; i < 1000; ++i)
+		same += main_thread.next() == worker.next() ? 1U : 0U;
+	return same == 0U ? 0 : 3;
+}
+```
+
+## `random/generator.hpp`
+
+### namespace `random`
+
+```c++
+namespace random;
+```
+
+Pseudo-random numbers: a fast generator to seed, and what to draw from it.
+
+### class `generator`
+
+```c++
+class generator final;
+```
+
+A pseudo-random generator: 256 bits of state, a period of 2^256 - 1, a draw in a few additions, shifts and rotations (xoshiro256++, Blackman and Vigna). The same seed gives the same sequence in every run, on every machine: for simulations, tests, shuffles, sampling. Not for secrets: a few outputs give the state away, so keys and tokens come from ca::sys::getentropy. Seed it from a number, or from the system with ca::random::seeded(). One generator serves one thread at a time; fork() makes one for another thread. Trivially copyable: a copy continues the same sequence.
+
+### function `generator::generator`
+
+```c++
+constexpr explicit generator(ca::u64 seed) noexcept
+: _state{};
+```
+
+The sequence of seed: its 64 bits spread over the state by splitmix64, so seeds as close as 1 and 2 give unrelated sequences.
+
+### function `generator::from_state`
+
+```c++
+[[nodiscard]] static constexpr auto from_state(const ca::u64 a, const ca::u64 b, const ca::u64 c, const ca::u64 d) noexcept -> self;
+```
+
+The generator in exactly this state, as state() gave it or as 256 bits of entropy make it. All zero, the one state the sequence never leaves, is taken as the seed 0.
+
+### function `generator::state`
+
+```c++
+[[nodiscard]] constexpr auto state(const ca::usz index) const noexcept -> ca::u64;
+```
+
+Word index (0 to 3) of the state, to save a generator and make it again with from_state. Traps when index > 3.
+
+### function `generator::next`
+
+```c++
+[[nodiscard]] constexpr auto next(void) noexcept -> ca::u64;
+```
+
+The next 64 random bits.
+
+### function `generator::below`
+
+```c++
+[[nodiscard]] constexpr auto below(const ca::u64 bound) noexcept -> ca::u64;
+```
+
+An integer in [0, bound), each as likely as the others: no modulo bias, one multiplication and seldom a second draw (Lemire's method). Traps when bound is 0.
+
+### variable `generator::?`
+
+```c++
+template <typename T>
+requires ca::is_integral<T> && (!ca::is_same<T, bool>) && (sizeof(T) <= sizeof(ca::u64))
+[[nodiscard]] constexpr auto between(const T low, const T high) noexcept -> T;
+```
+
+An integer in [low, high], both ends included, each as likely as the others, of the type of the ends: `between(1, 6)` rolls a die. Traps when high < low.
+
+### function `generator::uniform`
+
+```c++
+template <typename F = ca::f64>
+requires ca::is_same<F, ca::f64> || ca::is_same<F, ca::f32>
+[[nodiscard]] constexpr auto uniform(void) noexcept -> F;
+```
+
+A float in [0, 1), every multiple of 2^-53 (2^-24 for f32) as likely as the others; 1 is never drawn.
+
+### function `generator::uniform`
+
+```c++
+template <typename F>
+requires ca::is_same<F, ca::f64> || ca::is_same<F, ca::f32>
+[[nodiscard]] constexpr auto uniform(const F low, const F high) noexcept -> F;
+```
+
+A float in [low, high): low + (high - low) * uniform(), which rounding may bring to high itself when the two are close.
+
+### function `generator::chance`
+
+```c++
+[[nodiscard]] constexpr auto chance(const ca::f64 probability) noexcept -> bool;
+```
+
+True with the given probability: never at 0 or below, always at 1 or above.
+
+### function `generator::fill`
+
+```c++
+constexpr auto fill(const ca::span<ca::byte> buffer) noexcept -> void;
+```
+
+Fills buffer with random bytes, eight from each draw, low byte first: the same bytes on every machine.
+
+### function `generator::jump`
+
+```c++
+constexpr auto jump(void) noexcept -> void;
+```
+
+Moves the generator 2^128 draws ahead, in the time of a few hundred draws.
+
+### function `generator::fork`
+
+```c++
+[[nodiscard]] constexpr auto fork(void) noexcept -> self;
+```
+
+A generator for another thread or another part of a computation: it continues from here, and this one jumps 2^128 draws ahead, so the two never give the same numbers. 2^128 forks, each good for 2^128 draws.
 
 ## `sv/`
 

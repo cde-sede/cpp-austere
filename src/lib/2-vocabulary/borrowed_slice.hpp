@@ -35,6 +35,13 @@ namespace ca {
 
 	namespace impl {
 
+		/* @DOC G draws integers under a bound, as ca::random::generator does: below(n) is in
+		   [0, n). */
+		template <typename G>
+		concept has_below = requires (G& generator, const ca::usz bound) {
+			static_cast<ca::usz>(generator.below(bound));
+		};
+
 		/* @DOC The sequence methods, written once for every type D whose view() gives a
 		   borrowed_slice: borrowed_slice<T>, ca::slice<T, A>, dynamic_array<T, A>, ca::array<T, N>,
 		   inline_array<T, N>. T is the element
@@ -108,6 +115,28 @@ namespace ca {
 
 
 				// -- element access -----------------------------------------
+
+				/* @DOC An element chosen at random, each as likely as the others, or nothing when
+				   empty: one draw from generator. */
+				template <typename G>
+				requires ca::impl::has_below<G>
+				[[nodiscard]] constexpr auto choice(G& generator) noexcept -> ca::optional<T&> {
+
+					const view_type all = this->_mutable_view();
+					if (all.empty())
+						return ca::nullopt;
+					return ca::optional<T&>{all.data()[static_cast<ca::usz>(generator.below(all.size()))]};
+				}
+
+				template <typename G>
+				requires ca::impl::has_below<G>
+				[[nodiscard]] constexpr auto choice(G& generator) const noexcept -> ca::optional<V&> {
+
+					const const_view_type all = this->_view();
+					if (all.empty())
+						return ca::nullopt;
+					return ca::optional<V&>{all.data()[static_cast<ca::usz>(generator.below(all.size()))]};
+				}
 
 				/* @DOC First element, or nothing when empty. */
 				[[nodiscard]] constexpr auto first(void) noexcept -> ca::optional<T&> {
@@ -414,6 +443,36 @@ namespace ca {
 						++kept;
 					}
 					return kept;
+				}
+
+				/* @DOC Puts the elements in a random order, each of the n! as likely as the others, with
+				   n - 1 draws from generator, a ca::random::generator or anything whose below(n)
+				   gives an integer in [0, n) (Fisher and Yates). */
+				template <typename G>
+				requires ca::impl::has_below<G>
+				constexpr auto shuffle(G& generator) noexcept -> void requires (!ca::is_const<T>) {
+
+					const view_type all = this->_mutable_view();
+					for (ca::usz left = all.size(); left > 1U; --left)
+						ca::swap(all.data()[left - 1U], all.data()[static_cast<ca::usz>(generator.below(left))]);
+				}
+
+				/* @DOC Moves count elements chosen at random, without repeats and in a random order,
+				   to the front and returns them: every choice as likely as the others, count draws.
+				   The other elements follow in no particular order. All of them, shuffled, when
+				   count >= size(). */
+				template <typename G>
+				requires ca::impl::has_below<G>
+				constexpr auto sample(G& generator, const ca::usz count) noexcept -> view_type requires (!ca::is_const<T>) {
+
+					const view_type all = this->_mutable_view();
+					const ca::usz taken = count < all.size() ? count : all.size();
+					for (ca::usz at = 0U; at < taken && at + 1U < all.size(); ++at) {
+						const ca::usz other = at + static_cast<ca::usz>(generator.below(all.size() - at));
+						if (other != at)
+							ca::swap(all.data()[at], all.data()[other]);
+					}
+					return view_type{all.data(), taken};
 				}
 
 				/* @DOC Assigns value to every element. */
