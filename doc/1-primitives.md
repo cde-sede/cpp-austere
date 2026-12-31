@@ -1526,6 +1526,43 @@ auto main(void) -> int {
 
 `hash_word` is constexpr; `hash_bytes` is not, since it reads unaligned words. Both are deterministic and unseeded: the same input hashes the same in every run and on every machine of the same byte order. That makes tables reproducible, and also means they offer no defense against keys chosen to collide; pass a secret `seed` to `hash_bytes` when keys come from an adversary.
 
+**Checksums.** `ca::crc32` and `ca::adler32` are the two checks of gzip, zlib and PNG: they detect accidental damage, and nothing else; they are neither for tables nor against an adversary. Both take a previous value, so data can be checked in pieces.
+
+- `ca::crc32(data, size, previous = 0)`: CRC-32 as in IEEE 802.3, gzip and zip (polynomial `0xEDB88320` reflected), eight bytes per step through eight tables computed at compile time.
+- `ca::adler32(data, size, previous = 1)`: Adler-32 of zlib: two sums modulo 65521, the reduction deferred as long as 32 bits allow.
+
+```c++
+#include "ca/hash.hpp"
+#include "ca/integers.hpp"
+
+auto main(void) -> int {
+	if (ca::crc32("123456789", 9U) != 0xCBF4'3926U || ca::adler32("Wikipedia", 9U) != 0x11E6'0398U)
+		return 1;
+	const ca::u32 first = ca::crc32("1234", 4U);
+	return ca::crc32("56789", 5U, first) == 0xCBF4'3926U ? 0 : 2;
+}
+```
+
+## `hash/adler32.hpp`
+
+### function `adler32`
+
+```c++
+[[nodiscard]] inline auto adler32(const void* const data, ca::usz size, const ca::u32 previous = 1U) noexcept -> ca::u32;
+```
+
+Adler-32 of size bytes at data: the checksum of zlib streams, two sums modulo 65521. previous is the checksum of what came before, 1 for nothing, so a message may be given in pieces. Cheaper and weaker than crc32, weakest on short messages.
+
+## `hash/crc32.hpp`
+
+### function `crc32`
+
+```c++
+[[nodiscard]] inline auto crc32(const void* const data, ca::usz size, const ca::u32 previous = 0U) noexcept -> ca::u32;
+```
+
+CRC-32 of size bytes at data: the checksum of gzip, zip, PNG and Ethernet (polynomial 0x04C11DB7, reflected). previous is the CRC of what came before, so a message may be given in pieces: `crc32(b, m, crc32(a, n))` is the CRC of a then b. Eight bytes a step from an 8 KiB table. Detects accidents, not tampering.
+
 ## `hash/hash_bytes.hpp`
 
 ### function `hash_bytes`
@@ -1555,6 +1592,18 @@ The arithmetic shared by `hash_word` and `hash_bytes`:
 - `hash_mix(left, right)`: that product folded to 64 bits, low ^ high: the step that makes every output bit depend on every input bit.
 
 All three are always inlined; a call would cost more than the multiply.
+
+`crc32_table.hpp`: the eight tables of 256 words behind `ca::crc32`, computed when the library compiles. Row 0 is the CRC of each byte; row k that of the byte followed by k zero bytes, so eight bytes are folded by eight lookups whose results are combined, with no dependency between them.
+
+## `hash/impl/crc32_table.hpp`
+
+### struct `impl::crc32_table`
+
+```c++
+struct crc32_table final;
+```
+
+The CRC-32 of every byte followed by 0 to 7 zero bytes: _rows[k][b]. Eight rows let crc32 take eight bytes a step (slicing by 8).
 
 ## `hash/impl/hash_multiply.hpp`
 

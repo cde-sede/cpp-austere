@@ -74,14 +74,14 @@ c++ -std=c++2c -nostdinc++ -fno-exceptions -fno-rtti -I src/lib prog.cpp -nostdl
 
 | Layer | Headers | Documented entities |
 |---|---|---|
-| [1-primitives](1-primitives.md) | 398 | 222/222 |
+| [1-primitives](1-primitives.md) | 401 | 224/224 |
 | [2-vocabulary](2-vocabulary.md) | 78 | 24/24 |
 | [3-system](3-system.md) | 319 | 7/7 |
 | [4-lifecycle](4-lifecycle.md) | 50 | 72/72 |
-| [5-collections](5-collections.md) | 204 | 51/51 |
+| [5-collections](5-collections.md) | 211 | 51/51 |
 | [6-resources](6-resources.md) | 89 | 11/11 |
 | [7-services](7-services.md) | 32 | 0/0 |
-| [ca](ca.md) | 248 | 0/0 |
+| [ca](ca.md) | 252 | 0/0 |
 
 ## [1-primitives](1-primitives.md)
 
@@ -152,8 +152,11 @@ Layer 1: what the language and the compiler give, wrapped once.
 - [`floats/impl/power5_tables.hpp`](1-primitives.md#floatsimplpower5tableshpp)
 - [`floats/impl/shortest_decimal.hpp`](1-primitives.md#floatsimplshortestdecimalhpp)
 - [`floats/impl/signaling_long_double.hpp`](1-primitives.md#floatsimplsignalinglongdoublehpp)
+- [`hash/adler32.hpp`](1-primitives.md#hashadler32hpp) - Adler-32 of size bytes at data: the checksum of zlib streams, two sums modulo 65521.
+- [`hash/crc32.hpp`](1-primitives.md#hashcrc32hpp) - CRC-32 of size bytes at data: the checksum of gzip, zip, PNG and Ethernet (polynomial 0x04C11DB7,...
 - [`hash/hash_bytes.hpp`](1-primitives.md#hashhashbyteshpp) - Hash of size bytes at data, from seed: wyhash (final 4).
 - [`hash/hash_word.hpp`](1-primitives.md#hashhashwordhpp) - Hash of a 64-bit value: one 64x64->128 multiply, every output bit depending on every input bit.
+- [`hash/impl/crc32_table.hpp`](1-primitives.md#hashimplcrc32tablehpp)
 - [`hash/impl/hash_multiply.hpp`](1-primitives.md#hashimplhashmultiplyhpp)
 - [`integers/bits.hpp`](1-primitives.md#integersbitshpp) - Bits in a byte, deduced by shifting a set bit out of ca::byte.
 - [`integers/byte.hpp`](1-primitives.md#integersbytehpp) - Unit of raw memory; may alias any object.
@@ -963,6 +966,13 @@ Layer 5: the owning data structures, and formatting, which only needs them and t
 - [`array/stable_sort.hpp`](5-collections.md#arraystablesorthpp) - Sorts the elements of range in place, ascending by < or by less(a, b), a strict weak order, keepi...
 - [`array/impl/bit_methods.hpp`](5-collections.md#arrayimplbitmethodshpp)
 - [`array/impl/merge_sort.hpp`](5-collections.md#arrayimplmergesorthpp)
+- [`compress/deflate.hpp`](5-collections.md#compressdeflatehpp) - data compressed, in a new array: DEFLATE in the wrapper said, gzip unless told otherwise, which g...
+- [`compress/inflate.hpp`](5-collections.md#compressinflatehpp) - The data that data, compressed, stands for, in a new array: what gzip, zlib or any other DEFLATE...
+- [`compress/wrapper.hpp`](5-collections.md#compresswrapperhpp) - Lossless compression: DEFLATE, bare or as gzip and zlib wrap it.
+- [`compress/impl/byte_sink.hpp`](5-collections.md#compressimplbytesinkhpp)
+- [`compress/impl/deflate_codes.hpp`](5-collections.md#compressimpldeflatecodeshpp)
+- [`compress/impl/deflate_into.hpp`](5-collections.md#compressimpldeflateintohpp)
+- [`compress/impl/inflate_into.hpp`](5-collections.md#compressimplinflateintohpp)
 - [`concurrent/channel.hpp`](5-collections.md#concurrentchannelhpp) - Performance of ca::channel<T, A>.
 - [`concurrent/mpmc_queue.hpp`](5-collections.md#concurrentmpmcqueuehpp) - Performance of ca::mpmc_queue<T, A>.
 - [`concurrent/spsc_queue.hpp`](5-collections.md#concurrentspscqueuehpp) - Performance of ca::spsc_queue<T, A>.
@@ -1299,6 +1309,7 @@ The include facade: what programs include.
 - [`clip_space.hpp`](ca.md#clipspacehpp) - `#include "ca/clip_space.hpp"`: 5-collections/matrix/clip_space.hpp.
 - [`collect.hpp`](ca.md#collecthpp) - `#include "ca/collect.hpp"`: 5-collections/array/collect.hpp.
 - [`command.hpp`](ca.md#commandhpp) - `#include "ca/command.hpp"`: 6-resources/process/command.hpp.
+- [`compress.hpp`](ca.md#compresshpp) - `#include "ca/compress.hpp"`: 5-collections/compress/.
 - [`concurrent.hpp`](ca.md#concurrenthpp) - `#include "ca/concurrent.hpp"`: 5-collections/concurrent/.
 - [`config.hpp`](ca.md#confighpp) - `#include "ca/config.hpp"`: 1-primitives/config/.
 - [`context.hpp`](ca.md#contexthpp) - `#include "ca/context.hpp"`: 5-collections/trace/context.hpp.
@@ -1311,6 +1322,7 @@ The include facade: what programs include.
 - [`ctx.hpp`](ca.md#ctxhpp) - `#include "ca/ctx.hpp"`: 4-lifecycle/ctx.hpp.
 - [`date.hpp`](ca.md#datehpp) - `#include "ca/date.hpp"`: 5-collections/http/date.hpp.
 - [`debug.hpp`](ca.md#debughpp) - `#include "ca/debug.hpp"`: 1-primitives/debug/.
+- [`deflate.hpp`](ca.md#deflatehpp) - `#include "ca/deflate.hpp"`: 5-collections/compress/deflate.hpp.
 - [`deque.hpp`](ca.md#dequehpp) - `#include "ca/deque.hpp"`: 5-collections/array/deque.hpp.
 - [`descriptor.hpp`](ca.md#descriptorhpp) - `#include "ca/descriptor.hpp"`: 6-resources/fs/descriptor.hpp.
 - [`direction.hpp`](ca.md#directionhpp) - `#include "ca/direction.hpp"`: 5-collections/matrix/direction.hpp.
@@ -1362,6 +1374,7 @@ The include facade: what programs include.
 - [`identity.hpp`](ca.md#identityhpp) - `#include "ca/identity.hpp"`: 5-collections/tls/identity.hpp.
 - [`in.hpp`](ca.md#inhpp) - `#include "ca/in.hpp"`: 6-resources/io/in.hpp.
 - [`in_place.hpp`](ca.md#inplacehpp) - `#include "ca/in_place.hpp"`: 2-vocabulary/in_place.hpp.
+- [`inflate.hpp`](ca.md#inflatehpp) - `#include "ca/inflate.hpp"`: 5-collections/compress/inflate.hpp.
 - [`inline_array.hpp`](ca.md#inlinearrayhpp) - `#include "ca/inline_array.hpp"`: 5-collections/array/inline_array.hpp.
 - [`inline_str.hpp`](ca.md#inlinestrhpp) - `#include "ca/inline_str.hpp"`: 5-collections/string/inline_str.hpp.
 - [`inlined.hpp`](ca.md#inlinedhpp) - `#include "ca/inlined.hpp"`: 6-resources/thread/inlined.hpp.
@@ -1515,5 +1528,6 @@ The include facade: what programs include.
 - [`watcher.hpp`](ca.md#watcherhpp) - `#include "ca/watcher.hpp"`: 6-resources/io/watcher.hpp.
 - [`with.hpp`](ca.md#withhpp) - `#include "ca/with.hpp"`: 4-lifecycle/with.hpp.
 - [`worker.hpp`](ca.md#workerhpp) - `#include "ca/worker.hpp"`: 6-resources/thread/worker.hpp.
+- [`wrapper.hpp`](ca.md#wrapperhpp) - `#include "ca/wrapper.hpp"`: 5-collections/compress/wrapper.hpp.
 - [`writer.hpp`](ca.md#writerhpp) - `#include "ca/writer.hpp"`: 6-resources/io/writer.hpp.
 - [`wstr.hpp`](ca.md#wstrhpp) - `#include "ca/wstr.hpp"`: 5-collections/string/wstr.hpp.

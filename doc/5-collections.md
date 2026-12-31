@@ -2312,6 +2312,183 @@ auto merge_sort(T* const data, const ca::usz size, T* const scratch, F& less) no
 
 Sorts data[0, size) by less, stable, in O(n log n): runs of MERGE_RUN elements sorted by insertion, then merged in pairs, twice as long each pass. scratch is uninitialized room for size / 2 elements.
 
+## `compress/`
+
+Lossless compression: DEFLATE (RFC 1951) in its two usual wrappers, gzip (RFC 1952) and zlib (RFC 1950), both ways, whole buffers at a time.
+
+| Function | What it does | Elsewhere |
+|---|---|---|
+| `ca::compress::deflate(data, wrapper)` | data compressed, in a new array | `gzip.compress`, `zlib.compress` |
+| `ca::compress::inflate(data, wrapper, limit)` | compressed data back as it was, in a new array | `gzip.decompress`, `zlib.decompress` |
+| `ca::compress::wrapper` | `gzip` (the default), `zlib`, `none` | `wbits` 31, 15, -15 |
+
+Both return `result<dynamic_array<byte, A>>`, in memory from `ca::heap` or from an allocator given first, and both take a `span<const byte>`, which bytes and text of every kind convert to.
+
+```c++
+#include "ca/compress.hpp"
+#include "ca/integers.hpp"
+#include "ca/span.hpp"
+#include "ca/sv.hpp"
+
+auto main(void) -> int {
+	const ca::sv::str text{"to be, or not to be, that is the question: whether 'tis nobler in the mind to be or not"};
+	auto packed = ca::compress::deflate(text);
+	if (!packed || packed->size() >= text.size() + 18U)
+		return 1;
+	auto back = ca::compress::inflate(*packed);
+	if (!back || back->size() != text.size())
+		return 2;
+	for (ca::usz i = 0U; i < text.size(); ++i) {
+		if ((*back)[i] != static_cast<ca::byte>(text[i]))
+			return 3;
+	}
+
+	auto raw = ca::compress::deflate(text, ca::compress::wrapper::none);
+	if (!raw || raw->size() + 18U != packed->size())
+		return 4;
+	const auto wrong = ca::compress::inflate(*raw);
+	const auto bomb = ca::compress::inflate(*packed, ca::compress::wrapper::gzip, 16U);
+	if (wrong || bomb)
+		return 5;
+	return packed->cleanup() && back->cleanup() && raw->cleanup() ? 0 : 6;
+}
+```
+
+**Compressing.** One setting, about where zlib's default level stands in both size and speed (within half a percent of `zlib -6` on text and binaries, some 30 MB/s). The output is a function of the input alone: no time stamp, no file name, the same bytes on every machine, so compressed artifacts can be compared and cached by content. Data that does not compress is stored as it is, and costs five bytes per 32 KiB and the wrapper (18 bytes for gzip, 6 for zlib). The call borrows 320 KiB of working memory from the allocator and gives it back; it fails only when the allocator does.
+
+**Decompressing.** Everything a conforming compressor may write is read: stored, fixed and dynamic blocks, a gzip header with a name, a comment, extra fields or its own checksum, several gzip members one after the other (what `cat a.gz b.gz` makes, their contents joined). The input is not trusted: every length, distance and code is checked, the CRC-32 and size of gzip and the Adler-32 of zlib are verified, and bytes left after the end are an error, so `inflate` succeeds only on exactly one whole, intact stream.
+
+| Failure | Error |
+|---|---|
+| truncated, corrupt, wrong wrapper, bad checksum, trailing bytes | `errc::protocol_error`, the trace saying which |
+| more than `limit` bytes of output | `errc::no_space` |
+| a zlib stream that needs a preset dictionary | `errc::not_supported` |
+| the allocator's | as it reports |
+
+A few bytes can decompress to gigabytes (a thousand to one at most, block after block). When the data comes from elsewhere, pass `limit`: output stops there, and no more than that is ever allocated.
+
+There is no streaming interface: both functions want the whole input and build the whole output. The checksums on their own are `ca::crc32` and `ca::adler32` (layer 1, `hash/`).
+
+## `compress/deflate.hpp`
+
+### function `deflate`
+
+```c++
+template <ca::is_allocator A>
+[[nodiscard]] auto deflate(const A& allocator, const ca::span<const ca::byte> data, const ca::compress::wrapper wrapper = ca::compress::wrapper::gzip) noexcept -> ca::result<ca::dynamic_array<ca::byte, A>>;
+```
+
+data compressed, in a new array: DEFLATE in the wrapper said, gzip unless told otherwise, which gunzip, zlib and every browser read, and which ca::compress::inflate turns back into data. Repeats within the last 32 KiB become references, then each block gets the shorter of its own Huffman codes, the fixed ones or no coding at all, so data that does not compress grows by five bytes per 32 KiB and the wrapper. The same input gives the same bytes on every machine: no time, no name in the gzip header. In memory from ca::heap, or from the allocator given first, which also lends 320 KiB of working memory for the length of the call. Fails only as the allocator does.
+
+## `compress/inflate.hpp`
+
+### function `inflate`
+
+```c++
+template <ca::is_allocator A>
+[[nodiscard]] auto inflate(const A& allocator, const ca::span<const ca::byte> data, const ca::compress::wrapper wrapper = ca::compress::wrapper::gzip, const ca::usz limit = ca::limits<ca::usz>::max()) noexcept -> ca::result<ca::dynamic_array<ca::byte, A>>;
+```
+
+The data that data, compressed, stands for, in a new array: what gzip, zlib or any other DEFLATE compressor made, in the wrapper said (gzip unless told otherwise; every member of a gzip file). The whole input is given and checked: its framing, its checksum, and that nothing follows it. limit bounds the result, which may be a thousand times the input: give one for data from elsewhere. In memory from ca::heap, or from the allocator given first. errc::protocol_error for data that is not what wrapper says, is cut short or is corrupt; errc::no_space past limit; errc::not_supported for zlib data that needs a preset dictionary; or the allocator's failure.
+
+## `compress/wrapper.hpp`
+
+### namespace `compress`
+
+```c++
+namespace compress;
+```
+
+Lossless compression: DEFLATE, bare or as gzip and zlib wrap it.
+
+### enum `wrapper`
+
+```c++
+enum class wrapper : ca::u8;
+```
+
+What surrounds the DEFLATE data (RFC 1951) of deflate and inflate.
+
+- none: nothing, the bare stream: what zip entries and PNG chunks hold inside their own framing. No checksum.
+- zlib: two bytes before, the Adler-32 of the data after (RFC 1950): HTTP's `deflate` content coding, PNG, git objects.
+- gzip: a ten-byte header, the CRC-32 and the length of the data after (RFC 1952): `.gz` files, HTTP's `gzip` content coding.
+
+## `compress/impl/`
+
+`inflate_into` and `deflate_into`: the decompressor and compressor behind `ca::compress`, compiled once, outside templates. They write through a `byte_sink`, the one thing they need from an array: "make your block this many bytes at least, and give it to me". `byte_sink::of` makes one from a `dynamic_array` of bytes or chars with any allocator.
+
+**inflate_into** reads bits from a 64-bit window, kept at 57 bits or more while input lasts. A Huffman code is decoded through a table indexed by the next 10 bits (8 for distances): codes that short are resolved in one lookup, giving the symbol, its base value and how many extra bits follow; longer ones go through a second table. Tables are built per block in fixed storage on the stack, sized for the worst complete code; incomplete and oversubscribed codes are refused, as zlib does, save the one-distance code some compressors write. A match is copied as one block when it does not reach into itself, byte by byte when it does. The output block is grown geometrically, starting from the size a gzip trailer announces when there is one.
+
+**deflate_into** finds repeats with hash chains: the three bytes at every position hash to a slot holding the last position with that hash, and each position remembers how far back the previous one was, over a window of 32 KiB. Up to 64 candidates are tried, the search stopping at a match of 128; a match shorter than 32 is held back one byte to see whether the next position has a longer one (lazy matching), and a match of three bytes more than 4096 back is dropped, literals being cheaper. Symbols are gathered 32768 at a time; each block is then written as the cheapest of stored bytes, the fixed codes, or codes built for it, the cost of each computed exactly beforehand. Code lengths come from Moffat and Katajainen's in-place Huffman construction, brought under the 15-bit limit by lengthening the shortest codes that can make room; a code always has two symbols at least, so that it is complete.
+
+`deflate_codes.hpp` holds the tables of the format both share: base values and extra bits of length and distance symbols, the order of the code-length code, the fixed code's lengths.
+
+## `compress/impl/byte_sink.hpp`
+
+### struct `impl::byte_sink`
+
+```c++
+struct byte_sink final;
+```
+
+Where inflate_into and deflate_into write: one block of bytes they ask to be longer as they go, so their code is compiled once for every allocator. grow(context, size) gives the block made size bytes long, what it held kept at the same offsets.
+
+### function `impl::byte_sink::of`
+
+```c++
+template <typename C, ca::is_allocator A>
+requires (sizeof(C) == 1U)
+[[nodiscard]] static auto of(ca::dynamic_array<C, A>& out) noexcept -> self;
+```
+
+The sink that resizes out, an array of bytes or of char; out outlives it.
+
+## `compress/impl/deflate_codes.hpp`
+
+### variable `impl::?`
+
+```c++
+inline constexpr ca::u16 LENGTH_BASE[29] =;
+```
+
+The tables of RFC 1951, shared by inflate_into and deflate_into. Length symbol 257 + i stands for the match lengths from LENGTH_BASE[i], LENGTH_EXTRA[i] more bits telling which; distance symbol i likewise; CODE_LENGTH_ORDER is the order a block header lists the lengths of the code of the code lengths in.
+
+### function `impl::fixed_length`
+
+```c++
+[[nodiscard]] constexpr auto fixed_length(const ca::u16 symbol) noexcept -> ca::u8;
+```
+
+The length in bits of literal and length symbol `symbol` in a block of fixed codes.
+
+## `compress/impl/deflate_into.hpp`
+
+### variable `impl::DEFLATE_SCRATCH`
+
+```c++
+inline constexpr ca::usz DEFLATE_SCRATCH = 327680U;
+```
+
+Bytes of working memory deflate_into needs, aligned for a ca::u32: the hash table and chains of the last 32 KiB of input, and the symbols of the block being made.
+
+### function `impl::deflate_into`
+
+```c++
+[[nodiscard]] auto deflate_into(ca::span<const ca::byte> input, ca::compress::wrapper wrapper, ca::span<ca::byte> scratch, ca::impl::byte_sink sink) noexcept -> ca::result<ca::usz>;
+```
+
+Compresses input as DEFLATE data in wrapper, into the block of sink, grown as needed; returns how many bytes that is, which the block may exceed. scratch is DEFLATE_SCRATCH bytes of working memory, its contents of no matter before or after. LZ77 with hash chains over three bytes and a lazy match, then for every 32768 symbols the cheapest of a stored block, fixed codes and codes made for the block. The same input gives the same bytes everywhere. Fails only as sink does.
+
+## `compress/impl/inflate_into.hpp`
+
+### function `impl::inflate_into`
+
+```c++
+[[nodiscard]] auto inflate_into(ca::span<const ca::byte> input, ca::compress::wrapper wrapper, ca::usz limit, ca::impl::byte_sink sink) noexcept -> ca::result<ca::usz>;
+```
+
+Decompresses input, DEFLATE data in wrapper, into the block of sink, grown as needed and never past limit bytes; returns how many bytes the data is, which the block may exceed. Every member of a gzip input is decompressed, one after the other. Two-level Huffman tables on the stack (13 KiB), a 64-bit bit buffer; nothing allocated but through sink. errc::protocol_error when input is not what wrapper says, is cut short, is corrupt (a checksum that does not match included) or goes on after its end; errc::no_space when the data is longer than limit; errc::not_supported for a zlib stream that needs a preset dictionary; or what sink failed with.
+
 ## `concurrent/`
 
 Queues shared between threads: elements go in on one thread and come out on another, in order.

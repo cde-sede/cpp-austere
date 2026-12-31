@@ -30,3 +30,24 @@ deterministic and unseeded: the same input hashes the same in every run and on e
 of the same byte order. That makes tables reproducible, and also means they offer no defense
 against keys chosen to collide; pass a secret `seed` to `hash_bytes` when keys come from an
 adversary.
+
+**Checksums.** `ca::crc32` and `ca::adler32` are the two checks of gzip, zlib and PNG: they
+detect accidental damage, and nothing else; they are neither for tables nor against an
+adversary. Both take a previous value, so data can be checked in pieces.
+
+- `ca::crc32(data, size, previous = 0)`: CRC-32 as in IEEE 802.3, gzip and zip (polynomial
+  `0xEDB88320` reflected), eight bytes per step through eight tables computed at compile time.
+- `ca::adler32(data, size, previous = 1)`: Adler-32 of zlib: two sums modulo 65521, the
+  reduction deferred as long as 32 bits allow.
+
+```c++
+#include "ca/hash.hpp"
+#include "ca/integers.hpp"
+
+auto main(void) -> int {
+	if (ca::crc32("123456789", 9U) != 0xCBF4'3926U || ca::adler32("Wikipedia", 9U) != 0x11E6'0398U)
+		return 1;
+	const ca::u32 first = ca::crc32("1234", 4U);
+	return ca::crc32("56789", 5U, first) == 0xCBF4'3926U ? 0 : 2;
+}
+```

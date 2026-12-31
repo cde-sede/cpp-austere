@@ -1,0 +1,27 @@
+`inflate_into` and `deflate_into`: the decompressor and compressor behind `ca::compress`,
+compiled once, outside templates. They write through a `byte_sink`, the one thing they need
+from an array: "make your block this many bytes at least, and give it to me". `byte_sink::of`
+makes one from a `dynamic_array` of bytes or chars with any allocator.
+
+**inflate_into** reads bits from a 64-bit window, kept at 57 bits or more while input lasts. A Huffman code
+is decoded through a table indexed by the next 10 bits (8 for distances): codes that short are
+resolved in one lookup, giving the symbol, its base value and how many extra bits follow; longer
+ones go through a second table. Tables are built per block in fixed storage on the stack, sized
+for the worst complete code; incomplete and oversubscribed codes are refused, as zlib does, save
+the one-distance code some compressors write. A match is copied as one block when it does not
+reach into itself, byte by byte when it does. The output block is
+grown geometrically, starting from the size a gzip trailer announces when there is one.
+
+**deflate_into** finds repeats with hash chains: the three bytes at every position hash to a
+slot holding the last position with that hash, and each position remembers how far back the
+previous one was, over a window of 32 KiB. Up to 64 candidates are tried, the search stopping
+at a match of 128; a match shorter than 32 is held back one byte to see whether the next
+position has a longer one (lazy matching), and a match of three bytes more than 4096 back is
+dropped, literals being cheaper. Symbols are gathered 32768 at a time; each block is then
+written as the cheapest of stored bytes, the fixed codes, or codes built for it, the cost of
+each computed exactly beforehand. Code lengths come from Moffat and Katajainen's in-place
+Huffman construction, brought under the 15-bit limit by lengthening the shortest codes that can
+make room; a code always has two symbols at least, so that it is complete.
+
+`deflate_codes.hpp` holds the tables of the format both share: base values and extra bits of
+length and distance symbols, the order of the code-length code, the fixed code's lengths.

@@ -1,0 +1,70 @@
+Lossless compression: DEFLATE (RFC 1951) in its two usual wrappers, gzip (RFC 1952) and zlib
+(RFC 1950), both ways, whole buffers at a time.
+
+| Function | What it does | Elsewhere |
+|---|---|---|
+| `ca::compress::deflate(data, wrapper)` | data compressed, in a new array | `gzip.compress`, `zlib.compress` |
+| `ca::compress::inflate(data, wrapper, limit)` | compressed data back as it was, in a new array | `gzip.decompress`, `zlib.decompress` |
+| `ca::compress::wrapper` | `gzip` (the default), `zlib`, `none` | `wbits` 31, 15, -15 |
+
+Both return `result<dynamic_array<byte, A>>`, in memory from `ca::heap` or from an allocator
+given first, and both take a `span<const byte>`, which bytes and text of every kind convert to.
+
+```c++
+#include "ca/compress.hpp"
+#include "ca/integers.hpp"
+#include "ca/span.hpp"
+#include "ca/sv.hpp"
+
+auto main(void) -> int {
+	const ca::sv::str text{"to be, or not to be, that is the question: whether 'tis nobler in the mind to be or not"};
+	auto packed = ca::compress::deflate(text);
+	if (!packed || packed->size() >= text.size() + 18U)
+		return 1;
+	auto back = ca::compress::inflate(*packed);
+	if (!back || back->size() != text.size())
+		return 2;
+	for (ca::usz i = 0U; i < text.size(); ++i) {
+		if ((*back)[i] != static_cast<ca::byte>(text[i]))
+			return 3;
+	}
+
+	auto raw = ca::compress::deflate(text, ca::compress::wrapper::none);
+	if (!raw || raw->size() + 18U != packed->size())
+		return 4;
+	const auto wrong = ca::compress::inflate(*raw);
+	const auto bomb = ca::compress::inflate(*packed, ca::compress::wrapper::gzip, 16U);
+	if (wrong || bomb)
+		return 5;
+	return packed->cleanup() && back->cleanup() && raw->cleanup() ? 0 : 6;
+}
+```
+
+**Compressing.** One setting, about where zlib's default level stands in both size and speed
+(within half a percent of `zlib -6` on text and binaries, some 30 MB/s). The output is a
+function of the input alone: no time stamp, no file name, the same bytes on every machine, so
+compressed artifacts can be compared and cached by content. Data that does not compress is
+stored as it is, and costs five bytes per 32 KiB and the wrapper (18 bytes for gzip, 6 for
+zlib). The call borrows 320 KiB of working memory from the allocator and gives it back; it
+fails only when the allocator does.
+
+**Decompressing.** Everything a conforming compressor may write is read: stored, fixed and
+dynamic blocks, a gzip header with a name, a comment, extra fields or its own checksum, several
+gzip members one after the other (what `cat a.gz b.gz` makes, their contents joined). The
+input is not trusted: every length, distance and code is checked, the CRC-32 and size of gzip
+and the Adler-32 of zlib are verified, and bytes left after the end are an error, so `inflate`
+succeeds only on exactly one whole, intact stream.
+
+| Failure | Error |
+|---|---|
+| truncated, corrupt, wrong wrapper, bad checksum, trailing bytes | `errc::protocol_error`, the trace saying which |
+| more than `limit` bytes of output | `errc::no_space` |
+| a zlib stream that needs a preset dictionary | `errc::not_supported` |
+| the allocator's | as it reports |
+
+A few bytes can decompress to gigabytes (a thousand to one at most, block after block). When
+the data comes from elsewhere, pass `limit`: output stops there, and no more than that is ever
+allocated.
+
+There is no streaming interface: both functions want the whole input and build the whole
+output. The checksums on their own are `ca::crc32` and `ca::adler32` (layer 1, `hash/`).

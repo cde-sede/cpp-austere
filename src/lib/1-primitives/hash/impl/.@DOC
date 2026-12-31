@@ -7,3 +7,8 @@ The arithmetic shared by `hash_word` and `hash_bytes`:
   output bit depend on every input bit.
 
 All three are always inlined; a call would cost more than the multiply.
+
+`crc32_table.hpp`: the eight tables of 256 words behind `ca::crc32`, computed when the library
+compiles. Row 0 is the CRC of each byte; row k that of the byte followed by k zero bytes, so
+eight bytes are folded by eight lookups whose results are combined, with no dependency between
+them.

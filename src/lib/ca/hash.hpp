@@ -3,6 +3,8 @@
 #ifndef ca_include_hash_hpp
 #define ca_include_hash_hpp
 
+#include "1-primitives/hash/adler32.hpp"
+#include "1-primitives/hash/crc32.hpp"
 #include "5-collections/map/hash.hpp"
 
 #endif // ca_include_hash_hpp
