@@ -8,6 +8,7 @@
 #include "5-collections/array/deque.hpp"
 #include "5-collections/array/dynamic_bit_array.hpp"
 #include "5-collections/array/inline_array.hpp"
+#include "5-collections/array/priority_queue.hpp"
 #include "5-collections/array/small_array.hpp"
 #include "5-collections/array/stable_sort.hpp"
 

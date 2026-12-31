@@ -63,6 +63,7 @@ Contiguous and ring containers. Pick by where the elements live and whether the 
 | `small_array<T, N, A>` | first N inline, then a block from A | grows | LLVM's SmallVector |
 | `slice<T, A>` | one block from A | fixed at creation | Rust's `Box<[T]>` |
 | `deque<T, A>` | a power-of-two ring from A | grows at both ends | `collections.deque` |
+| `priority_queue<T, A, L>` | a binary heap in one block from A | grows | `std::priority_queue`, `heapq` |
 | `bit_array<N>` | inline words | fixed N bits | `std::bitset` |
 | `dynamic_bit_array<A>` | words from A | grows | `std::vector<bool>`, done right |
 
@@ -215,6 +216,48 @@ auto main(void) -> int {
 ```
 
 `ca::collect(range)` gathers any range into a new `dynamic_array`, Python's `list(range)`: the pieces of a split, the keys of a map.
+
+### priority_queue
+
+`priority_queue<T, A, L>` keeps the greatest element at hand: `push` in any order, `top()` to look at the greatest, `pop()` to take it. It is a binary heap inside a `dynamic_array`, so it costs no node per element and grows as the array does. The order is `<` unless a third argument says otherwise; the opposite order gives the smallest first, which is what deadlines and shortest paths want.
+
+```c++
+#include "ca/dynamic_array.hpp"
+#include "ca/priority_queue.hpp"
+#include "ca/utility.hpp"
+
+struct task final {
+	int urgency;
+	const char* name;
+};
+
+auto main(void) -> int {
+	auto by_urgency = [](const task& a, const task& b) noexcept { return a.urgency < b.urgency; };
+	ca::priority_queue<task, ca::heap, decltype(by_urgency)> tasks{};
+	if (!tasks.push(task{2, "reply"}) || !tasks.push(task{9, "fix the build"}) || !tasks.emplace(5, "review"))
+		return 1;
+	if (tasks.top().value_or(task{0, ""}).urgency != 9 || tasks.pop().value_or(task{0, ""}).name[0] != 'f')
+		return 2;
+	if (tasks.pop().value_or(task{0, ""}).urgency != 5 || tasks.size() != 1U || !tasks.cleanup())
+		return 3;
+
+	using earliest_first = ca::priority_queue<int, ca::heap, decltype([](const int a, const int b) noexcept { return a > b; })>;
+	earliest_first deadlines{};
+	if (!deadlines.extend({40, 15, 30, 25}))
+		return 4;
+	if (deadlines.pop().value_or(0) != 15 || deadlines.pop().value_or(0) != 25)
+		return 5;
+
+	ca::priority_queue<int> largest{};
+	for (const int value : {7, 3, 9, 1, 8, 2, 6})
+		if (!largest.push(value))
+			return 6;
+	ca::dynamic_array<int> sorted = ca::move(largest).into_sorted();
+	return sorted.size() == 7U && sorted[0] == 1 && sorted[6] == 9 && sorted.cleanup() && deadlines.cleanup() ? 0 : 7;
+}
+```
+
+`from(array)` takes a `dynamic_array` and puts it in heap order in O(n), cheaper than pushing its elements one by one; `into_array()` and `into_sorted()` hand the block back. `replace_top(v)` is a push followed by a pop in a single sift: with a queue of k elements it keeps the k smallest (or, under the opposite order, the k greatest) of a stream without ever growing. Elements that compare equivalent come out in no particular order: add a sequence number to the order when first in, first out matters among them. `items()` views every element, for a search or a sum, in heap order.
 
 ### Stable sort
 
@@ -1388,6 +1431,214 @@ The elements, as a view: what the shared methods work on.
 ```
 
 A copy; see make.
+
+## `array/priority_queue.hpp`
+
+Performance of ca::priority_queue<T, A, L>.
+
+Layout: a dynamic_array (three pointers, 24 bytes on 64-bit, plus the allocator) holding a binary heap: the children of the element at i are at 2i + 1 and 2i + 2, and no element is less than a child of its. The order L adds nothing when it is empty, as the default and every lambda without captures are. An empty queue owns no memory.
+
+| Operation | Time | Notes |
+|---|---|---|
+| top, size, empty, items | O(1) | the greatest element is the first of the block |
+| push, emplace | O(log n), O(1) on average | amortized: the array doubles; a random element climbs under two levels |
+| pop | O(log n) | the last element sinks from the top, two comparisons a level |
+| replace_top | O(log n) | one sink: a pop and a push in the time of a pop |
+| extend(view) | O(m log n), O(n + m) | whichever is less: sifted one by one, or the heap rebuilt |
+| from(array), into_array | O(n), O(1) | the array's block is taken, and given back, as it is |
+| into_sorted | O(n log n) | the second half of a heap sort, in place |
+| clone | O(n) | one allocation |
+| clear, cleanup | O(n) | O(1) for trivially destructible T |
+
+Space and growth: those of dynamic_array, nothing else: no node, no pointer per element.
+
+Locality: a sift touches one element per level, the first few levels within one cache line, the deep ones a line each: about log2(n) - 3 misses for a pop once the heap outgrows the cache, which is what a wider heap would shave and what a sorted array pays on insertion instead.
+
+Moves: an element is lifted out once, the others shift into the hole and it lands at the end: one move a level instead of the three of a swap.
+
+Copy and move: as dynamic_array. Copying is deleted, clone() is the fallible copy. TRIVIALLY_RELOCATABLE when A and L are.
+
+Inlining: everything is inline; the sifts are ca::impl::sift_up and sift_down, shared with the heap sort the sequences fall back on.
+
+### struct `impl::natural_order`
+
+```c++
+struct natural_order final;
+```
+
+The order of <: what a priority_queue compares with when given no other.
+
+### class `priority_queue`
+
+```c++
+template <typename T, ca::is_allocator A = ca::heap, typename L = ca::impl::natural_order>
+class priority_queue final;
+```
+
+Elements kept so that the greatest is always at hand: push in any order, top() looks at the greatest and pop() takes it, each in O(log n) at most (std::priority_queue, Rust's BinaryHeap, Python's heapq turned around). A binary heap in a dynamic_array from A. Greatest by L, less(a, b), a strict weak order, < by default; for the smallest first, give the opposite one: `ca::priority_queue<int, ca::heap, decltype([](int a, int b) { return a > b; })>`. Among equivalent elements, which comes first is unspecified. items() is every element, in no useful order. push and what grows can fail; pop and top answer with an optional. Clean up with cleanup().
+
+### variable `priority_queue::TRIVIALLY_RELOCATABLE`
+
+```c++
+static constexpr bool TRIVIALLY_RELOCATABLE = ca::is_trivially_relocatable<A> && ca::is_trivially_relocatable<L>;
+```
+
+A dynamic_array and the order: containers move a priority_queue with memcpy when A and L allow it.
+
+### function `priority_queue::priority_queue`
+
+```c++
+constexpr explicit priority_queue(const A& allocator) noexcept requires ca::is_default_constructible<L>
+: _items{allocator}, _less{};
+```
+
+Empty, drawing memory from allocator, ordered by less.
+
+### function `priority_queue::from`
+
+```c++
+[[nodiscard]] static auto from(ca::dynamic_array<T, A>&& items, const L& less) noexcept -> self;
+```
+
+The elements of items, its block taken as it is and put in heap order: O(n), where pushing them one by one is O(n log n). Nothing is allocated.
+
+### function `priority_queue::operator=`
+
+```c++
+auto operator=(self&& other) noexcept -> self& requires ca::is_move_assignable<L>;
+```
+
+Takes other's elements, allocator and order; the previous elements are destroyed and freed. Traps when T is cleanable and elements remain: clear() or cleanup() first.
+
+### function `priority_queue::begin`
+
+```c++
+[[nodiscard]] constexpr auto begin(void) const noexcept -> const T*;
+```
+
+Every element, the greatest first and the others in no useful order.
+
+### function `priority_queue::order`
+
+```c++
+[[nodiscard]] constexpr auto order(void) const noexcept -> const L&;
+```
+
+The order the queue was made with.
+
+### function `priority_queue::items`
+
+```c++
+[[nodiscard]] constexpr auto items(void) const noexcept -> ca::borrowed_slice<const T>;
+```
+
+The elements as they lie in the heap: the greatest first, each one not less than those at twice its index plus one and plus two.
+
+### function `priority_queue::top`
+
+```c++
+[[nodiscard]] constexpr auto top(void) const noexcept -> ca::optional<const T&>;
+```
+
+The greatest element, left in place, or nothing when empty.
+
+### function `priority_queue::reserve`
+
+```c++
+[[nodiscard]] auto reserve(const ca::usz count) noexcept -> ca::result<void> requires ca::is_move_constructible<T>;
+```
+
+Makes room for count elements in total; never shrinks. On failure nothing changes.
+
+### function `priority_queue::shrink`
+
+```c++
+[[nodiscard]] auto shrink(void) noexcept -> ca::result<void> requires ca::is_move_constructible<T>;
+```
+
+Brings capacity down to size(). On failure nothing changes.
+
+### function `priority_queue::emplace`
+
+```c++
+template <typename... Args>
+requires ca::is_constructible<T, Args...> && ca::is_move_constructible<T>
+[[nodiscard]] auto emplace(Args&&... args) noexcept -> ca::result<void>;
+```
+
+Adds a T built from args, growing when full. On failure nothing changes.
+
+### function `priority_queue::push`
+
+```c++
+[[nodiscard]] auto push(const T& value) noexcept -> ca::result<void> requires ca::is_copy_constructible<T> && ca::is_move_constructible<T>;
+```
+
+emplace(value).
+
+### function `priority_queue::extend`
+
+```c++
+[[nodiscard]] auto extend(const ca::borrowed_slice<const T> view) noexcept -> ca::result<void> requires ca::is_copy_constructible<T> && ca::is_move_constructible<T>;
+```
+
+Adds a copy of each element of view, which must not be of this queue. On failure nothing changes.
+
+### function `priority_queue::pop`
+
+```c++
+[[nodiscard]] auto pop(void) noexcept -> ca::optional<T> requires ca::is_move_constructible<T>;
+```
+
+Removes and returns the greatest element, or nothing when empty.
+
+### function `priority_queue::replace_top`
+
+```c++
+[[nodiscard]] auto replace_top(T value) noexcept -> T requires ca::is_move_constructible<T>;
+```
+
+Puts value in the queue and returns the greatest element it then holds, value itself when nothing in the queue is greater: a push then a pop, in one sift and without growing. With the opposite order and a queue of k elements, what keeps the k greatest of a stream.
+
+### function `priority_queue::clear`
+
+```c++
+[[nodiscard]] auto clear(void) noexcept -> ca::result<void>;
+```
+
+Cleans up and destroys every element; keeps the capacity. Returns the first cleanup failure, having gone through all of them.
+
+### function `priority_queue::cleanup`
+
+```c++
+[[nodiscard]] auto cleanup(void) noexcept -> ca::result<void>;
+```
+
+Cleans up every element, then frees the storage: empty, usable again.
+
+### function `priority_queue::into_array`
+
+```c++
+[[nodiscard]] auto into_array(void) && noexcept -> ca::dynamic_array<T, A>;
+```
+
+The elements in heap order, block and allocator handed over as they are; the queue is left empty.
+
+### function `priority_queue::into_sorted`
+
+```c++
+[[nodiscard]] auto into_sorted(void) && noexcept -> ca::dynamic_array<T, A> requires ca::is_move_constructible<T>;
+```
+
+The elements in ascending order, sorted in their block: the queue is left empty.
+
+### function `priority_queue::clone`
+
+```c++
+[[nodiscard]] auto clone(void) const noexcept -> ca::result<self> requires (ca::is_clonable<T> || ca::is_copy_constructible<T>) && ca::is_copy_constructible<L>;
+```
+
+A copy in memory from the same allocator, with the same order; clone() of each element when T has one.
 
 ## `array/slice.hpp`
 

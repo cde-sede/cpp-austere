@@ -78,10 +78,10 @@ c++ -std=c++2c -nostdinc++ -fno-exceptions -fno-rtti -I src/lib prog.cpp -nostdl
 | [2-vocabulary](2-vocabulary.md) | 77 | 24/24 |
 | [3-system](3-system.md) | 318 | 7/7 |
 | [4-lifecycle](4-lifecycle.md) | 50 | 72/72 |
-| [5-collections](5-collections.md) | 203 | 50/50 |
+| [5-collections](5-collections.md) | 204 | 51/51 |
 | [6-resources](6-resources.md) | 89 | 11/11 |
 | [7-services](7-services.md) | 32 | 0/0 |
-| [ca](ca.md) | 247 | 0/0 |
+| [ca](ca.md) | 248 | 0/0 |
 
 ## [1-primitives](1-primitives.md)
 
@@ -955,6 +955,7 @@ Layer 5: the owning data structures, and formatting, which only needs them and t
 - [`array/dynamic_array.hpp`](5-collections.md#arraydynamicarrayhpp) - Performance of ca::dynamic_array<T, A>.
 - [`array/dynamic_bit_array.hpp`](5-collections.md#arraydynamicbitarrayhpp) - Performance of ca::dynamic_bit_array\<A>.
 - [`array/inline_array.hpp`](5-collections.md#arrayinlinearrayhpp) - Performance of ca::inline_array<T, N>.
+- [`array/priority_queue.hpp`](5-collections.md#arraypriorityqueuehpp) - Performance of ca::priority_queue<T, A, L>.
 - [`array/slice.hpp`](5-collections.md#arrayslicehpp) - Performance of ca::slice<T, A>.
 - [`array/small_array.hpp`](5-collections.md#arraysmallarrayhpp) - Performance of ca::small_array<T, N, A>.
 - [`array/stable_sort.hpp`](5-collections.md#arraystablesorthpp) - Sorts the elements of range in place, ascending by < or by less(a, b), a strict weak order, keepi...
@@ -1425,6 +1426,7 @@ The include facade: what programs include.
 - [`printf.hpp`](ca.md#printfhpp) - `#include "ca/printf.hpp"`: 6-resources/print/printf.hpp.
 - [`printf_string.hpp`](ca.md#printfstringhpp) - `#include "ca/printf_string.hpp"`: 5-collections/format/printf_string.hpp.
 - [`printf_to.hpp`](ca.md#printftohpp) - `#include "ca/printf_to.hpp"`: 5-collections/format/printf_to.hpp.
+- [`priority_queue.hpp`](ca.md#priorityqueuehpp) - `#include "ca/priority_queue.hpp"`: 5-collections/array/priority_queue.hpp.
 - [`private_key.hpp`](ca.md#privatekeyhpp) - `#include "ca/private_key.hpp"`: 5-collections/tls/private_key.hpp.
 - [`process.hpp`](ca.md#processhpp) - `#include "ca/process.hpp"`: 3-system/process/, 6-resources/process/.
 - [`random.hpp`](ca.md#randomhpp) - `#include "ca/random.hpp"`: 3-system/random/.

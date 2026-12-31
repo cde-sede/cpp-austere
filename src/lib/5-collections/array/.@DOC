@@ -8,6 +8,7 @@ Contiguous and ring containers. Pick by where the elements live and whether the 
 | `small_array<T, N, A>` | first N inline, then a block from A | grows | LLVM's SmallVector |
 | `slice<T, A>` | one block from A | fixed at creation | Rust's `Box<[T]>` |
 | `deque<T, A>` | a power-of-two ring from A | grows at both ends | `collections.deque` |
+| `priority_queue<T, A, L>` | a binary heap in one block from A | grows | `std::priority_queue`, `heapq` |
 | `bit_array<N>` | inline words | fixed N bits | `std::bitset` |
 | `dynamic_bit_array<A>` | words from A | grows | `std::vector<bool>`, done right |
 
@@ -176,6 +177,58 @@ auto main(void) -> int {
 
 `ca::collect(range)` gathers any range into a new `dynamic_array`, Python's `list(range)`: the
 pieces of a split, the keys of a map.
+
+### priority_queue
+
+`priority_queue<T, A, L>` keeps the greatest element at hand: `push` in any order, `top()` to
+look at the greatest, `pop()` to take it. It is a binary heap inside a `dynamic_array`, so it
+costs no node per element and grows as the array does. The order is `<` unless a third argument
+says otherwise; the opposite order gives the smallest first, which is what deadlines and
+shortest paths want.
+
+```c++
+#include "ca/dynamic_array.hpp"
+#include "ca/priority_queue.hpp"
+#include "ca/utility.hpp"
+
+struct task final {
+	int urgency;
+	const char* name;
+};
+
+auto main(void) -> int {
+	auto by_urgency = [](const task& a, const task& b) noexcept { return a.urgency < b.urgency; };
+	ca::priority_queue<task, ca::heap, decltype(by_urgency)> tasks{};
+	if (!tasks.push(task{2, "reply"}) || !tasks.push(task{9, "fix the build"}) || !tasks.emplace(5, "review"))
+		return 1;
+	if (tasks.top().value_or(task{0, ""}).urgency != 9 || tasks.pop().value_or(task{0, ""}).name[0] != 'f')
+		return 2;
+	if (tasks.pop().value_or(task{0, ""}).urgency != 5 || tasks.size() != 1U || !tasks.cleanup())
+		return 3;
+
+	using earliest_first = ca::priority_queue<int, ca::heap, decltype([](const int a, const int b) noexcept { return a > b; })>;
+	earliest_first deadlines{};
+	if (!deadlines.extend({40, 15, 30, 25}))
+		return 4;
+	if (deadlines.pop().value_or(0) != 15 || deadlines.pop().value_or(0) != 25)
+		return 5;
+
+	ca::priority_queue<int> largest{};
+	for (const int value : {7, 3, 9, 1, 8, 2, 6})
+		if (!largest.push(value))
+			return 6;
+	ca::dynamic_array<int> sorted = ca::move(largest).into_sorted();
+	return sorted.size() == 7U && sorted[0] == 1 && sorted[6] == 9 && sorted.cleanup() && deadlines.cleanup() ? 0 : 7;
+}
+```
+
+`from(array)` takes a `dynamic_array` and puts it in heap order in O(n), cheaper than pushing
+its elements one by one; `into_array()` and `into_sorted()` hand the block back. `replace_top(v)`
+is a push followed by a pop in a single sift: with a queue of k elements it keeps the k smallest
+(or, under the opposite order, the k greatest) of a stream without ever growing. Elements that
+compare equivalent come out in no particular order: add a sequence number to the order when
+first in, first out matters among them. `items()` views every element, for a search or a sum, in
+heap order.
 
 ### Stable sort
 
