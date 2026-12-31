@@ -1,0 +1,56 @@
+Cryptographic digests: SHA-256 and HMAC over it.
+
+| Type | What it is | Python |
+|---|---|---|
+| `ca::sha256` | the 32-byte digest of any bytes (FIPS 180-4) | `hashlib.sha256` |
+| `ca::hmac_sha256` | a 32-byte tag of a message under a key (RFC 2104) | `hmac.new(key, msg, hashlib.sha256)` |
+
+Both have the same shape: a static `of` for bytes at hand, or an object that takes them in
+pieces with `add` and gives the result with `finish`, after which it starts again. Nothing
+allocates and nothing fails. A digest is a `ca::array<byte, 32>`; `ca::hex_encode` (`encode/`)
+writes it the usual way.
+
+```c++
+#include "ca/digest.hpp"
+#include "ca/encode.hpp"
+#include "ca/sv.hpp"
+
+auto main(void) -> int {
+	const auto digest = ca::sha256::of(ca::sv::str{"abc"});
+	auto text = ca::hex_encode(digest);
+	if (!text || text->view() != "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad")
+		return 1;
+
+	ca::sha256 hash;
+	hash.add(ca::sv::str{"a"}).add(ca::sv::str{"bc"});
+	if (hash.finish() != digest)
+		return 2;
+
+	const ca::sv::str key{"a secret shared by both ends"};
+	const ca::sv::str message{"amount=100&to=alice"};
+	const auto tag = ca::hmac_sha256::of(key, message);
+	if (!ca::hmac_sha256::verify(key, message, tag))
+		return 3;
+	if (ca::hmac_sha256::verify(key, ca::sv::str{"amount=900&to=alice"}, tag))
+		return 4;
+	return text->cleanup() ? 0 : 5;
+}
+```
+
+**Which one.** `sha256` names content: anyone can compute it, so it proves that bytes are the
+ones expected only when the digest itself came from somewhere trusted (a checksum beside a
+download, a content address). `hmac_sha256` proves who made the message: only a holder of the
+key can make the tag. `sha256(key + message)` is not a substitute; it can be extended by
+someone who has never seen the key, which is what HMAC is there to prevent.
+
+**Checking a tag.** With `hmac_sha256::verify`, never with `==` on two tags: `==` stops at the
+first byte that differs, and the time it takes tells an attacker how many bytes are right.
+`verify` reads all 32 bytes whatever they are.
+
+**What they are not for.** Passwords: both are made to be fast, and a stored password wants a
+function made to be slow. Hash tables: `ca::hash_bytes` (layer 1) is twenty times faster and
+all a table needs. Detecting accidental damage: `ca::crc32`.
+
+SHA-256 here is written in portable C++, without the SHA instructions of recent processors: a
+few hundred megabytes a second. Its time depends on the length of the data only, not on its
+contents.

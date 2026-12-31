@@ -1,0 +1,7 @@
+`base64_into` and `hex_into`, with `base64_from` and `hex_from`: the conversions themselves,
+compiled once, between a span and a block whose size the caller has made right
+(`base64_size`, `base64_room`). The functions of `encode/` add the allocation.
+
+Decoding goes through a table of 256 entries per alphabet, made at compile time, giving 64 for
+a character that is no digit; the values of a whole text are or-ed together and looked at once
+at the end, so the loop has no branch on the data.

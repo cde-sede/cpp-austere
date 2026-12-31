@@ -1,0 +1,50 @@
+Bytes as text and back: base64 and hexadecimal (RFC 4648).
+
+| Function | What it gives | Python |
+|---|---|---|
+| `ca::base64_encode(bytes, alphabet)` | a `str`: four characters for three bytes | `base64.b64encode`, `urlsafe_b64encode` |
+| `ca::base64_decode(text, alphabet)` | a `dynamic_array<byte>` | `base64.b64decode(text, validate=True)` |
+| `ca::hex_encode(bytes)` | a `str`: two digits a byte, lowercase | `bytes.hex` |
+| `ca::hex_decode(text)` | a `dynamic_array<byte>`, from digits of either case | `bytes.fromhex` |
+| `ca::base64_alphabet` | `standard`: `+` `/`, padded with `=`; `url`: `-` `_`, no padding | |
+
+Each returns a `result`, takes an allocator first when the memory is not to come from
+`ca::heap`, and takes bytes as a `span<const byte>`, which text and arrays convert to.
+
+```c++
+#include "ca/encode.hpp"
+#include "ca/sv.hpp"
+
+auto main(void) -> int {
+	auto text = ca::base64_encode(ca::sv::str{"any carnal pleas"});
+	if (!text || text->view() != "YW55IGNhcm5hbCBwbGVhcw==")
+		return 1;
+	auto token = ca::base64_encode(ca::sv::str{"any carnal pleas"}, ca::base64_alphabet::url);
+	if (!token || token->view() != "YW55IGNhcm5hbCBwbGVhcw")
+		return 2;
+	auto bytes = ca::base64_decode(text->view());
+	if (!bytes || bytes->size() != 16U || (*bytes)[0] != 'a')
+		return 3;
+
+	auto digits = ca::hex_encode(*bytes);
+	if (!digits || !digits->starts_with("616e7920"))
+		return 4;
+	auto same = ca::hex_decode("616E7920");
+	if (!same || same->size() != 4U || (*same)[3] != ' ')
+		return 5;
+
+	const auto spaced = ca::base64_decode("YW55 IGNh");
+	const auto odd = ca::hex_decode("abc");
+	if (spaced || odd)
+		return 6;
+	return text->cleanup() && token->cleanup() && bytes->cleanup() && digits->cleanup() && same->cleanup() ? 0 : 7;
+}
+```
+
+Decoding is strict: a text is accepted only if encoding its bytes gives it back, up to two
+things, the padding of base64, which may be there or not in either alphabet (but not half
+there), and the case of hexadecimal digits. No spaces, no line breaks, no characters of the
+other alphabet, no bits set past the last byte (`Zh==` is refused where `Zg==` is `f`).
+Tokens and signatures compared as text can then not be altered without the bytes changing.
+Everything else fails with `errc::invalid_argument`, the trace saying which rule broke. Text
+wrapped in lines, as in MIME or PEM, has its line breaks removed first.

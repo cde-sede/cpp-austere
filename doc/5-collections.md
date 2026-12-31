@@ -3074,6 +3074,334 @@ auto queue_release(T* const element, ca::error& first) noexcept -> void;
 
 Cleans up (when T has cleanup) and destroys element, keeping the first error.
 
+## `digest/`
+
+Cryptographic digests: SHA-256 and HMAC over it.
+
+| Type | What it is | Python |
+|---|---|---|
+| `ca::sha256` | the 32-byte digest of any bytes (FIPS 180-4) | `hashlib.sha256` |
+| `ca::hmac_sha256` | a 32-byte tag of a message under a key (RFC 2104) | `hmac.new(key, msg, hashlib.sha256)` |
+
+Both have the same shape: a static `of` for bytes at hand, or an object that takes them in pieces with `add` and gives the result with `finish`, after which it starts again. Nothing allocates and nothing fails. A digest is a `ca::array<byte, 32>`; `ca::hex_encode` (`encode/`) writes it the usual way.
+
+```c++
+#include "ca/digest.hpp"
+#include "ca/encode.hpp"
+#include "ca/sv.hpp"
+
+auto main(void) -> int {
+	const auto digest = ca::sha256::of(ca::sv::str{"abc"});
+	auto text = ca::hex_encode(digest);
+	if (!text || text->view() != "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad")
+		return 1;
+
+	ca::sha256 hash;
+	hash.add(ca::sv::str{"a"}).add(ca::sv::str{"bc"});
+	if (hash.finish() != digest)
+		return 2;
+
+	const ca::sv::str key{"a secret shared by both ends"};
+	const ca::sv::str message{"amount=100&to=alice"};
+	const auto tag = ca::hmac_sha256::of(key, message);
+	if (!ca::hmac_sha256::verify(key, message, tag))
+		return 3;
+	if (ca::hmac_sha256::verify(key, ca::sv::str{"amount=900&to=alice"}, tag))
+		return 4;
+	return text->cleanup() ? 0 : 5;
+}
+```
+
+**Which one.** `sha256` names content: anyone can compute it, so it proves that bytes are the ones expected only when the digest itself came from somewhere trusted (a checksum beside a download, a content address). `hmac_sha256` proves who made the message: only a holder of the key can make the tag. `sha256(key + message)` is not a substitute; it can be extended by someone who has never seen the key, which is what HMAC is there to prevent.
+
+**Checking a tag.** With `hmac_sha256::verify`, never with `==` on two tags: `==` stops at the first byte that differs, and the time it takes tells an attacker how many bytes are right. `verify` reads all 32 bytes whatever they are.
+
+**What they are not for.** Passwords: both are made to be fast, and a stored password wants a function made to be slow. Hash tables: `ca::hash_bytes` (layer 1) is twenty times faster and all a table needs. Detecting accidental damage: `ca::crc32`.
+
+SHA-256 here is written in portable C++, without the SHA instructions of recent processors: a few hundred megabytes a second. Its time depends on the length of the data only, not on its contents.
+
+## `digest/hmac_sha256.hpp`
+
+### class `hmac_sha256`
+
+```c++
+class hmac_sha256 final;
+```
+
+HMAC (RFC 2104) with SHA-256: a 32-byte tag of a message that only the holders of the key can make or check: Python's hmac with hashlib.sha256. It tells that a message comes from someone who has the key and was not changed since: signed cookies, webhook signatures, API requests. `ca::hmac_sha256::of(key, message)` makes a tag and `verify(key, message, tag)` checks one; an object, made with the key, takes a message in pieces. The key is any bytes, 32 random ones at best; longer than 64 it is hashed first. No memory, no failure. Always check with verify, never by comparing tags with ==: verify takes the same time wherever the tags differ, so that the time tells nothing of the right one.
+
+### alias `hmac_sha256::digest_type`
+
+```c++
+using digest_type = ca::sha256::digest_type;
+```
+
+A tag: 32 bytes.
+
+### function `hmac_sha256::hmac_sha256`
+
+```c++
+explicit hmac_sha256(ca::span<const ca::byte> key) noexcept;
+```
+
+Ready for a message under key.
+
+### function `hmac_sha256::add`
+
+```c++
+auto add(ca::span<const ca::byte> data) noexcept -> self&;
+```
+
+data, after what was added before.
+
+### function `hmac_sha256::finish`
+
+```c++
+[[nodiscard]] auto finish(void) noexcept -> digest_type;
+```
+
+The tag of everything added; the object is then as made, with the same key.
+
+### function `hmac_sha256::of`
+
+```c++
+[[nodiscard]] static auto of(ca::span<const ca::byte> key, ca::span<const ca::byte> message) noexcept -> digest_type;
+```
+
+The tag of message under key.
+
+### function `hmac_sha256::verify`
+
+```c++
+[[nodiscard]] static auto verify(ca::span<const ca::byte> key, ca::span<const ca::byte> message, ca::span<const ca::byte> tag) noexcept -> bool;
+```
+
+True when tag is the tag of message under key, all 32 bytes of it, in a time that does not depend on where it differs.
+
+## `digest/sha256.hpp`
+
+### class `sha256`
+
+```c++
+class sha256 final;
+```
+
+SHA-256 (FIPS 180-4): the 32-byte digest of any bytes, which no one can choose or find two inputs for: Python's hashlib.sha256. `ca::sha256::of(data)` for bytes at hand; an object for bytes that come in pieces, add as often as needed, then finish. 104 bytes, copied as bytes, so that a copy gives the digest of what was added so far while the original goes on. No memory, no failure; the time depends on the size of the data alone. Not for passwords, which want a slow function, nor alone as a keyed check: see ca::hmac_sha256.
+
+### alias `sha256::digest_type`
+
+```c++
+using digest_type = ca::array<ca::byte, 32U>;
+```
+
+A digest: 32 bytes.
+
+### variable `sha256::SIZE`
+
+```c++
+static constexpr ca::usz SIZE = 32U;
+```
+
+Bytes of a digest.
+
+### variable `sha256::BLOCK`
+
+```c++
+static constexpr ca::usz BLOCK = 64U;
+```
+
+Bytes hashed at a time: the block HMAC is defined on.
+
+### function `sha256::sha256`
+
+```c++
+sha256(void) noexcept;
+```
+
+Nothing hashed yet.
+
+### function `sha256::add`
+
+```c++
+auto add(ca::span<const ca::byte> data) noexcept -> self&;
+```
+
+data, after what was added before.
+
+### function `sha256::finish`
+
+```c++
+[[nodiscard]] auto finish(void) noexcept -> digest_type;
+```
+
+The digest of everything added; the object is then as new.
+
+### function `sha256::of`
+
+```c++
+[[nodiscard]] static auto of(ca::span<const ca::byte> data) noexcept -> digest_type;
+```
+
+The digest of data.
+
+## `encode/`
+
+Bytes as text and back: base64 and hexadecimal (RFC 4648).
+
+| Function | What it gives | Python |
+|---|---|---|
+| `ca::base64_encode(bytes, alphabet)` | a `str`: four characters for three bytes | `base64.b64encode`, `urlsafe_b64encode` |
+| `ca::base64_decode(text, alphabet)` | a `dynamic_array<byte>` | `base64.b64decode(text, validate=True)` |
+| `ca::hex_encode(bytes)` | a `str`: two digits a byte, lowercase | `bytes.hex` |
+| `ca::hex_decode(text)` | a `dynamic_array<byte>`, from digits of either case | `bytes.fromhex` |
+| `ca::base64_alphabet` | `standard`: `+` `/`, padded with `=`; `url`: `-` `_`, no padding | |
+
+Each returns a `result`, takes an allocator first when the memory is not to come from `ca::heap`, and takes bytes as a `span<const byte>`, which text and arrays convert to.
+
+```c++
+#include "ca/encode.hpp"
+#include "ca/sv.hpp"
+
+auto main(void) -> int {
+	auto text = ca::base64_encode(ca::sv::str{"any carnal pleas"});
+	if (!text || text->view() != "YW55IGNhcm5hbCBwbGVhcw==")
+		return 1;
+	auto token = ca::base64_encode(ca::sv::str{"any carnal pleas"}, ca::base64_alphabet::url);
+	if (!token || token->view() != "YW55IGNhcm5hbCBwbGVhcw")
+		return 2;
+	auto bytes = ca::base64_decode(text->view());
+	if (!bytes || bytes->size() != 16U || (*bytes)[0] != 'a')
+		return 3;
+
+	auto digits = ca::hex_encode(*bytes);
+	if (!digits || !digits->starts_with("616e7920"))
+		return 4;
+	auto same = ca::hex_decode("616E7920");
+	if (!same || same->size() != 4U || (*same)[3] != ' ')
+		return 5;
+
+	const auto spaced = ca::base64_decode("YW55 IGNh");
+	const auto odd = ca::hex_decode("abc");
+	if (spaced || odd)
+		return 6;
+	return text->cleanup() && token->cleanup() && bytes->cleanup() && digits->cleanup() && same->cleanup() ? 0 : 7;
+}
+```
+
+Decoding is strict: a text is accepted only if encoding its bytes gives it back, up to two things, the padding of base64, which may be there or not in either alphabet (but not half there), and the case of hexadecimal digits. No spaces, no line breaks, no characters of the other alphabet, no bits set past the last byte (`Zh==` is refused where `Zg==` is `f`). Tokens and signatures compared as text can then not be altered without the bytes changing. Everything else fails with `errc::invalid_argument`, the trace saying which rule broke. Text wrapped in lines, as in MIME or PEM, has its line breaks removed first.
+
+## `encode/base64_alphabet.hpp`
+
+### enum `base64_alphabet`
+
+```c++
+enum class base64_alphabet : ca::u8;
+```
+
+Which base64 of RFC 4648: standard, with + and / and padded with = to a multiple of four (section 4: MIME, PEM, HTTP basic authorization); or url, with - and _ and no padding (section 5: URLs, file names, JWT).
+
+## `encode/base64_decode.hpp`
+
+### function `base64_decode`
+
+```c++
+template <ca::is_allocator A>
+[[nodiscard]] auto base64_decode(const A& allocator, const ca::sv::str text, const ca::base64_alphabet alphabet = ca::base64_alphabet::standard) noexcept -> ca::result<ca::dynamic_array<ca::byte, A>>;
+```
+
+The bytes text stands for in base64, in a new array: Python's base64.b64decode with validate=True. Strict, so that one text stands for one sequence of bytes: only the characters of the alphabet, no spaces or line breaks, no bits set past the last byte; the padding may be there or not, in either alphabet, but not half of it. Anything else is errc::invalid_argument, the trace saying what. In memory from ca::heap, or from the allocator given first.
+
+## `encode/base64_encode.hpp`
+
+### function `base64_encode`
+
+```c++
+template <ca::is_allocator A>
+[[nodiscard]] auto base64_encode(const A& allocator, const ca::span<const ca::byte> data, const ca::base64_alphabet alphabet = ca::base64_alphabet::standard) noexcept -> ca::result<ca::basic_str<char, A>>;
+```
+
+data in base64 (RFC 4648), four characters for three bytes, as a new string: Python's base64.b64encode, or urlsafe_b64encode without its padding for base64_alphabet::url. No line breaks. In memory from ca::heap, or from the allocator given first; fails only as it does.
+
+## `encode/hex_decode.hpp`
+
+### function `hex_decode`
+
+```c++
+template <ca::is_allocator A>
+[[nodiscard]] auto hex_decode(const A& allocator, const ca::sv::str text) noexcept -> ca::result<ca::dynamic_array<ca::byte, A>>;
+```
+
+The bytes text stands for in hexadecimal, in a new array: Python's bytes.fromhex, without its spaces. Digits of either case, two a byte; an odd count or any other character is errc::invalid_argument. In memory from ca::heap, or from the allocator given first.
+
+## `encode/hex_encode.hpp`
+
+### function `hex_encode`
+
+```c++
+template <ca::is_allocator A>
+[[nodiscard]] auto hex_encode(const A& allocator, const ca::span<const ca::byte> data) noexcept -> ca::result<ca::basic_str<char, A>>;
+```
+
+data in hexadecimal, two digits a byte, 0-9 and a-f, as a new string: Python's bytes.hex. In memory from ca::heap, or from the allocator given first; fails only as it does.
+
+## `encode/impl/`
+
+`base64_into` and `hex_into`, with `base64_from` and `hex_from`: the conversions themselves, compiled once, between a span and a block whose size the caller has made right (`base64_size`, `base64_room`). The functions of `encode/` add the allocation.
+
+Decoding goes through a table of 256 entries per alphabet, made at compile time, giving 64 for a character that is no digit; the values of a whole text are or-ed together and looked at once at the end, so the loop has no branch on the data.
+
+## `encode/impl/base64_into.hpp`
+
+### function `impl::base64_size`
+
+```c++
+[[nodiscard]] constexpr auto base64_size(const ca::usz size, const ca::base64_alphabet alphabet) noexcept -> ca::usz;
+```
+
+How many characters size bytes make in alphabet.
+
+### function `impl::base64_room`
+
+```c++
+[[nodiscard]] constexpr auto base64_room(const ca::usz size) noexcept -> ca::usz;
+```
+
+The most bytes size characters can stand for.
+
+### function `impl::base64_into`
+
+```c++
+auto base64_into(ca::span<const ca::byte> data, ca::base64_alphabet alphabet, char* out) noexcept -> void;
+```
+
+Writes data in base64 at out, which has room for base64_size characters.
+
+### function `impl::base64_from`
+
+```c++
+[[nodiscard]] auto base64_from(ca::sv::str text, ca::base64_alphabet alphabet, ca::byte* out) noexcept -> ca::result<ca::usz>;
+```
+
+Decodes text at out, which has base64_room bytes; returns how many it made. errc::invalid_argument, the trace saying why, for text that base64_into never writes, apart from the padding, which may be there or not in either alphabet.
+
+## `encode/impl/hex_into.hpp`
+
+### function `impl::hex_into`
+
+```c++
+auto hex_into(ca::span<const ca::byte> data, char* out) noexcept -> void;
+```
+
+Writes each byte of data as two digits, 0-9 and a-f, at out, which has room for twice as many characters.
+
+### function `impl::hex_from`
+
+```c++
+[[nodiscard]] auto hex_from(ca::sv::str text, ca::byte* out) noexcept -> ca::result<ca::usz>;
+```
+
+Decodes pairs of digits, of either case, at out, which has half as many bytes; returns how many it made. errc::invalid_argument for an odd count or another character.
+
 ## `format/`
 
 Formatting, Python's `{}` syntax and C's `%` syntax, both parsed and checked when the program compiles: a placeholder that does not fit its argument, a missing argument or an extra one is a compile error naming the problem. There are no varargs and no runtime parsing.

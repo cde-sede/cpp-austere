@@ -78,10 +78,10 @@ c++ -std=c++2c -nostdinc++ -fno-exceptions -fno-rtti -I src/lib prog.cpp -nostdl
 | [2-vocabulary](2-vocabulary.md) | 78 | 24/24 |
 | [3-system](3-system.md) | 319 | 7/7 |
 | [4-lifecycle](4-lifecycle.md) | 50 | 72/72 |
-| [5-collections](5-collections.md) | 211 | 51/51 |
+| [5-collections](5-collections.md) | 220 | 57/57 |
 | [6-resources](6-resources.md) | 89 | 11/11 |
 | [7-services](7-services.md) | 32 | 0/0 |
-| [ca](ca.md) | 252 | 0/0 |
+| [ca](ca.md) | 261 | 0/0 |
 
 ## [1-primitives](1-primitives.md)
 
@@ -978,6 +978,15 @@ Layer 5: the owning data structures, and formatting, which only needs them and t
 - [`concurrent/spsc_queue.hpp`](5-collections.md#concurrentspscqueuehpp) - Performance of ca::spsc_queue<T, A>.
 - [`concurrent/impl/mpmc_core.hpp`](5-collections.md#concurrentimplmpmccorehpp)
 - [`concurrent/impl/queue_parts.hpp`](5-collections.md#concurrentimplqueuepartshpp)
+- [`digest/hmac_sha256.hpp`](5-collections.md#digesthmacsha256hpp) - HMAC (RFC 2104) with SHA-256: a 32-byte tag of a message that only the holders of the key can mak...
+- [`digest/sha256.hpp`](5-collections.md#digestsha256hpp) - SHA-256 (FIPS 180-4): the 32-byte digest of any bytes, which no one can choose or find two inputs...
+- [`encode/base64_alphabet.hpp`](5-collections.md#encodebase64alphabethpp) - Which base64 of RFC 4648: standard, with + and / and padded with = to a multiple of four (section...
+- [`encode/base64_decode.hpp`](5-collections.md#encodebase64decodehpp) - The bytes text stands for in base64, in a new array: Python's base64.b64decode with validate=True.
+- [`encode/base64_encode.hpp`](5-collections.md#encodebase64encodehpp) - data in base64 (RFC 4648), four characters for three bytes, as a new string: Python's base64.b64e...
+- [`encode/hex_decode.hpp`](5-collections.md#encodehexdecodehpp) - The bytes text stands for in hexadecimal, in a new array: Python's bytes.fromhex, without its spa...
+- [`encode/hex_encode.hpp`](5-collections.md#encodehexencodehpp) - data in hexadecimal, two digits a byte, 0-9 and a-f, as a new string: Python's bytes.hex.
+- [`encode/impl/base64_into.hpp`](5-collections.md#encodeimplbase64intohpp)
+- [`encode/impl/hex_into.hpp`](5-collections.md#encodeimplhexintohpp)
 - [`format/format.hpp`](5-collections.md#formatformathpp) - Formats args into a new string, `{}` syntax checked at compile time (see format_string): `auto s...
 - [`format/format_append.hpp`](5-collections.md#formatformatappendhpp) - Formats args at the end of string (ca::str, any basic_str<char, A>, inline_str\<N>), `{}` syntax c...
 - [`format/format_string.hpp`](5-collections.md#formatformatstringhpp) - A print format for arguments Args, parsed and checked when it compiles: a mismatch is a compile e...
@@ -1286,6 +1295,9 @@ The include facade: what programs include.
 - [`ask.hpp`](ca.md#askhpp) - `#include "ca/ask.hpp"`: 2-vocabulary/ask.hpp.
 - [`async.hpp`](ca.md#asynchpp) - `#include "ca/async.hpp"`: 6-resources/io/async.hpp.
 - [`atomic.hpp`](ca.md#atomichpp) - `#include "ca/atomic.hpp"`: 1-primitives/atomic/.
+- [`base64_alphabet.hpp`](ca.md#base64alphabethpp) - `#include "ca/base64_alphabet.hpp"`: 5-collections/encode/base64_alphabet.hpp.
+- [`base64_decode.hpp`](ca.md#base64decodehpp) - `#include "ca/base64_decode.hpp"`: 5-collections/encode/base64_decode.hpp.
+- [`base64_encode.hpp`](ca.md#base64encodehpp) - `#include "ca/base64_encode.hpp"`: 5-collections/encode/base64_encode.hpp.
 - [`basic_command.hpp`](ca.md#basiccommandhpp) - `#include "ca/basic_command.hpp"`: 6-resources/process/basic_command.hpp.
 - [`basic_output.hpp`](ca.md#basicoutputhpp) - `#include "ca/basic_output.hpp"`: 6-resources/process/basic_output.hpp.
 - [`basic_regex.hpp`](ca.md#basicregexhpp) - `#include "ca/basic_regex.hpp"`: 5-collections/regex/basic_regex.hpp.
@@ -1325,11 +1337,13 @@ The include facade: what programs include.
 - [`deflate.hpp`](ca.md#deflatehpp) - `#include "ca/deflate.hpp"`: 5-collections/compress/deflate.hpp.
 - [`deque.hpp`](ca.md#dequehpp) - `#include "ca/deque.hpp"`: 5-collections/array/deque.hpp.
 - [`descriptor.hpp`](ca.md#descriptorhpp) - `#include "ca/descriptor.hpp"`: 6-resources/fs/descriptor.hpp.
+- [`digest.hpp`](ca.md#digesthpp) - `#include "ca/digest.hpp"`: 5-collections/digest/.
 - [`direction.hpp`](ca.md#directionhpp) - `#include "ca/direction.hpp"`: 5-collections/matrix/direction.hpp.
 - [`dl.hpp`](ca.md#dlhpp) - `#include "ca/dl.hpp"`: 6-resources/dl/.
 - [`dynamic_array.hpp`](ca.md#dynamicarrayhpp) - `#include "ca/dynamic_array.hpp"`: 5-collections/array/dynamic_array.hpp.
 - [`dynamic_bit_array.hpp`](ca.md#dynamicbitarrayhpp) - `#include "ca/dynamic_bit_array.hpp"`: 5-collections/array/dynamic_bit_array.hpp.
 - [`elf.hpp`](ca.md#elfhpp) - `#include "ca/elf.hpp"`: 3-system/elf/.
+- [`encode.hpp`](ca.md#encodehpp) - `#include "ca/encode.hpp"`: 5-collections/encode/.
 - [`engine_limits.hpp`](ca.md#enginelimitshpp) - `#include "ca/engine_limits.hpp"`: 5-collections/http/engine_limits.hpp.
 - [`environment.hpp`](ca.md#environmenthpp) - `#include "ca/environment.hpp"`: 3-system/environment/.
 - [`err.hpp`](ca.md#errhpp) - `#include "ca/err.hpp"`: 6-resources/io/err.hpp.
@@ -1369,6 +1383,9 @@ The include facade: what programs include.
 - [`handler.hpp`](ca.md#handlerhpp) - `#include "ca/handler.hpp"`: 4-lifecycle/handler.hpp.
 - [`hash.hpp`](ca.md#hashhpp) - `#include "ca/hash.hpp"`: 1-primitives/hash/, 5-collections/map/hash.hpp.
 - [`hashmap.hpp`](ca.md#hashmaphpp) - `#include "ca/hashmap.hpp"`: 5-collections/map/hashmap.hpp.
+- [`hex_decode.hpp`](ca.md#hexdecodehpp) - `#include "ca/hex_decode.hpp"`: 5-collections/encode/hex_decode.hpp.
+- [`hex_encode.hpp`](ca.md#hexencodehpp) - `#include "ca/hex_encode.hpp"`: 5-collections/encode/hex_encode.hpp.
+- [`hmac_sha256.hpp`](ca.md#hmacsha256hpp) - `#include "ca/hmac_sha256.hpp"`: 5-collections/digest/hmac_sha256.hpp.
 - [`host_symbol.hpp`](ca.md#hostsymbolhpp) - `#include "ca/host_symbol.hpp"`: 6-resources/dl/host_symbol.hpp.
 - [`http.hpp`](ca.md#httphpp) - `#include "ca/http.hpp"`: 5-collections/http/, 7-services/http/.
 - [`identity.hpp`](ca.md#identityhpp) - `#include "ca/identity.hpp"`: 5-collections/tls/identity.hpp.
@@ -1476,6 +1493,7 @@ The include facade: what programs include.
 - [`server_engine.hpp`](ca.md#serverenginehpp) - `#include "ca/server_engine.hpp"`: 5-collections/tls/server_engine.hpp.
 - [`server_options.hpp`](ca.md#serveroptionshpp) - `#include "ca/server_options.hpp"`: 7-services/http/server_options.hpp.
 - [`set.hpp`](ca.md#sethpp) - `#include "ca/set.hpp"`: 5-collections/map/set.hpp.
+- [`sha256.hpp`](ca.md#sha256hpp) - `#include "ca/sha256.hpp"`: 5-collections/digest/sha256.hpp.
 - [`signal_watcher.hpp`](ca.md#signalwatcherhpp) - `#include "ca/signal_watcher.hpp"`: 6-resources/io/signal_watcher.hpp.
 - [`signature_scheme.hpp`](ca.md#signatureschemehpp) - `#include "ca/signature_scheme.hpp"`: 5-collections/tls/signature_scheme.hpp.
 - [`simd.hpp`](ca.md#simdhpp) - `#include "ca/simd.hpp"`: 1-primitives/simd/.
