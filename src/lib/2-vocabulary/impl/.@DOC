@@ -12,6 +12,12 @@ Internals of the vocabulary types.
   temporary only when the elements are const or the temporary is itself a view (it declares
   `static constexpr bool BORROWED = true`); `is_const_text` names arrays of const code units,
   which spans and slices refuse because a literal's NUL would come along.
+- `intro_sort.hpp`, with `quick_partition.hpp`, `insertion_sort.hpp` and `heap_sort.hpp`: the
+  sort of the slice methods, on pointers. `place_pivot` chooses a median, `quick_partition`
+  splits around it, and `quick_partition_equal` takes over when the pivot equals the one before
+  the range, which only happens in a run of equal elements. `heap_sort.hpp` also has the heap
+  moves (`sift_up`, `sift_down`, `make_heap`) priority queues are made of.
+- `select_nth.hpp`: quickselect on the same partitions, behind `select`.
 
 A type of your own that refers to memory it does not own opts into the borrowed rule the same
 way the views do:

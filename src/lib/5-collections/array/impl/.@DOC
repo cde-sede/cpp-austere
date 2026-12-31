@@ -8,3 +8,8 @@ last word are kept zero so that every word-wise answer is right without masking.
 of a copy of the current word at each step: `for (ca::usz i : bits.ones())` costs one
 `countr_zero` per set bit, not one test per bit. `bit_words_for(n)` is the number of words holding
 n bits.
+
+`merge_sort.hpp`: the merge sort behind `ca::stable_sort`, on pointers. Runs of 16 elements are
+sorted by insertion, then merged in pairs; `merge_runs` relocates the shorter of two runs to the
+scratch block and merges back into the hole it left, so half the range is all the room it needs,
+and two runs already in order cost one comparison.

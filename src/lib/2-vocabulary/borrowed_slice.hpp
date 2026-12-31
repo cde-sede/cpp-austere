@@ -14,6 +14,8 @@
 #include "1-primitives/utility/initializer_list.hpp"
 #include "1-primitives/utility/swap.hpp"
 #include "2-vocabulary/impl/access.hpp"
+#include "2-vocabulary/impl/intro_sort.hpp"
+#include "2-vocabulary/impl/select_nth.hpp"
 #include "2-vocabulary/impl/view_rules.hpp"
 #include "2-vocabulary/is_contiguous.hpp"
 #include "2-vocabulary/nullopt.hpp"
@@ -263,7 +265,156 @@ namespace ca {
 				}
 
 
+				// -- ordering -----------------------------------------------
+
+				/* @DOC No element is less than the one before it, by < or by less(a, b). */
+				[[nodiscard]] constexpr auto is_sorted(void) const noexcept -> bool {
+					return this->is_sorted(self::_less);
+				}
+
+				template <typename F>
+				[[nodiscard]] constexpr auto is_sorted(F&& less) const noexcept -> bool {
+
+					const const_view_type all = this->_view();
+					for (ca::usz i = 1U; i < all.size(); ++i) {
+						if (less(all.data()[i], all.data()[i - 1U]))
+							return false;
+					}
+					return true;
+				}
+
+				/* @DOC Number of leading elements for which test(element) holds, when they all come
+				   first: found by bisection, O(log n) calls. What lower_bound and upper_bound are
+				   made of, for a key of another type than the elements. */
+				template <typename F>
+				[[nodiscard]] constexpr auto partition_point(F&& test) const noexcept -> ca::usz {
+
+					const const_view_type all = this->_view();
+					ca::usz low = 0U;
+					for (ca::usz size = all.size(); size != 0U;) {
+						const ca::usz half = size / 2U;
+						if (test(all.data()[low + half])) {
+							 low += half + 1U;
+							size -= half + 1U;
+						}
+						else
+							size = half;
+					}
+					return low;
+				}
+
+				/* @DOC In a sorted sequence, index of the first element not less than value: where to
+				   insert it before its equals; size() when all are less. */
+				[[nodiscard]] constexpr auto lower_bound(const value_type& value) const noexcept -> ca::usz {
+					return this->partition_point([&value](const value_type& element) noexcept -> bool { return element < value; });
+				}
+
+				/* @DOC In a sorted sequence, index of the first element greater than value: where to
+				   insert it after its equals; size() when none is. */
+				[[nodiscard]] constexpr auto upper_bound(const value_type& value) const noexcept -> ca::usz {
+					return this->partition_point([&value](const value_type& element) noexcept -> bool { return !(value < element); });
+				}
+
+				/* @DOC In a sorted sequence, index of the first element equivalent to value (neither
+				   less than the other), or nothing: O(log n) where find is O(n). */
+				[[nodiscard]] constexpr auto binary_search(const value_type& value) const noexcept -> ca::optional<ca::usz> {
+
+					const const_view_type all = this->_view();
+					const ca::usz at = this->lower_bound(value);
+					if (at == all.size() || value < all.data()[at])
+						return ca::nullopt;
+					return at;
+				}
+
+				/* @DOC Sorts the elements in place, ascending by < or by less(a, b), a strict weak
+				   order: without allocation, in O(n log n) comparisons whatever the input and O(n)
+				   when few values are distinct (ca::impl::intro_sort). Not stable: equivalent
+				   elements may change order; ca::stable_sort keeps it. */
+				constexpr auto sort(void) noexcept -> void requires (!ca::is_const<T>) {
+					this->sort(self::_less);
+				}
+
+				template <typename F>
+				constexpr auto sort(F&& less) noexcept -> void requires (!ca::is_const<T>) {
+
+					const view_type all = this->_mutable_view();
+					ca::impl::intro_sort(all.data(), all.size(), less);
+				}
+
+				/* @DOC Puts at index the element a sort would, nothing greater before it and nothing
+				   less after, the rest in no particular order, and returns it: the median, a
+				   percentile or the k smallest in O(n) on average. Traps when index >= size(). */
+				constexpr auto select(const ca::usz index) noexcept -> T& requires (!ca::is_const<T>) {
+					return this->select(index, self::_less);
+				}
+
+				template <typename F>
+				constexpr auto select(const ca::usz index, F&& less) noexcept -> T& requires (!ca::is_const<T>) {
+
+					const view_type all = this->_mutable_view();
+					if (index >= all.size()) [[unlikely]]
+						ca::impl::index_out_of_bounds();
+					ca::impl::select_nth(all.data(), all.size(), index, less);
+					return all.data()[index];
+				}
+
+
 				// -- modifiers ----------------------------------------------
+
+				/* @DOC Moves the elements for which test(element) holds before the others, in place,
+				   and returns how many they are. Neither group keeps its order. */
+				template <typename F>
+				constexpr auto partition(F&& test) noexcept -> ca::usz requires (!ca::is_const<T>) {
+
+					const view_type all = this->_mutable_view();
+					ca::usz low = 0U;
+					ca::usz high = all.size();
+					while (true) {
+						while (low < high && test(all.data()[low]))
+							++low;
+						while (low < high && !test(all.data()[high - 1U]))
+							--high;
+						if (low >= high)
+							return low;
+						ca::swap(all.data()[low], all.data()[high - 1U]);
+						++low;
+						--high;
+					}
+				}
+
+				/* @DOC Rotates left by count: the element at count becomes the first, those before it
+				   follow the last. count is taken modulo size(). Three reversals. */
+				constexpr auto rotate(const ca::usz count) noexcept -> void requires (!ca::is_const<T>) {
+
+					const view_type all = this->_mutable_view();
+					if (all.empty())
+						return;
+					const ca::usz shift = count % all.size();
+					if (shift == 0U)
+						return;
+					self::_reverse(all.data(), all.data() + shift);
+					self::_reverse(all.data() + shift, all.data() + all.size());
+					self::_reverse(all.data(), all.data() + all.size());
+				}
+
+				/* @DOC Moves the first element of each run of equal ones (==) to the front, in order,
+				   and returns how many they are: the distinct values of a sorted sequence. The
+				   repeats are left after them, in no particular order, for the owner to drop. */
+				constexpr auto dedup(void) noexcept -> ca::usz requires (!ca::is_const<T>) {
+
+					const view_type all = this->_mutable_view();
+					if (all.empty())
+						return 0U;
+					ca::usz kept = 1U;
+					for (ca::usz i = 1U; i < all.size(); ++i) {
+						if (all.data()[i] == all.data()[kept - 1U])
+							continue;
+						if (i != kept)
+							ca::swap(all.data()[kept], all.data()[i]);
+						++kept;
+					}
+					return kept;
+				}
 
 				/* @DOC Assigns value to every element. */
 				constexpr auto fill(const value_type& value) noexcept -> void requires (!ca::is_const<T>) {
@@ -275,10 +426,7 @@ namespace ca {
 				constexpr auto reverse(void) noexcept -> void requires (!ca::is_const<T>) {
 
 					const view_type all = this->_mutable_view();
-					if (all.empty())
-						return;
-					for (T* low = all.data(), * high = all.data() + all.size() - 1U; low < high; ++low, --high)
-						ca::swap(*low, *high);
+					self::_reverse(all.data(), all.data() + all.size());
 				}
 
 
@@ -316,6 +464,18 @@ namespace ca {
 				template <typename U>
 				[[nodiscard]] static constexpr auto _without_suffix(const ca::borrowed_slice<U> all, const ca::usz count) noexcept -> ca::borrowed_slice<U> {
 					return ca::borrowed_slice<U>{all.data(), count < all.size() ? all.size() - count : 0U};
+				}
+
+				static constexpr auto _reverse(T* low, T* high) noexcept -> void {
+					while (high - low > 1) {
+						--high;
+						ca::swap(*low, *high);
+						++low;
+					}
+				}
+
+				[[nodiscard]] static constexpr auto _less(const value_type& left, const value_type& right) noexcept -> bool {
+					return left < right;
 				}
 
 				[[nodiscard]] static constexpr auto _equal(const value_type* const left, const value_type* const right, const ca::usz count) noexcept -> bool {

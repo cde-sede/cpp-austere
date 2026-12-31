@@ -2864,6 +2864,7 @@ One computation shared between the threads of a pool: what to compute is said, n
 | `ca::parallel::for_range(pool, first, last, grain, f)` | `f(begin, end)` for parts of [first, last), grain indices at least |
 | `ca::parallel::reduce(pool, range, identity, fold, combine)` | one value from all the elements: `result<T>` |
 | `ca::parallel::invoke(pool, f, g, ...)` | different functions at once: a `result<ca::tuple<...>>` of what they return |
+| `ca::parallel::sort(pool, range)`, `sort(pool, range, less)` | the elements in ascending order, in place |
 
 ```c++
 #include "ca/integers.hpp"
@@ -2902,6 +2903,37 @@ auto main(void) -> int {
 The calling thread works too, and the call returns when everything is done, so the functions may borrow its variables. They run at the same time: what they write must not overlap.
 
 The pool is always an argument, there is none by default. `ca::threads::inlined` in its place runs everything in the calling thread.
+
+### Sorting
+
+`ca::parallel::sort` is the `sort` method of the sequences with the two sides of each partition sorted at once: in place, not stable, nothing allocated. The first partition is the work of one thread, so it is a few times faster than one thread, not as many times as there are threads.
+
+```c++
+#include "ca/integers.hpp"
+#include "ca/parallel.hpp"
+#include "ca/thread_pool.hpp"
+
+auto main(void) -> int {
+	auto pool = ca::thread_pool<>::make(3U);
+	if (!pool)
+		return 1;
+	static ca::u32 values[200000];
+	ca::u32 state = 1U;
+	for (ca::u32& value : values) {
+		state = state * 1664525U + 1013904223U;
+		value = state >> 8U;
+	}
+	if (!ca::parallel::sort(*pool, values))
+		return 2;
+	for (ca::usz i = 1U; i < 200000U; ++i) {
+		if (values[i] < values[i - 1U])
+			return 3;
+	}
+	if (!ca::parallel::sort(*pool, values, [](const ca::u32 a, const ca::u32 b) noexcept { return a > b; }) || values[0] < values[199999])
+		return 4;
+	return pool->cleanup() ? 0 : 5;
+}
+```
 
 ### Failures
 
@@ -2985,6 +3017,35 @@ requires ca::impl::has_elements<ca::remove_reference<R>>
 ```
 
 The elements of range made one T, the type of identity: each part of range is folded, total = fold(total, element) from a copy of identity, on the threads of place and the calling one; then combine(total, total) joins the parts, in range's order, in the calling thread. For the result not to depend on where range is cut, combine is associative, not necessarily commutative, identity changes nothing, and combining folds is folding: true of integer sums, nearly of float ones, whose last digits change with the number of threads. fold is called by several threads at once. Both return T or result\<T>; failures and traps as in for_range, partial totals cleaned up then when cleanable. identity itself for an empty range. Allocates one block, from place's allocator, for the partial totals.
+
+## `parallel/sort.hpp`
+
+### variable `impl::PARALLEL_SORT_GRAIN`
+
+```c++
+inline constexpr ca::usz PARALLEL_SORT_GRAIN = 2048U;
+```
+
+Ranges up to this many elements are sorted by the thread that reaches them.
+
+### function `impl::parallel_sort_range`
+
+```c++
+template <typename T, typename F>
+[[nodiscard]] auto parallel_sort_range(ca::impl::pool_core* const pool, T* first, T* const last, F& less, const ca::usz grain, ca::usz budget, const bool leftmost) noexcept -> ca::result<void>;
+```
+
+intro_sort_range whose two sides of a partition are sorted at once, by the threads of pool, while they are longer than grain and budget partitions deep at most. Each side reads the pivot before it, which nothing writes any more.
+
+### function `sort`
+
+```c++
+template <ca::parallel::is_place P, typename R, typename F>
+requires ca::impl::has_elements<ca::remove_reference<R>> && (!ca::is_const<ca::remove_reference<ca::impl::element_reference<ca::remove_reference<R>>>>)
+[[nodiscard]] auto sort(P& place, R&& range, F&& less) noexcept -> ca::result<void>;
+```
+
+Sorts the elements of range in place, ascending by < or by less(a, b), a strict weak order, on the threads of place and the calling one: the sort method of the sequences (not stable, no allocation), the two sides of each partition sorted at once while they are longer than a few thousand elements. less is called by several threads at once. The first partition is one thread's, so the gain levels off at a few times its speed; short ranges stay in the calling thread. A trap in less fails the call as in for_range, the elements all there, in an order between the two. errc::invalid_argument when place is not live.
 
 ## `parallel/impl/`
 

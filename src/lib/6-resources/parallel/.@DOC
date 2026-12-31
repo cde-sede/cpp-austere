@@ -6,6 +6,7 @@ One computation shared between the threads of a pool: what to compute is said, n
 | `ca::parallel::for_range(pool, first, last, grain, f)` | `f(begin, end)` for parts of [first, last), grain indices at least |
 | `ca::parallel::reduce(pool, range, identity, fold, combine)` | one value from all the elements: `result<T>` |
 | `ca::parallel::invoke(pool, f, g, ...)` | different functions at once: a `result<ca::tuple<...>>` of what they return |
+| `ca::parallel::sort(pool, range)`, `sort(pool, range, less)` | the elements in ascending order, in place |
 
 ```c++
 #include "ca/integers.hpp"
@@ -46,6 +47,39 @@ borrow its variables. They run at the same time: what they write must not overla
 
 The pool is always an argument, there is none by default. `ca::threads::inlined` in its place runs
 everything in the calling thread.
+
+### Sorting
+
+`ca::parallel::sort` is the `sort` method of the sequences with the two sides of each partition
+sorted at once: in place, not stable, nothing allocated. The first partition is the work of one
+thread, so it is a few times faster than one thread, not as many times as there are threads.
+
+```c++
+#include "ca/integers.hpp"
+#include "ca/parallel.hpp"
+#include "ca/thread_pool.hpp"
+
+auto main(void) -> int {
+	auto pool = ca::thread_pool<>::make(3U);
+	if (!pool)
+		return 1;
+	static ca::u32 values[200000];
+	ca::u32 state = 1U;
+	for (ca::u32& value : values) {
+		state = state * 1664525U + 1013904223U;
+		value = state >> 8U;
+	}
+	if (!ca::parallel::sort(*pool, values))
+		return 2;
+	for (ca::usz i = 1U; i < 200000U; ++i) {
+		if (values[i] < values[i - 1U])
+			return 3;
+	}
+	if (!ca::parallel::sort(*pool, values, [](const ca::u32 a, const ca::u32 b) noexcept { return a > b; }) || values[0] < values[199999])
+		return 4;
+	return pool->cleanup() ? 0 : 5;
+}
+```
 
 ### Failures
 

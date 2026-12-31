@@ -216,6 +216,33 @@ auto main(void) -> int {
 
 `ca::collect(range)` gathers any range into a new `dynamic_array`, Python's `list(range)`: the pieces of a split, the keys of a map.
 
+### Stable sort
+
+The `sort` method of the sequences allocates nothing and does not keep equivalent elements in order. `ca::stable_sort(range)` does keep them, which is what sorting by one key and then by another relies on. It is a merge sort and borrows room for half the elements, from `ca::heap` or from the allocator given first, so it returns a `result<void>`; when the room cannot be had the range is left as it was.
+
+```c++
+#include "ca/array.hpp"
+#include "ca/stable_sort.hpp"
+
+struct player final {
+	const char* name;
+	int team;
+	int score;
+};
+
+auto main(void) -> int {
+	ca::array players{player{"ada", 2, 40}, player{"bob", 1, 70}, player{"cy", 2, 90}, player{"dee", 1, 70}, player{"eve", 2, 40},
+		player{"fay", 1, 10}};
+	if (!ca::stable_sort(players, [](const player& a, const player& b) noexcept { return a.score > b.score; }))
+		return 1;
+	if (!ca::stable_sort(players, [](const player& a, const player& b) noexcept { return a.team < b.team; }))
+		return 2;
+	if (players[0].name[0] != 'b' || players[1].name[0] != 'd' || players[2].name[0] != 'f')
+		return 3;
+	return players[3].name[0] == 'c' && players[4].name[0] == 'a' && players[5].name[0] == 'e' ? 0 : 4;
+}
+```
+
 ## `array/array.hpp`
 
 Performance of ca::array<T, N>.
@@ -1770,11 +1797,45 @@ requires (ca::is_clonable<T> || ca::is_copy_constructible<T>) && ca::is_move_con
 
 clone, with memory from allocator.
 
+## `array/stable_sort.hpp`
+
+### concept `impl::is_sortable`
+
+```c++
+template <typename R>
+concept is_sortable = ca::impl::has_slice_view<ca::remove_reference<R>> && requires (R& range) {
+    requires !ca::is_const<typename decltype(range.view())::element_type>;
+};
+```
+
+R has the slice methods and hands out elements to reorder: a borrowed_slice of non-const elements, or a mutable array, dynamic_array, slice, ...
+
+### alias `impl::sorted_element`
+
+```c++
+template <typename R>
+using sorted_element = typename decltype(ca::declval<R&>().view())::element_type;
+```
+
+Element type of a sortable range.
+
+### function `stable_sort`
+
+```c++
+template <ca::is_allocator A, typename R, typename F>
+requires ca::impl::is_sortable<R>
+[[nodiscard]] auto stable_sort(const A& allocator, R&& range, F&& less) noexcept -> ca::result<void>;
+```
+
+Sorts the elements of range in place, ascending by < or by less(a, b), a strict weak order, keeping equivalent elements in the order they had: what sorting by one key after another needs, and what the sort method of the sequences does not promise. Merge sort, O(n log n) comparisons, nearly none on sorted input; elements are relocated, never copied. Allocates room for half the elements, from ca::heap or the allocator given first, and gives it back before returning: its failure is the only one, and leaves the range untouched. 16 elements or fewer allocate nothing.
+
 ## `array/impl/`
 
 `bit_methods.hpp`: the bit operations written once for `bit_array<N>` and `dynamic_bit_array<A>`, as a CRTP base over a type exposing its words. Everything works a 64-bit word at a time: `count` is one popcount per word, `find_first` and `find_next` skip zero words and finish with `countr_zero`, `all` and `none` compare whole words, and the bits past the size in the last word are kept zero so that every word-wise answer is right without masking.
 
 `set_bit_iterator` walks the indices of the set bits in increasing order, clearing the lowest bit of a copy of the current word at each step: `for (ca::usz i : bits.ones())` costs one `countr_zero` per set bit, not one test per bit. `bit_words_for(n)` is the number of words holding n bits.
+
+`merge_sort.hpp`: the merge sort behind `ca::stable_sort`, on pointers. Runs of 16 elements are sorted by insertion, then merged in pairs; `merge_runs` relocates the shorter of two runs to the scratch block and merges back into the hole it left, so half the range is all the room it needs, and two runs already in order cost one comparison.
 
 ## `array/impl/bit_methods.hpp`
 
@@ -1971,6 +2032,34 @@ Index of the first clear bit at or after from, or nothing.
 ```
 
 The indices of the set bits, in increasing order.
+
+## `array/impl/merge_sort.hpp`
+
+### variable `impl::MERGE_RUN`
+
+```c++
+inline constexpr ca::usz MERGE_RUN = 16U;
+```
+
+Runs of this many elements are sorted by insertion before the merges; a range no longer needs no scratch.
+
+### function `impl::merge_runs`
+
+```c++
+template <typename T, typename F>
+auto merge_runs(T* first, T* const middle, T* const last, T* const scratch, F& less) noexcept -> void;
+```
+
+Merges the sorted runs [first, middle) and [middle, last) in place, left first among equivalent elements. The shorter run is relocated to scratch, uninitialized room for that many elements, and merged back from the side it left: forwards for the left one, backwards for the right one. Nothing moves when the runs are already in order.
+
+### function `impl::merge_sort`
+
+```c++
+template <typename T, typename F>
+auto merge_sort(T* const data, const ca::usz size, T* const scratch, F& less) noexcept -> void;
+```
+
+Sorts data[0, size) by less, stable, in O(n log n): runs of MERGE_RUN elements sorted by insertion, then merged in pairs, twice as long each pass. scratch is uninitialized room for size / 2 elements.
 
 ## `concurrent/`
 

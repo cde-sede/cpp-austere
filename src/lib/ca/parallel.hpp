@@ -6,5 +6,6 @@
 #include "6-resources/parallel/for_each.hpp"
 #include "6-resources/parallel/invoke.hpp"
 #include "6-resources/parallel/reduce.hpp"
+#include "6-resources/parallel/sort.hpp"
 
 #endif // ca_include_parallel_hpp

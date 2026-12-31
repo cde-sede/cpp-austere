@@ -115,7 +115,7 @@ auto main(void) -> int {
 Three views share one shape, a pointer and a size passed in two registers, and differ by what they are for. APIs take views, never a pointer and a size.
 
 - `ca::span<T>`: memory. Buffers, I/O, mappings. A `span<ca::byte>` also views char, signed char and char8_t memory, so text passes where bytes are expected.
-- `ca::borrowed_slice<T>`: a sequence of elements, with the slice methods: `prefix`, `suffix`, `sub`, `find`, `find_if`, `contains`, `count`, `starts_with`, `compare`, `fill`, `reverse`. `dynamic_array`, `ca::slice` and `ca::array` share the same methods through it.
+- `ca::borrowed_slice<T>`: a sequence of elements, with the slice methods: `prefix`, `suffix`, `sub`, `find`, `find_if`, `contains`, `count`, `starts_with`, `compare`, `fill`, `reverse`, and the ordering ones below. `dynamic_array`, `ca::slice` and `ca::array` share the same methods through it.
 - `ca::sv::basic<C>` (`sv::str` for char): text, with Python's read-only str methods.
 
 ```c++
@@ -147,6 +147,65 @@ auto main(void) -> int {
 ```
 
 Constness belongs to the elements: a `span<int>` that is itself const still writes its ints. Cutting functions clamp to the bounds rather than failing; `operator[]` traps out of range in every build, and `get(i)` returns an optional for an index that may be out of range. A view may be built from a temporary only when its elements are const or the temporary is itself a view (`BORROWED`), so a view of a dying container does not compile. Arrays of const code units are refused: a text literal's NUL would come along, and text goes through `ca::sv`.
+
+### Ordering
+
+The slice methods sort and search in place, on any of the sequences, without allocating: they cannot fail. They compare with `<`, or with a function given last where one fits.
+
+| Method | Does | Cost |
+|---|---|---|
+| `sort()`, `sort(less)` | ascending order, equivalent elements in any order | O(n log n) |
+| `is_sorted()`, `is_sorted(less)` | no element less than the one before it | O(n) |
+| `select(i)`, `select(i, less)` | the element a sort would put at i, smaller ones before it | O(n) on average |
+| `binary_search(value)` | index of the first element equivalent to value, in a sorted sequence | O(log n) |
+| `lower_bound(value)`, `upper_bound(value)` | where value goes before, or after, its equals | O(log n) |
+| `partition_point(test)` | how many leading elements pass the test, when they all come first | O(log n) |
+| `partition(test)` | elements passing the test first; returns how many | O(n) |
+| `rotate(count)` | the element at count first, those before it last | O(n) |
+| `dedup()` | the first of each run of equal elements in front; returns how many | O(n) |
+
+```c++
+#include "ca/array.hpp"
+#include "ca/borrowed_slice.hpp"
+#include "ca/integers.hpp"
+
+struct city final {
+	const char* name;
+	int people;
+};
+
+auto main(void) -> int {
+	ca::array values{5, 3, 8, 3, 1, 9, 3};
+	values.sort();
+	if (!values.is_sorted() || values[0] != 1 || values[6] != 9)
+		return 1;
+	if (values.binary_search(8).value_or(99U) != 5U || values.binary_search(4))
+		return 2;
+	if (values.lower_bound(3) != 1U || values.upper_bound(3) != 4U)
+		return 3;
+	const ca::usz distinct = values.dedup();
+	if (distinct != 5U || values[1] != 3 || values[2] != 5)
+		return 4;
+
+	city cities[] = {{"Lyon", 520}, {"Paris", 2100}, {"Nice", 340}, {"Lille", 230}, {"Brest", 140}};
+	ca::borrowed_slice<city> all{cities};
+	all.sort([](const city& a, const city& b) noexcept { return a.people > b.people; });
+	if (cities[0].people != 2100 || cities[4].people != 140)
+		return 5;
+	const ca::usz large = all.partition_point([](const city& c) noexcept { return c.people >= 300; });
+	if (large != 3U)
+		return 6;
+
+	int times[] = {31, 12, 47, 8, 25, 19, 40};
+	ca::borrowed_slice<int> laps{times};
+	if (laps.select(3U) != 25)
+		return 7;
+	laps.rotate(3U);
+	return times[0] == 25 && laps.partition([](const int t) noexcept { return t % 2 == 0; }) == 3U ? 0 : 8;
+}
+```
+
+`sort` is an introsort: quicksort on a median of three, runs of equal elements skipped, insertion sort for short ranges and heapsort when the partitions go wrong, so its worst case stays O(n log n). It is not stable; `ca::stable_sort` (with the arrays) is, and `ca::parallel::sort` shares the work between threads. The order must be a strict weak one (`less(a, a)` false, transitive): with another, the elements are all still there, in no particular order. `dedup` leaves the repeats after the distinct elements instead of destroying them, so an owner drops them itself: `values.resize(values.dedup())`.
 
 ### Option sets
 
@@ -292,6 +351,88 @@ Elements equal to value, or non-overlapping occurrences of other. An empty other
 ```
 
 Lexicographic order by <: negative, 0 or positive.
+
+### function `impl::slice_methods::is_sorted`
+
+```c++
+[[nodiscard]] constexpr auto is_sorted(void) const noexcept -> bool;
+```
+
+No element is less than the one before it, by < or by less(a, b).
+
+### function `impl::slice_methods::partition_point`
+
+```c++
+template <typename F>
+[[nodiscard]] constexpr auto partition_point(F&& test) const noexcept -> ca::usz;
+```
+
+Number of leading elements for which test(element) holds, when they all come first: found by bisection, O(log n) calls. What lower_bound and upper_bound are made of, for a key of another type than the elements.
+
+### function `impl::slice_methods::lower_bound`
+
+```c++
+[[nodiscard]] constexpr auto lower_bound(const value_type& value) const noexcept -> ca::usz;
+```
+
+In a sorted sequence, index of the first element not less than value: where to insert it before its equals; size() when all are less.
+
+### function `impl::slice_methods::upper_bound`
+
+```c++
+[[nodiscard]] constexpr auto upper_bound(const value_type& value) const noexcept -> ca::usz;
+```
+
+In a sorted sequence, index of the first element greater than value: where to insert it after its equals; size() when none is.
+
+### function `impl::slice_methods::binary_search`
+
+```c++
+[[nodiscard]] constexpr auto binary_search(const value_type& value) const noexcept -> ca::optional<ca::usz>;
+```
+
+In a sorted sequence, index of the first element equivalent to value (neither less than the other), or nothing: O(log n) where find is O(n).
+
+### function `impl::slice_methods::sort`
+
+```c++
+constexpr auto sort(void) noexcept -> void requires (!ca::is_const<T>);
+```
+
+Sorts the elements in place, ascending by < or by less(a, b), a strict weak order: without allocation, in O(n log n) comparisons whatever the input and O(n) when few values are distinct (ca::impl::intro_sort). Not stable: equivalent elements may change order; ca::stable_sort keeps it.
+
+### function `impl::slice_methods::select`
+
+```c++
+constexpr auto select(const ca::usz index) noexcept -> T& requires (!ca::is_const<T>);
+```
+
+Puts at index the element a sort would, nothing greater before it and nothing less after, the rest in no particular order, and returns it: the median, a percentile or the k smallest in O(n) on average. Traps when index >= size().
+
+### function `impl::slice_methods::partition`
+
+```c++
+template <typename F>
+constexpr auto partition(F&& test) noexcept -> ca::usz requires (!ca::is_const<T>);
+```
+
+Moves the elements for which test(element) holds before the others, in place, and returns how many they are. Neither group keeps its order.
+
+### function `impl::slice_methods::rotate`
+
+```c++
+constexpr auto rotate(const ca::usz count) noexcept -> void requires (!ca::is_const<T>);
+```
+
+Rotates left by count: the element at count becomes the first, those before it follow the last. count is taken modulo size(). Three reversals.
+
+### function `impl::slice_methods::dedup`
+
+```c++
+constexpr auto dedup(void) noexcept -> ca::usz requires (!ca::is_const<T>);
+```
+
+Moves the first element of each run of equal ones (==) to the front, in order, and returns how many they are: the distinct values of a sorted sequence. The repeats are left after them, in no particular order, for the owner to drop.
 
 ### function `impl::slice_methods::fill`
 
@@ -1252,6 +1393,8 @@ Internals of the vocabulary types.
 - `access.hpp`: what happens when an uncertain container is misused. `value_accessed_while_absent` and `error_raised` are the cold, out-of-line trap paths of `*r` on a failure and of `result::raise`; before trapping, `leave_error` hands the error to the innermost context so it fails with that error (and its trace) instead of a bare reason. A `ca::error`, or anything with an `error()` member, goes as its code and trace number; any other error type is offered whole to the context, moved when it cannot be copied.
 - `unit.hpp`: the empty value type standing for `void` in `result<void, E>`, so one implementation serves both.
 - `view_rules.hpp`: the rules every view constructor shares. `is_viewable` allows a view of a temporary only when the elements are const or the temporary is itself a view (it declares `static constexpr bool BORROWED = true`); `is_const_text` names arrays of const code units, which spans and slices refuse because a literal's NUL would come along.
+- `intro_sort.hpp`, with `quick_partition.hpp`, `insertion_sort.hpp` and `heap_sort.hpp`: the sort of the slice methods, on pointers. `place_pivot` chooses a median, `quick_partition` splits around it, and `quick_partition_equal` takes over when the pivot equals the one before the range, which only happens in a run of equal elements. `heap_sort.hpp` also has the heap moves (`sift_up`, `sift_down`, `make_heap`) priority queues are made of.
+- `select_nth.hpp`: quickselect on the same partitions, behind `select`.
 
 A type of your own that refers to memory it does not own opts into the borrowed rule the same way the views do:
 
@@ -1306,6 +1449,140 @@ template <typename E>
 ```
 
 result::raise on a failure, at where; the error goes with the trap, see offer_error. An owned error (the failure raise(on_error) made) that no context takes is cleaned up first when it has a cleanup(), since the trap abandons it.
+
+## `impl/heap_sort.hpp`
+
+### function `impl::sift_down`
+
+```c++
+template <typename T, typename F>
+constexpr auto sift_down(T* const data, ca::usz root, const ca::usz size, F& less) noexcept -> void;
+```
+
+In a binary max-heap of size elements by less, all in place but data[root], which may be too small: moves it down until neither child is greater.
+
+### function `impl::sift_up`
+
+```c++
+template <typename T, typename F>
+constexpr auto sift_up(T* const data, ca::usz at, F& less) noexcept -> void;
+```
+
+In a binary max-heap by less, all in place but data[at], which may be too great: moves it up until its parent is not less.
+
+### function `impl::make_heap`
+
+```c++
+template <typename T, typename F>
+constexpr auto make_heap(T* const data, const ca::usz size, F& less) noexcept -> void;
+```
+
+Makes data[0, size) a binary max-heap by less, in O(size).
+
+### function `impl::heap_sort`
+
+```c++
+template <typename T, typename F>
+constexpr auto heap_sort(T* const data, const ca::usz size, F& less) noexcept -> void;
+```
+
+Sorts data[0, size) by less in O(n log n) whatever the input, in place, not stable: what intro_sort falls back on when its partitions go wrong.
+
+## `impl/insertion_sort.hpp`
+
+### function `impl::insertion_sort`
+
+```c++
+template <typename T, typename F>
+constexpr auto insertion_sort(T* const first, T* const last, F& less) noexcept -> void;
+```
+
+Sorts [first, last) by less, stable, each element moved down to its place: O(n^2) moves, what the other sorts end with on short ranges.
+
+## `impl/intro_sort.hpp`
+
+### variable `impl::SORT_BY_INSERTION`
+
+```c++
+inline constexpr ca::usz SORT_BY_INSERTION = 24U;
+```
+
+Ranges up to this many elements are sorted by insertion.
+
+### function `impl::sort_budget`
+
+```c++
+[[nodiscard]] constexpr auto sort_budget(const ca::usz size) noexcept -> ca::usz;
+```
+
+Partitions a sort of size elements may nest before it turns to heap_sort: twice the depth of a balanced quicksort.
+
+### function `impl::intro_sort_range`
+
+```c++
+template <typename T, typename F>
+constexpr auto intro_sort_range(T* first, T* const last, F& less, ca::usz budget, bool leftmost) noexcept -> void;
+```
+
+intro_sort on [first, last): leftmost says no element precedes first; otherwise the one before it is a pivot already in place, not greater than any element here.
+
+### function `impl::intro_sort`
+
+```c++
+template <typename T, typename F>
+constexpr auto intro_sort(T* const data, const ca::usz size, F& less) noexcept -> void;
+```
+
+Sorts data[0, size) by less, a strict weak order, in place and without allocation; not stable. Quicksort on a median of three (of nine past 128 elements) with Hoare's partition, runs of equal elements skipped as pdqsort does, insertion sort under 25 elements, and heap_sort for a range whose partitions nest too deep: O(n log n) comparisons whatever the input, O(n) when few values are distinct, O(log n) stack.
+
+## `impl/quick_partition.hpp`
+
+### function `impl::sort_three`
+
+```c++
+template <typename T, typename F>
+constexpr auto sort_three(T* const a, T* const b, T* const c, F& less) noexcept -> void;
+```
+
+Orders the three elements: *a, *b, *c ascending by less.
+
+### function `impl::place_pivot`
+
+```c++
+template <typename T, typename F>
+constexpr auto place_pivot(T* const first, T* const last, F& less) noexcept -> void;
+```
+
+Puts a pivot in *first, for a range of 8 elements or more: the median of the first, middle and last ones, or of three such medians past 128 elements (Tukey's ninther). An element not less than the pivot is left after it, which stops quick_partition's first scan.
+
+### function `impl::quick_partition`
+
+```c++
+template <typename T, typename F>
+[[nodiscard]] constexpr auto quick_partition(T* const first, T* const last, F& less) noexcept -> T*;
+```
+
+Partitions [first, last) around the pivot place_pivot left in *first: elements less than it, the pivot, then the others. Returns where the pivot is (pdqsort's partition_right, Hoare's scans from both ends).
+
+### function `impl::quick_partition_equal`
+
+```c++
+template <typename T, typename F>
+[[nodiscard]] constexpr auto quick_partition_equal(T* const first, T* const last, F& less) noexcept -> T*;
+```
+
+The same when no element of [first, last) is less than the pivot in *first, as the element before first tells: elements equal to it, the pivot, then the greater ones. Returns where the pivot is: nothing up to there is left to sort, which is what keeps ranges of few distinct values linear.
+
+## `impl/select_nth.hpp`
+
+### function `impl::select_nth`
+
+```c++
+template <typename T, typename F>
+constexpr auto select_nth(T* const data, const ca::usz size, const ca::usz index, F& less) noexcept -> void;
+```
+
+Puts in data[index] the element a sort by less would, nothing greater before it and nothing less after: quickselect with intro_sort's partitions, O(n) on average, O(n log n) at worst. index < size.
 
 ## `impl/unit.hpp`
 

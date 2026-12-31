@@ -74,14 +74,14 @@ c++ -std=c++2c -nostdinc++ -fno-exceptions -fno-rtti -I src/lib prog.cpp -nostdl
 
 | Layer | Headers | Documented entities |
 |---|---|---|
-| [1-primitives](1-primitives.md) | 396 | 220/220 |
-| [2-vocabulary](2-vocabulary.md) | 72 | 24/24 |
+| [1-primitives](1-primitives.md) | 398 | 222/222 |
+| [2-vocabulary](2-vocabulary.md) | 77 | 24/24 |
 | [3-system](3-system.md) | 318 | 7/7 |
 | [4-lifecycle](4-lifecycle.md) | 50 | 72/72 |
-| [5-collections](5-collections.md) | 178 | 49/49 |
-| [6-resources](6-resources.md) | 90 | 11/11 |
+| [5-collections](5-collections.md) | 203 | 50/50 |
+| [6-resources](6-resources.md) | 89 | 11/11 |
 | [7-services](7-services.md) | 32 | 0/0 |
-| [ca](ca.md) | 245 | 0/0 |
+| [ca](ca.md) | 247 | 0/0 |
 
 ## [1-primitives](1-primitives.md)
 
@@ -514,6 +514,11 @@ Layer 2: the value types every signature in ca is written with.
 - [`executor/work_item.hpp`](2-vocabulary.md#executorworkitemhpp) - Base of work any executor runs, Self deriving from work_item\<Self>: Self's public on_run() is cal...
 - [`executor/impl/work_access.hpp`](2-vocabulary.md#executorimplworkaccesshpp)
 - [`impl/access.hpp`](2-vocabulary.md#implaccesshpp)
+- [`impl/heap_sort.hpp`](2-vocabulary.md#implheapsorthpp)
+- [`impl/insertion_sort.hpp`](2-vocabulary.md#implinsertionsorthpp)
+- [`impl/intro_sort.hpp`](2-vocabulary.md#implintrosorthpp)
+- [`impl/quick_partition.hpp`](2-vocabulary.md#implquickpartitionhpp)
+- [`impl/select_nth.hpp`](2-vocabulary.md#implselectnthhpp)
 - [`impl/unit.hpp`](2-vocabulary.md#implunithpp)
 - [`impl/view_rules.hpp`](2-vocabulary.md#implviewruleshpp)
 - [`io/is_buffered_reader.hpp`](2-vocabulary.md#ioisbufferedreaderhpp) - A reader that lends its buffer, so parsing reads in place, without a copy.
@@ -952,7 +957,9 @@ Layer 5: the owning data structures, and formatting, which only needs them and t
 - [`array/inline_array.hpp`](5-collections.md#arrayinlinearrayhpp) - Performance of ca::inline_array<T, N>.
 - [`array/slice.hpp`](5-collections.md#arrayslicehpp) - Performance of ca::slice<T, A>.
 - [`array/small_array.hpp`](5-collections.md#arraysmallarrayhpp) - Performance of ca::small_array<T, N, A>.
+- [`array/stable_sort.hpp`](5-collections.md#arraystablesorthpp) - Sorts the elements of range in place, ascending by < or by less(a, b), a strict weak order, keepi...
 - [`array/impl/bit_methods.hpp`](5-collections.md#arrayimplbitmethodshpp)
+- [`array/impl/merge_sort.hpp`](5-collections.md#arrayimplmergesorthpp)
 - [`concurrent/channel.hpp`](5-collections.md#concurrentchannelhpp) - Performance of ca::channel<T, A>.
 - [`concurrent/mpmc_queue.hpp`](5-collections.md#concurrentmpmcqueuehpp) - Performance of ca::mpmc_queue<T, A>.
 - [`concurrent/spsc_queue.hpp`](5-collections.md#concurrentspscqueuehpp) - Performance of ca::spsc_queue<T, A>.
@@ -1176,6 +1183,7 @@ Layer 6: objects backed by the operating system, and the services a program uses
 - [`parallel/for_range.hpp`](6-resources.md#parallelforrangehpp) - Performance: the functions of ca::parallel cut their indices in chunks, at most eight for each th...
 - [`parallel/invoke.hpp`](6-resources.md#parallelinvokehpp) - Calls the functions, each once, on the threads of place and the calling one, the first given begu...
 - [`parallel/reduce.hpp`](6-resources.md#parallelreducehpp) - The elements of range made one T, the type of identity: each part of range is folded, total = fol...
+- [`parallel/sort.hpp`](6-resources.md#parallelsorthpp) - Sorts the elements of range in place, ascending by < or by less(a, b), a strict weak order, on th...
 - [`parallel/impl/elements.hpp`](6-resources.md#parallelimplelementshpp)
 - [`parallel/impl/invoke_chain.hpp`](6-resources.md#parallelimplinvokechainhpp)
 - [`parallel/impl/place.hpp`](6-resources.md#parallelimplplacehpp) - Working on one computation with several threads.
@@ -1458,9 +1466,11 @@ The include facade: what programs include.
 - [`sleep_until.hpp`](ca.md#sleepuntilhpp) - `#include "ca/sleep_until.hpp"`: 6-resources/io/sleep_until.hpp.
 - [`slice.hpp`](ca.md#slicehpp) - `#include "ca/slice.hpp"`: 5-collections/array/slice.hpp.
 - [`small_array.hpp`](ca.md#smallarrayhpp) - `#include "ca/small_array.hpp"`: 5-collections/array/small_array.hpp.
+- [`sort.hpp`](ca.md#sorthpp) - `#include "ca/sort.hpp"`: 6-resources/parallel/sort.hpp.
 - [`span.hpp`](ca.md#spanhpp) - `#include "ca/span.hpp"`: 2-vocabulary/span.hpp.
 - [`spsc_queue.hpp`](ca.md#spscqueuehpp) - `#include "ca/spsc_queue.hpp"`: 5-collections/concurrent/spsc_queue.hpp.
 - [`spsc_ring_buffer.hpp`](ca.md#spscringbufferhpp) - `#include "ca/spsc_ring_buffer.hpp"`: 5-collections/io/spsc_ring_buffer.hpp.
+- [`stable_sort.hpp`](ca.md#stablesorthpp) - `#include "ca/stable_sort.hpp"`: 5-collections/array/stable_sort.hpp.
 - [`start.hpp`](ca.md#starthpp) - `#include "ca/start.hpp"`: 6-resources/thread/start.hpp.
 - [`status_of.hpp`](ca.md#statusofhpp) - `#include "ca/status_of.hpp"`: 5-collections/http/status_of.hpp.
 - [`stdio.hpp`](ca.md#stdiohpp) - `#include "ca/stdio.hpp"`: 6-resources/process/stdio.hpp.

@@ -176,3 +176,34 @@ auto main(void) -> int {
 
 `ca::collect(range)` gathers any range into a new `dynamic_array`, Python's `list(range)`: the
 pieces of a split, the keys of a map.
+
+### Stable sort
+
+The `sort` method of the sequences allocates nothing and does not keep equivalent elements in
+order. `ca::stable_sort(range)` does keep them, which is what sorting by one key and then by
+another relies on. It is a merge sort and borrows room for half the elements, from `ca::heap`
+or from the allocator given first, so it returns a `result<void>`; when the room cannot be had
+the range is left as it was.
+
+```c++
+#include "ca/array.hpp"
+#include "ca/stable_sort.hpp"
+
+struct player final {
+	const char* name;
+	int team;
+	int score;
+};
+
+auto main(void) -> int {
+	ca::array players{player{"ada", 2, 40}, player{"bob", 1, 70}, player{"cy", 2, 90}, player{"dee", 1, 70}, player{"eve", 2, 40},
+		player{"fay", 1, 10}};
+	if (!ca::stable_sort(players, [](const player& a, const player& b) noexcept { return a.score > b.score; }))
+		return 1;
+	if (!ca::stable_sort(players, [](const player& a, const player& b) noexcept { return a.team < b.team; }))
+		return 2;
+	if (players[0].name[0] != 'b' || players[1].name[0] != 'd' || players[2].name[0] != 'f')
+		return 3;
+	return players[3].name[0] == 'c' && players[4].name[0] == 'a' && players[5].name[0] == 'e' ? 0 : 4;
+}
+```
