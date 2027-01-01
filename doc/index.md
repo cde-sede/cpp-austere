@@ -75,7 +75,7 @@ c++ -std=c++2c -nostdinc++ -fno-exceptions -fno-rtti -I src/lib prog.cpp -nostdl
 | Layer | Headers | Documented entities |
 |---|---|---|
 | [1-primitives](1-primitives.md) | 401 | 224/224 |
-| [2-vocabulary](2-vocabulary.md) | 78 | 24/24 |
+| [2-vocabulary](2-vocabulary.md) | 81 | 24/24 |
 | [3-system](3-system.md) | 319 | 7/7 |
 | [4-lifecycle](4-lifecycle.md) | 50 | 72/72 |
 | [5-collections](5-collections.md) | 220 | 57/57 |
@@ -544,6 +544,9 @@ Layer 2: the value types every signature in ca is written with.
 - [`sv/impl/classify.hpp`](2-vocabulary.md#svimplclassifyhpp)
 - [`sv/impl/forward.hpp`](2-vocabulary.md#svimplforwardhpp) - sv::basic declared ahead: its methods use headers (ca::unicode) that take views.
 - [`sv/impl/methods.hpp`](2-vocabulary.md#svimplmethodshpp)
+- [`sv/impl/search.hpp`](2-vocabulary.md#svimplsearchhpp)
+- [`sv/impl/two_way.hpp`](2-vocabulary.md#svimpltwowayhpp)
+- [`sv/impl/unit_rank.hpp`](2-vocabulary.md#svimplunitrankhpp)
 - [`unicode/code_points.hpp`](2-vocabulary.md#unicodecodepointshpp) - The code points of text in C's encoding, for range-for: `for (char32_t c : ca::unicode::code_poin...
 - [`unicode/count_code_points.hpp`](2-vocabulary.md#unicodecountcodepointshpp) - Code points in text, each invalid sequence counting as one (the U+FFFD decoding yields): as many...
 - [`unicode/decode.hpp`](2-vocabulary.md#unicodedecodehpp) - The first code point of text in C's encoding (UTF-8, UTF-16 or UTF-32 by the unit size), or nothi...

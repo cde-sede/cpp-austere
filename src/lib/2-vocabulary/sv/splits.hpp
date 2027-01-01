@@ -3,11 +3,11 @@
 
 #include "1-primitives/integers/u8.hpp"
 #include "1-primitives/integers/usz.hpp"
-#include "1-primitives/memory/equal_units.hpp"
 #include "1-primitives/memory/find_unit.hpp"
 #include "1-primitives/text/is_character.hpp"
 #include "2-vocabulary/sv/impl/classify.hpp"
 #include "2-vocabulary/sv/impl/forward.hpp"
+#include "2-vocabulary/sv/impl/search.hpp"
 
 
 // -- CA NAMESPACE -----------------------------------------------------------
@@ -159,18 +159,11 @@ namespace ca {
 									return;
 								}
 							}
-							else if (_separator_size != 0U && static_cast<ca::usz>(_end - _at) >= _separator_size) {
-								const C* const last = _end - _separator_size;
-								const C* from = _at;
-								while (from <= last) {
-									const C* const hit = ca::find_unit(from, _separator[0], static_cast<ca::usz>(last - from) + 1U);
-									if (hit == nullptr)
-										break;
-									if (ca::equal_units(hit, _separator, _separator_size)) {
-										this->_cut(hit, hit + _separator_size);
-										return;
-									}
-									from = hit + 1;
+							else if (_separator_size != 0U) {
+								const C* const hit = ca::sv::impl::search(_at, _end, _separator, _separator_size);
+								if (hit != nullptr) {
+									this->_cut(hit, hit + _separator_size);
+									return;
 								}
 							}
 							this->_rest();

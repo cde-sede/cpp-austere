@@ -2297,6 +2297,21 @@ How the string methods are shared. `methods.hpp` defines `sv::impl::methods<T, C
 
 `classify.hpp` holds the per-code-point helpers the methods walk with: `point_at` and `point_before` decode one code point forwards or backwards (ASCII without decoding), and `space_at`, `space_before` and `line_break_at` measure a white space code point or a line boundary, 0 when there is none. Walking backwards meets the same code points as walking forwards, so `strip_end` and `split` agree on invalid text.
 
+`search.hpp` is how one text is found in another, behind `find`, `find_last`, `contains`, `count`, `partition`, `split` and `replace`. `search` looks for a single unit of the pattern with `find_unit` (a vector of text per step) and compares the pattern where that unit turns up. Which unit matters: the first letter of `" the"` is every sixth character of English and stops the scan each time, so the one looked for is the rarest of the pattern, by `unit_rank`, a fixed table of how common each byte is across prose, source code, markup and executables. On prose that is ten to twenty times the speed of looking for the first unit.
+
+That scheme alone is quadratic on the wrong input: a pattern of sixty-three `a` and one `b` in a text of `a` is compared almost to its end at every place. So the search keeps count of what its failed comparisons cost, and when that exceeds three units per unit of text passed it hands the rest to `two_way`, the Two-Way algorithm of Crochemore and Perrin: at most two comparisons per unit of text for any pattern and any text, in constant memory, with no table to build. `search_last` does the same from the end, with `two_way` run backwards. The time of every search is therefore linear in the text, whoever chose the pattern.
+
+| Text of 1 MiB, pattern absent | First unit, then compare | `search` |
+|---|---|---|
+| prose, `" the quick brown"` | 1.7 GB/s | 39 GB/s |
+| prose, `"not there at all"` | 2.9 GB/s | 3.2 GB/s |
+| all `a`, 63 `a` then `b` | 0.18 GB/s | 57 GB/s |
+| all `a`, 2047 `a` then `b` | 0.18 GB/s | 1.6 GB/s |
+| `abab...`, `(ab)` 16 times then `aa` | 0.36 GB/s | 2.0 GB/s |
+| random `ACGT`, 12 units | 0.50 GB/s | 0.48 GB/s |
+
+(g++ -O2, x86-64 with AVX2, wall time; the first column is what `find` did before.)
+
 `forward.hpp` declares `sv::basic` ahead of its definition: the methods use `ca::unicode`, whose functions take views, so the view type must be nameable first.
 
 A type of your own gets the whole text API by deriving the base and providing `view()`:
@@ -2477,7 +2492,7 @@ str.removesuffix.
 [[nodiscard]] constexpr auto find(const C c) const noexcept -> ca::optional<ca::usz>;
 ```
 
-Index of the first unit c, or of the first occurrence of other (0 when other is empty), or nothing: str.find.
+Index of the first unit c, or of the first occurrence of other (0 when other is empty), or nothing: str.find. In time linear in the text, whatever the text and other are: see ca::sv::impl::search.
 
 ### function `impl::methods::find_last`
 
@@ -2662,6 +2677,82 @@ How many code points: Python's len().
 ```
 
 Not empty, and every code point has one of the flags.
+
+## `sv/impl/search.hpp`
+
+### variable `impl::SEARCH_CALL`
+
+```c++
+inline constexpr ca::usz SEARCH_CALL = 8U;
+```
+
+What a failed comparison at one place costs a search, in units of text it could have skipped instead, and how much of that it may spend per unit of text passed before it changes its way.
+
+### function `impl::search`
+
+```c++
+template <ca::is_character C>
+[[nodiscard]] constexpr auto search(const C* const begin, const C* const end, const C* const pattern, const ca::usz size) noexcept -> const C*;
+```
+
+The first occurrence of the size units of pattern in [begin, end), or nullptr; begin when size is 0. The rarest unit of the pattern, by unit_rank, is looked for with find_unit, which passes over text a vector at a time, and the pattern compared where it is found. When that pays too little, the unit being everywhere or the comparisons failing late (a pattern of many a and one b in a text of a), the rest is searched by two_way: the time is linear in the text whatever both are, where comparing at every place is their product.
+
+### function `impl::search_last`
+
+```c++
+template <ca::is_character C>
+[[nodiscard]] constexpr auto search_last(const C* const begin, const C* const end, const C* const pattern, const ca::usz size) noexcept -> const C*;
+```
+
+The last occurrence of the size units of pattern in [begin, end), or nullptr; end when size is 0. The pattern is compared at each place from the end where its last unit is; when the comparisons fail late too often, the rest is searched by two_way backwards: linear in the text as search is.
+
+## `sv/impl/two_way.hpp`
+
+### function `impl::unit_at`
+
+```c++
+template <typename C, bool B>
+[[nodiscard]] constexpr auto unit_at(const C* const from, const ca::usz i) noexcept -> const C&;
+```
+
+Unit i of a sequence read forwards from its first unit, or backwards from its last when B.
+
+### function `impl::greatest_suffix`
+
+```c++
+template <typename C, bool B>
+[[nodiscard]] constexpr auto greatest_suffix(const C* const pattern, const ca::usz size, const bool inverted, ca::usz& period) noexcept -> ca::usz;
+```
+
+Where the greatest suffix of the size units of pattern starts, in the order of the units or in the opposite one when inverted, and its period in period.
+
+### function `impl::two_way`
+
+```c++
+template <typename C, bool B>
+[[nodiscard]] constexpr auto two_way(const C* const text, const ca::usz count, const C* const pattern, const ca::usz size) noexcept -> ca::usz;
+```
+
+The Two-Way search of Crochemore and Perrin: how far into the count units of text the first occurrence of the size units of pattern starts, or count when there is none; size is 1 at least. Backwards when B: text and pattern are then given by their last units, and the occurrence found is the last one, its distance counted from the end. At most 2 * count comparisons of units whatever the text and the pattern, and no memory: the pattern is cut where its greatest suffix starts, the right part is compared left to right and then the left part right to left, and a mismatch moves the pattern past everything it has just read.
+
+## `sv/impl/unit_rank.hpp`
+
+### variable `impl::?`
+
+```c++
+inline constexpr ca::u8 UNIT_RANKS[256] =;
+```
+
+How common each byte is, 0 the rarest and 255 the commonest, over prose, source code, markup and executables in equal parts: a space is 255, e 254, z 121, a byte above 0x7F below 60. A guess that costs nothing when wrong but time.
+
+### function `impl::unit_rank`
+
+```c++
+template <ca::is_character C>
+[[nodiscard]] constexpr auto unit_rank(const C unit) noexcept -> ca::u8;
+```
+
+How common unit is expected to be in a text, from UNIT_RANKS; a unit above 255 counts as rare. A search looks for the rarest unit of what it seeks.
 
 ## `unicode/`
 

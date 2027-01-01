@@ -14,6 +14,7 @@
 #include "2-vocabulary/optional.hpp"
 #include "2-vocabulary/sv/impl/classify.hpp"
 #include "2-vocabulary/sv/impl/forward.hpp"
+#include "2-vocabulary/sv/impl/search.hpp"
 #include "2-vocabulary/sv/partitioned.hpp"
 #include "2-vocabulary/sv/splits.hpp"
 #include "2-vocabulary/unicode/code_points.hpp"
@@ -144,7 +145,8 @@ namespace ca {
 					// -- searching ------------------------------------------
 
 					/* @DOC Index of the first unit c, or of the first occurrence of other (0 when other
-					   is empty), or nothing: str.find. */
+					   is empty), or nothing: str.find. In time linear in the text, whatever the text
+					   and other are: see ca::sv::impl::search. */
 					[[nodiscard]] constexpr auto find(const C c) const noexcept -> ca::optional<ca::usz> {
 
 						const view_type text = this->_view();
@@ -178,13 +180,10 @@ namespace ca {
 					[[nodiscard]] constexpr auto find_last(const view_type other) const noexcept -> ca::optional<ca::usz> {
 
 						const view_type text = this->_view();
-						if (other.size() > text.size())
+						const C* const hit = ca::sv::impl::search_last(text.data(), text.data() + text.size(), other.data(), other.size());
+						if (hit == nullptr)
 							return ca::nullopt;
-						for (ca::usz at = text.size() - other.size() + 1U; at != 0U; --at) {
-							if (ca::equal_units(text.data() + at - 1U, other.data(), other.size()))
-								return at - 1U;
-						}
-						return ca::nullopt;
+						return static_cast<ca::usz>(hit - text.data());
 					}
 
 					[[nodiscard]] constexpr auto contains(const C c) const noexcept -> bool {
@@ -471,25 +470,7 @@ namespace ca {
 					}
 
 					[[nodiscard]] static constexpr auto _search(const C* const begin, const C* const end, const view_type other) noexcept -> const C* {
-
-						if (other.empty())
-							return begin;
-						if (other.size() > static_cast<ca::usz>(end - begin))
-							return nullptr;
-						const C first = other.data()[0];
-						const C final = other.data()[other.size() - 1U];
-						const ca::usz tail = other.size() - 1U;
-						const C* at = begin;
-						const C* const last = end - other.size();
-						while (at <= last) {
-							const C* const hit = ca::find_unit(at, first, static_cast<ca::usz>(last - at) + 1U);
-							if (hit == nullptr)
-								return nullptr;
-							if (hit[tail] == final && ca::equal_units(hit + 1, other.data() + 1, tail))
-								return hit;
-							at = hit + 1;
-						}
-						return nullptr;
+						return ca::sv::impl::search(begin, end, other.data(), other.size());
 					}
 
 					[[nodiscard]] static constexpr auto _in(const view_type chars, const char32_t point) noexcept -> bool {
