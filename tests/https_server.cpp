@@ -10,7 +10,7 @@
 #include "3-system/net/tcp_connect.hpp"
 #include "5-collections/tls/credentials.hpp"
 #include "6-resources/io/reactor.hpp"
-#include "6-resources/tls/openssl.hpp"
+#include "5-collections/tls/native.hpp"
 #include "7-services/http/make_simple.hpp"
 #include "http/h2_peer.hpp"
 #include "tls/client.hpp"
@@ -105,10 +105,8 @@ namespace {
 } // namespace
 
 auto main(void) -> int {
-	auto openssl = ca::tls::openssl::make();
-	if (!openssl)
-		return openssl.error().cleanup() ? 1 : 2;
-	tls_test::shared_crypto shared{openssl->crypto()};
+	ca::tls::native native;
+	tls_test::shared_crypto shared{native.crypto()};
 	auto credentials = ca::tls::credentials<>::make(shared.crypto(), tls_test::CERTIFICATE, tls_test::KEY);
 	auto reactor = ca::io::reactor::make();
 	if (!credentials || !reactor)
@@ -236,5 +234,5 @@ auto main(void) -> int {
 			return 70;
 	if (server->connections() != 0U)
 		return 71;
-	return server->cleanup() && reactor->cleanup() && credentials->cleanup() && openssl->cleanup() ? 0 : 72;
+	return server->cleanup() && reactor->cleanup() && credentials->cleanup() ? 0 : 72;
 }

@@ -5,7 +5,7 @@
 #include "5-collections/tls/alert_of.hpp"
 #include "5-collections/tls/credentials.hpp"
 #include "5-collections/tls/server_engine.hpp"
-#include "6-resources/tls/openssl.hpp"
+#include "5-collections/tls/native.hpp"
 #include "tls/client.hpp"
 
 namespace {
@@ -198,10 +198,8 @@ namespace {
 } // namespace
 
 auto main(void) -> int {
-	auto openssl = ca::tls::openssl::make();
-	if (!openssl)
-		return openssl.error().cleanup() ? 1 : 2;
-	tls_test::shared_crypto shared{openssl->crypto()};
+	ca::tls::native native;
+	tls_test::shared_crypto shared{native.crypto()};
 	auto credentials = ca::tls::credentials<>::make(shared.crypto(), tls_test::CERTIFICATE, tls_test::KEY);
 	if (!credentials)
 		return 3;
@@ -220,5 +218,5 @@ auto main(void) -> int {
 	const int failed = refusals(identity);
 	if (failed != 0)
 		return failed;
-	return credentials->cleanup() && openssl->cleanup() ? 0 : 4;
+	return credentials->cleanup() ? 0 : 4;
 }

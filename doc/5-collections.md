@@ -11961,6 +11961,7 @@ TLS 1.3, without the network and without the cryptography: ca does the protocol,
 | `tls::credentials<A>`, `tls::identity` | a certificate chain and its key, from PEM; what connections borrow of them |
 | `tls::roots<A>`, `tls::trust` | the certificates a client trusts others by; what connections borrow of them |
 | `tls::crypto`, `tls::crypto_table` | the cryptography, as a table of functions and what they work with |
+| `tls::native` | the cryptography ca does itself: all of it |
 | `tls::sha256_state`, `tls::aead_state` | the memory an implementation keeps a computation in |
 | `tls::cipher`, `tls::group`, `tls::signature_scheme`, `tls::private_key` | what the functions are asked for |
 | `tls::alert`, `tls::alert_of(error)` | why a connection ended |
@@ -11969,11 +11970,62 @@ This is new code nobody outside has reviewed. Keep a proven TLS proxy in front o
 
 ### The cryptography
 
-`crypto_table` is all of it: SHA-256, two ciphers, a key agreement, loading a key and signing with it, and for clients checking certificates and signatures. The one implementation there is, `ca::tls::openssl` (layer 6), asks the host's libcrypto. Another one is a filled table; nothing else changes, and functions can be replaced one at a time by forwarding the others. Its states live in `crypto_state`, large enough for an implementation that keeps everything there and allocates nothing.
+`crypto_table` is all of it: SHA-256, two ciphers, a key agreement, loading a key and signing with it, and for clients checking certificates and signatures.
+
+- `ca::tls::native` is ca's own: no library, nothing of the host but its random source, its clock and the file of the certificates it trusts, any thread, every platform. It does SHA-256, AES-128-GCM, ChaCha20-Poly1305, both key agreements (X25519 and P-256), loads P-256, Ed25519 and RSA keys and signs with them, in constant time, and judges certificates and verifies what their keys signed. `ca::tls::native{}` is all a server and a client need. Made over another crypto (`ca::tls::native native{other};`), it hands it the keys of other kinds; alone, those fail with `errc::not_supported`.
+- The host's OpenSSL, which ca used before it had its own, is now a header of the tests (`tests/tls/openssl.hpp`): what `native` is held against, loaded when a test makes one. The library neither loads nor names it.
+
+AES-128-GCM is done by the CPU's own instructions where ca knows them (AES-NI and PCLMULQDQ on x86-64), and elsewhere, ARM for now included, by logic on 64-bit words: no table indexed by a secret either way, the same results, some thirty times slower. ChaCha20-Poly1305 costs the same everywhere.
+
+Signatures on P-256 are deterministic (RFC 6979), as Ed25519's are by nature: signing asks nothing of the random source. RSA's are RSASSA-PSS with a salt of 32 random bytes, on keys of 2048 to 4096 bits with two primes; the power is taken modulo each prime, in a time that depends on their sizes only, and checked with the public key before the signature leaves. Signatures are verified by keys on P-256 and P-384, Ed25519 keys and RSA keys of 2048 to 4096 bits (RSASSA-PSS in the handshake; in certificates ECDSA with SHA-256, SHA-384 or SHA-512, Ed25519 and RSASSA-PKCS1-v1_5 with the same hashes).
+
+Certificates are X.509 as RFC 5280 has it, read strictly (DER, nothing left over) and judged for a server: a path is looked for from the server's certificate, through those it sent in any order, to one of the roots, each signed by the next; several are tried when authorities signed each other. On the way, authorities must say they are (basicConstraints, and keyCertSign and serverAuth when they say what they are for), keep to the length of path and the names (nameConstraints, on host names and addresses) those above allow, and no certificate may have a critical extension ca does not know. A root is trusted as it is given: one without extensions will do, and one that is the server's certificate itself. Not looked at: revocation, policies, constraints on subjects (names are subjectAltName's only; a constraint on a form of name that a certificate below has, other than hosts and addresses, refuses it), key identifiers.
+
+The roots of the system (`tls::roots<>::system`) are the certificates of one PEM file: the one `SSL_CERT_FILE` names, else the first there is of `/etc/ssl/certs/ca-certificates.crt`, `/etc/pki/tls/certs/ca-bundle.crt`, `/etc/ssl/ca-bundle.pem` and `/etc/ssl/cert.pem` (Debian's, Fedora's, openSUSE's, and that of macOS and the BSDs). Without one, Windows unless `SSL_CERT_FILE` is set, there are none and every server is refused with `unknown_ca`: add roots with `tls::roots<>::make`. Certificates of the file that ca cannot read are skipped.
+
+What `native` does is checked against published vectors (`tests/tls_native.cpp`): NIST's for the hashes and AES-128-GCM, Project Wycheproof's for both ciphers, both key agreements and the signatures (RSA's included), the examples of RFC 6979 and RFC 8032, AES both ways and one against the other; for certificates x509-limbo's chains (RFC 5280, the Web PKI, CVEs, BetterTLS), all 9769 for servers run once and 433 kept in the test, with the verdicts of limbo but for 46 that are rules ca does not have, each listed with its reason; and against the host's OpenSSL each way (`tests/tls_crypto.cpp`): what one seals, agrees on or signs, the other opens, agrees on or verifies. `tooling/gen_crypto_vectors.py` fetches the vectors.
+
+That it takes the same time whatever the secrets is checked too, on the programs the compilers make (`make constant-time`, `tests/tls_constant_time.cpp`). The test hides its keys, scalars, seeds, primes, plaintext and the secrets of the key schedule; under Valgrind those are undefined bytes, followed through every instruction, and a branch or an address that depends on one is an error. Both ciphers (AES-128-GCM with the CPU's instructions and without), the hash and the key schedule, X25519, P-256, ECDSA, Ed25519 and RSA are run this way, in debug and release, with clang and gcc: none of the four has such a branch. It is a check of x86-64 on Linux: the ARM builds and those for Windows and macOS are the same source, and nobody looked at their instructions. It says nothing of instructions whose own time depends on their operands (none is used on secrets on purpose: no division), nor of what a CPU does ahead of time.
+
+Reading a key tells a little of it, as its encoding does: whether it is well made, and for each number of an RSA key in DER whether its first bit is set.
+
+```c++
+#include "ca/native.hpp"
+
+auto main(void) -> int {
+	ca::tls::native native{};
+	const ca::tls::crypto crypto = native.crypto();
+
+	ca::byte digest[32];
+	ca::tls::sha256_state hash;
+	crypto.sha256_begin(hash);
+	crypto.sha256_add(hash, ca::span<const ca::byte>{});
+	crypto.sha256_end(hash, digest);
+	if (digest[0] != 0xe3U || digest[31] != 0x55U)
+		return 1;
+
+	ca::byte ours[32];
+	ca::byte theirs[32];
+	ca::byte secret[32];
+	ca::byte same[32];
+	const auto offered = crypto.offer(ca::tls::group::x25519, ours);
+	if (!offered || !crypto.agree(ca::tls::group::x25519, ours, theirs, same))
+		return 2;
+	if (!crypto.complete(*offered, ca::tls::group::x25519, theirs, secret))
+		return 3;
+	crypto.free_key(*offered);
+	for (int i = 0; i < 32; ++i)
+		if (secret[i] != same[i])
+			return 4;
+	return 0;
+}
+```
+
+Another one is a filled table; nothing else changes, and functions can be replaced one at a time by forwarding the others. Its states live in `crypto_state`, large enough for an implementation that keeps everything there and allocates nothing.
 
 ```c++
 #include "ca/crypto.hpp"
-#include "ca/openssl.hpp"
+#include "ca/native.hpp"
 
 struct counted final {
 	ca::tls::crypto inner;
@@ -11990,12 +12042,10 @@ static auto agree(void* provider, const ca::tls::group group, const ca::span<con
 }
 
 auto main(void) -> int {
-	auto openssl = ca::tls::openssl::make();
-	if (!openssl)
-		return openssl.error().cleanup() ? 1 : 2;
+	ca::tls::native native;
 	ca::tls::crypto_table table{};
 	table._agree = agree;
-	counted provider{openssl->crypto(), 0};
+	counted provider{native.crypto(), 0};
 	const ca::tls::crypto crypto{table, &provider};
 
 	const ca::byte base[32] = {9U};
@@ -12003,7 +12053,7 @@ auto main(void) -> int {
 	ca::byte secret[32];
 	if (!crypto.agree(ca::tls::group::x25519, base, share, secret) || provider.agreements != 1)
 		return 3;
-	return share[0] == secret[0] && openssl->cleanup() ? 0 : 4;
+	return share[0] == secret[0] ? 0 : 4;
 }
 ```
 
@@ -12024,14 +12074,12 @@ Like `http::h1_engine`, it does no I/O. The loop is: receive, `advance`, take `p
 ```c++
 #include "ca/client_engine.hpp"
 #include "ca/error.hpp"
-#include "ca/openssl.hpp"
+#include "ca/native.hpp"
 #include "ca/roots.hpp"
 
 auto main(void) -> int {
-	auto openssl = ca::tls::openssl::make();
-	if (!openssl)
-		return openssl.error().cleanup() ? 1 : 2;
-	auto roots = ca::tls::roots<>::system(openssl->crypto());
+	ca::tls::native native;
+	auto roots = ca::tls::roots<>::system(native.crypto());
 	if (!roots)
 		return 3;
 	auto engine = ca::tls::client_engine<>::make(roots->trust(), "example.org");
@@ -12040,14 +12088,15 @@ auto main(void) -> int {
 	const auto nobody = ca::tls::client_engine<>::make(roots->trust(), "");
 	if (nobody || nobody.error() != ca::errc::invalid_argument)
 		return 5;
-	return engine->cleanup() && roots->cleanup() && openssl->cleanup() ? 0 : 6;
+	return engine->cleanup() && roots->cleanup() ? 0 : 6;
 }
 ```
 
 - **The client speaks first**: `output()` holds its hello from the start.
 - **Names** are compared with those the certificate lists (subjectAltName), never with its subject; a wildcard stands for one label. An IP address is compared with the addresses it lists.
 - **Refusals** are alerts of the client's own: `unknown_ca`, `certificate_expired`, `bad_certificate` (another name among them), `decrypt_error` for a server without the key, `protocol_version` for one without TLS 1.3.
-- **Keys** of servers may be on P-384 too. RSA keys under 2048 bits and SHA-1 are refused.
+- **Keys** of servers may be on P-384 too. RSA keys under 2048 bits or over 4096, and SHA-1, are refused.
+- **Chains** of over 40 certificates are refused, and a path has at most 8; after 128 signatures checked for one chain, no more are.
 - Revoked certificates are not told from others: nothing is asked of the authorities.
 - The certificates of a server have to fit in 16 KiB.
 
@@ -12412,6 +12461,46 @@ certificates is the whole Certificate message to send.
 
 Whether it is one.
 
+## `tls/native.hpp`
+
+### class `native`
+
+```c++
+class native final;
+```
+
+The cryptography of ca::tls done by ca itself: no library is loaded, nothing of the host is asked but its random source, its clock and the certificates it trusts, any thread may use it. It does SHA-256, both ciphers (AES-128-GCM by the CPU's instructions where ca knows them, x86-64 so far, and by logic on words elsewhere), both key agreements (X25519, P-256), and loads keys on P-256 (PKCS #8 or SEC 1), Ed25519 keys (PKCS #8) and RSA keys of 2048 to 4096 bits (PKCS #8 or PKCS #1) and signs with them. It judges the certificates of servers (X.509, RFC 5280: a path to a root, names, validity at the time it is, what authorities allow) and verifies what their keys signed: keys on P-256 and P-384, Ed25519 keys, RSA keys of 2048 to 4096 bits. The roots of the system are the certificates of the PEM file that SSL_CERT_FILE names, else of the first there is of /etc/ssl/certs/ca-certificates.crt, /etc/pki/tls/certs/ca-bundle.crt, /etc/ssl/ca-bundle.pem and /etc/ssl/cert.pem; none without such a file. Revoked certificates are not told from others.
+
+It hands keys of other kinds to the crypto it was made over; without one, those fail with errc::not_supported, and what is not a key at all, or an RSA key whose fields do not go together, with errc::invalid_argument. crypto() borrows it: it must not move while credentials, roots or connections use it. Owns nothing.
+
+The keys of the crypto it is made over must be at even addresses.
+
+### function `native::native`
+
+```c++
+constexpr native(void) noexcept
+: _rest{};
+```
+
+Alone.
+
+### function `native::native`
+
+```c++
+explicit constexpr native(const ca::tls::crypto& rest) noexcept
+: _rest{rest};
+```
+
+Over rest, which does what this one does not.
+
+### function `native::crypto`
+
+```c++
+[[nodiscard]] auto crypto(void) noexcept -> ca::tls::crypto;
+```
+
+What ca::tls::credentials::make and ca::tls::roots::make take.
+
 ## `tls/private_key.hpp`
 
 ### struct `private_key`
@@ -12711,9 +12800,117 @@ The parts of the TLS engines.
 | `byte_reader`, `byte_writer` | big-endian fields; the reader checks bounds, once at the end |
 | `pem` | PEM blocks and base64 |
 | `secret` | 32 bytes |
+| `sha256`, `sha512` | SHA-256, SHA-512 and SHA-384, for `tls::native` |
+| `chacha20`, `poly1305` | the two halves of ChaCha20-Poly1305 |
+| `aes128`, `ghash`, `aes128_gcm` | AES-128-GCM and its two halves |
+| `aes_instructions` | the CPU's AES rounds and carry-less multiplication, where there are |
+| `field25519` | integers modulo 2^255 - 19, for X25519 and Ed25519 |
+| `x25519` | the X25519 key agreement |
+| `ed25519` | Ed25519 signatures, made and verified |
+| `residue`, `modulus` | integers of N words modulo an odd number, in Montgomery form |
+| `curve_point`, `curve` | a curve of prime order over such a field, by complete formulas |
+| `nist_curves` | `P256` and `P384` |
+| `p256` | the key agreement on P-256 |
+| `ecdsa` | ECDSA: made and verified on P-256, verified on P-384 |
+| `wide_number`, `wide_modulus` | integers of up to 4096 bits modulo an odd number whose size is known when it runs |
+| `rsa_public`, `rsa_private` | RSA: RSASSA-PSS made and verified, RSASSA-PKCS1-v1_5 verified |
+| `der_reader` | the elements of a DER encoding: keys, signatures, certificates |
+| `certificate` | an X.509 certificate read: who signed it, whom it names, what it may do; addresses as text |
+| `certificate_store` | trusted certificates, and the judgment of a chain against them |
+| `disclosed` | what is made from secrets and is none itself, said to the checker of constant time |
 | `alert_codes` | where alerts sit among the `ca::error` codes |
 
 Secrets are wiped when they are done with. Bytes of the peer are only read through `byte_reader`, or after the size they are in was checked in `engine_core`.
+
+The cryptography here takes the same time whatever the secrets: no branch and no index depends on a key, a scalar or what a tag is compared with. It wipes what it worked with. Verifying a signature has no secret, and `modulus::power` and `wide_modulus::power_public` are only given public exponents: those may take a time that depends on their inputs. RSA's primes are secrets as well: `wide_modulus` takes the same time whatever the modulus, for one of its size.
+
+This is checked on what the compilers make, not on what is written (`make constant-time`, see `5-collections/tls`). Two things in the code are there for it. A mask made from a secret goes through `ca::opaque` before it selects: a compiler that knows a mask is zero or all ones may select with a branch instead (clang did, at `-O1`, in three places). And what stops being a secret is said with `disclose` or `disclosed`, where it does: that a key is well made, that a tag or a Finished is the one expected, that a nonce of ECDSA is in range, the two numbers of its signature. Nothing else made from a secret may be branched on, and each of these is a line to read when it is added.
+
+## `tls/impl/aes128.hpp`
+
+### class `aes128`
+
+```c++
+class aes128 final;
+```
+
+AES-128 (FIPS 197) with a key set, encrypting only: what GCM needs. Two ways, the same results: the CPU's AES instructions, or, bit-sliced, 64-bit words of logic that hold one bit of each byte of four blocks, the S-box computed as an inverse in the field of 256 elements. Neither looks anything up in a table: the time depends on the number of blocks alone.
+
+### function `aes128::begin`
+
+```c++
+auto begin(ca::span<const ca::byte> key, bool instructions) noexcept -> void;
+```
+
+Sets a key of 16 bytes; instructions says which way, and may be true only when has_aes_instructions().
+
+### function `aes128::encrypt`
+
+```c++
+auto encrypt(ca::span<const ca::byte> in, ca::span<ca::byte> out) const noexcept -> void;
+```
+
+Encrypts the blocks of 16 bytes of in, a whole number of them, into out, of the same size, which may be the same memory.
+
+## `tls/impl/aes128_gcm.hpp`
+
+### class `aes128_gcm`
+
+```c++
+class aes128_gcm final;
+```
+
+AES-128-GCM (NIST SP 800-38D) with a key set, for nonces of 12 bytes and tags of 16: aes128 in counter mode, authenticated by ghash.
+
+### function `aes128_gcm::begin`
+
+```c++
+auto begin(ca::span<const ca::byte> key, bool instructions) noexcept -> void;
+```
+
+Sets a key of 16 bytes; instructions as for aes128.
+
+### function `aes128_gcm::seal`
+
+```c++
+auto seal(ca::span<const ca::byte> nonce, ca::span<const ca::byte> header, ca::span<ca::byte> text, ca::span<ca::byte> tag) const noexcept -> void;
+```
+
+Encrypts text in place and writes the tag of header and text. A nonce serves once per key.
+
+### function `aes128_gcm::open`
+
+```c++
+[[nodiscard]] auto open(ca::span<const ca::byte> nonce, ca::span<const ca::byte> header, ca::span<ca::byte> text, ca::span<const ca::byte> tag) const noexcept -> bool;
+```
+
+Decrypts text in place when tag is that of header and text; false, text untouched, when it is not. The comparison takes the same time either way.
+
+## `tls/impl/aes_instructions.hpp`
+
+### function `has_aes_instructions`
+
+```c++
+[[nodiscard]] auto has_aes_instructions(void) noexcept -> bool;
+```
+
+Whether this CPU has instructions for AES rounds and carry-less multiplication, and ca uses them: AES-NI with PCLMULQDQ on x86-64. The two functions below may be called then only.
+
+### function `aes128_encrypt_instructions`
+
+```c++
+auto aes128_encrypt_instructions(const ca::byte* keys, const ca::byte* in, ca::byte* out, ca::usz count) noexcept -> void;
+```
+
+AES-128 on count blocks of 16 bytes, from in to out (which may be in), with the 11 round keys at keys, 176 bytes.
+
+### function `carryless_multiply_instruction`
+
+```c++
+[[gnu::always_inline]] inline auto carryless_multiply_instruction([[maybe_unused]] const ca::u64 a, [[maybe_unused]] const ca::u64 b, ca::u64& low, ca::u64& high) noexcept -> void;
+```
+
+The product of a and b as polynomials over two elements, 127 bits in low and high.
 
 ## `tls/impl/alert_codes.hpp`
 
@@ -12832,6 +13029,208 @@ count bytes were written at end().
 ```
 
 Room for a size of size bytes, filled in by close once what it counts is written; returns where it is.
+
+## `tls/impl/certificate.hpp`
+
+### enum `key_kind`
+
+```c++
+enum class key_kind : ca::byte;
+```
+
+The kinds of public keys ca verifies with; unknown for the others, which a certificate may have and nothing is verified with.
+
+### enum `signature_kind`
+
+```c++
+enum class signature_kind : ca::byte;
+```
+
+How a certificate is signed: ECDSA, RSASSA-PKCS1-v1_5 or Ed25519; unknown for the others, SHA-1's among them, which are never found good.
+
+### struct `certificate`
+
+```c++
+struct certificate final;
+```
+
+An X.509 certificate (RFC 5280 4.1) taken apart: its fields are parts of the DER it was read from, which must outlive it. What is read is what a path is judged by; the rest is stepped over.
+
+### variable `certificate::_whole`
+
+```c++
+ca::span<const ca::byte> _whole;
+```
+
+All of it; what is signed; the signature.
+
+### variable `certificate::_issuer`
+
+```c++
+ca::span<const ca::byte> _issuer;
+```
+
+The names of who signed it and of whom it is for, as they are written.
+
+### variable `certificate::_key`
+
+```c++
+ca::span<const ca::byte> _key;
+```
+
+Its key: a point, 32 bytes, or a modulus and an exponent.
+
+### variable `certificate::_names`
+
+```c++
+ca::span<const ca::byte> _names;
+```
+
+The names it is for besides its subject (subjectAltName), and those a certificate under it may and may not have (nameConstraints): the contents of each list.
+
+### variable `certificate::_not_before`
+
+```c++
+ca::i64 _not_before;
+```
+
+When it is valid, in seconds since 1970.
+
+### variable `certificate::_path_limit`
+
+```c++
+ca::u32 _path_limit;
+```
+
+How many authorities may come under it, when _has_path_limit.
+
+### variable `certificate::_usage`
+
+```c++
+ca::u16 _usage;
+```
+
+The first byte of its keyUsage, when _has_usage.
+
+### function `certificate::has_usable_key`
+
+```c++
+[[nodiscard]] auto has_usable_key(void) const noexcept -> bool;
+```
+
+Whether its key is one a signature of TLS can be verified with: of a kind known here, and for RSA of 2048 to 4096 bits.
+
+### variable `certificate::_has_constraints`
+
+```c++
+bool _has_constraints;
+```
+
+Whether it has basicConstraints, and says there it is an authority; a keyUsage; an extKeyUsage, and has serverAuth there; an extension marked critical that is not known here; extensions at all (version 3).
+
+### function `certificate::read`
+
+```c++
+[[nodiscard]] static auto read(ca::span<const ca::byte> der, self& out) noexcept -> bool;
+```
+
+Reads a certificate; false for what is not one, whole and no more.
+
+### function `certificate::is_signed_by`
+
+```c++
+[[nodiscard]] auto is_signed_by(const self& issuer) const noexcept -> bool;
+```
+
+Whether issuer's key signed this one. False as well for a signature or a key of a kind unknown here, and when the two do not go together.
+
+### function `certificate::is_for`
+
+```c++
+[[nodiscard]] auto is_for(ca::sv::str name) const noexcept -> bool;
+```
+
+Whether it is for name, a host name or an address as ca::tls::impl::is_server_name has them, by its subjectAltName alone (RFC 9525): a name without regard to case, a "*." entry for any one first label of a name that has two more, an address by its bytes.
+
+### function `certificate::allows`
+
+```c++
+[[nodiscard]] auto allows(const self& below) const noexcept -> bool;
+```
+
+Whether the names of below's subjectAltName, a certificate under this one, are within what this one's nameConstraints allow (RFC 5280 4.2.1.10): host names and addresses, the forms a server is named by. A "*." name is excluded by a constraint on any name it stands for. False as well for a name of another form when this one constrains that form at all, for a host name that is empty or begins with a dot, and for a constraint with a minimum or a maximum. Subjects are not looked at.
+
+### function `certificate::is_self_issued`
+
+```c++
+[[nodiscard]] auto is_self_issued(void) const noexcept -> bool;
+```
+
+Whether subject and issuer are the same: it signed itself, or its authority has its name.
+
+### function `read_address`
+
+```c++
+[[nodiscard]] auto read_address(ca::sv::str text, ca::span<ca::byte> out) noexcept -> ca::usz;
+```
+
+The 4 or 16 bytes of an address written as text, IPv4 with dots or IPv6 with colons; 0 when it is not one.
+
+## `tls/impl/certificate_store.hpp`
+
+### class `certificate_store`
+
+```c++
+class certificate_store final;
+```
+
+The certificates that are trusted, each a copy on the heap, and the judgment of a chain a server sent by them (RFC 5280 6, for a server of TLS).
+
+A path is looked for from the first certificate of the chain, the server's, to one of the store: each certificate signed by the key of the next, whose subject is its issuer, the next being one of the store or another of the chain. A certificate of the store ends a path whatever it is, an authority that signed itself or not, the server's own included. Then the path is judged: every certificate under the last an authority allowed to sign certificates (basicConstraints, keyUsage), no more of them under one than it allows, each for servers when it says what it is for, the server's for name and for signing; the names within what every authority constrains them to; nothing marked critical that is not known here; and all of them valid at the time given. Revocation is not looked up.
+
+Signatures are ECDSA on P-256 and P-384, RSASSA-PKCS1-v1_5 with keys of 2048 to 4096 bits, both with SHA-256, SHA-384 or SHA-512, and Ed25519.
+
+### function `certificate_store::add`
+
+```c++
+[[nodiscard]] auto add(ca::span<const ca::byte> der) noexcept -> ca::result<void>;
+```
+
+Trusts a certificate, DER. errc::invalid_argument for what is not one.
+
+### function `certificate_store::end`
+
+```c++
+auto end(void) noexcept -> void;
+```
+
+Forgets them all.
+
+### function `certificate_store::judge`
+
+```c++
+[[nodiscard]] auto judge(ca::borrowed_slice<const ca::span<const ca::byte>> chain, ca::sv::str name, ca::i64 now, ca::tls::impl::certificate& leaf) const noexcept -> ca::result<void, ca::tls::alert>;
+```
+
+Judges chain, the server's certificate first, for a server called name at the time now, in seconds since 1970; leaf is then the server's certificate, read from chain's bytes. alert::unknown_ca when no path leads to the store, alert::certificate_expired for one that does with a certificate not valid now, alert::bad_certificate for the rest: a chain that is empty, over 40 certificates or not well made, a name that is not the server's, a path refused for what its certificates are.
+
+## `tls/impl/chacha20.hpp`
+
+### function `chacha20`
+
+```c++
+auto chacha20(ca::span<const ca::byte> key, ca::span<const ca::byte> nonce, ca::u32 counter, ca::span<ca::byte> text) noexcept -> void;
+```
+
+ChaCha20 (RFC 8439 2.4): text, in place, becomes text xor the key stream of a 32-byte key and a 12-byte nonce from block counter on; the same call encrypts and decrypts. Additions, rotations and xors only: its time depends on the size of text alone.
+
+### function `chacha20_mac_key`
+
+```c++
+auto chacha20_mac_key(ca::span<const ca::byte> key, ca::span<const ca::byte> nonce, ca::span<ca::byte> mac_key) noexcept -> void;
+```
+
+The first 32 bytes of the key stream of block 0: the one-time key of Poly1305 (RFC 8439 2.6).
 
 ## `tls/impl/client_handshake.hpp`
 
@@ -12991,6 +13390,252 @@ Reads the body of a ClientHello. Fails with an alert: for one that is malformed,
 
 Whether value is among the 16-bit numbers of list.
 
+## `tls/impl/curve.hpp`
+
+### struct `curve_point`
+
+```c++
+template <ca::usz N>
+struct curve_point final;
+```
+
+A point of a curve in projective coordinates, in Montgomery form: (x / z, y / z), or the point at infinity when z is zero.
+
+### class `curve`
+
+```c++
+template <ca::usz N>
+class curve final;
+```
+
+A curve y^2 = x^3 - 3 x + b over a prime field of N limbs, of prime order: P-256, P-384. Sums and doubles are by the complete formulas of Renes, Costello and Batina (algorithms 4 and 6): one sequence of operations for every pair of points, the same point twice and the point at infinity included. multiply does four doubles and one sum per four bits of the scalar, the sum's operand read from all sixteen it can be: its time depends on N alone.
+
+### function `curve::curve`
+
+```c++
+constexpr curve(const number& prime, const number& order, const number& b, const number& x, const number& y) noexcept
+: _field{prime}, _order{order}, _b{}, _base{};
+```
+
+From the field's prime, the order, b and the base point, plain numbers.
+
+### function `curve::add`
+
+```c++
+constexpr auto add(point& out, const point& p, const point& q) const noexcept -> void;
+```
+
+p + q.
+
+### function `curve::twice`
+
+```c++
+constexpr auto twice(point& out, const point& p) const noexcept -> void;
+```
+
+p + p.
+
+### function `curve::multiply`
+
+```c++
+auto multiply(point& out, const number& scalar, const point& p) const noexcept -> void;
+```
+
+scalar, a plain number, times p.
+
+### function `curve::read`
+
+```c++
+[[nodiscard]] auto read(point& out, const ca::byte* const bytes) const noexcept -> bool;
+```
+
+The point two coordinates of 8 N big-endian bytes each name; false when they are not under the prime or not on the curve.
+
+### function `curve::coordinates`
+
+```c++
+[[nodiscard]] auto coordinates(number& x, number& y, const point& p) const noexcept -> bool;
+```
+
+The plain coordinates of p; false, and zeros, for the point at infinity.
+
+## `tls/impl/der_reader.hpp`
+
+### variable `DER_BOOLEAN`
+
+```c++
+inline constexpr ca::byte DER_BOOLEAN      = 0x01U;
+```
+
+What DER elements are named by, those read here.
+
+### class `der_reader`
+
+```c++
+class der_reader final;
+```
+
+Reads the elements of a DER encoding (X.690) one after the other: keys, signatures. Sizes are the shortest that say them, of at most two bytes, never indefinite; a first failure makes every later read empty, so that ok() is asked once at the end.
+
+### function `der_reader::ok`
+
+```c++
+[[nodiscard]] constexpr auto ok(void) const noexcept -> bool;
+```
+
+Whether every read so far found what it asked for.
+
+### function `der_reader::empty`
+
+```c++
+[[nodiscard]] constexpr auto empty(void) const noexcept -> bool;
+```
+
+Whether nothing is left; and so ok() && empty() is a whole encoding read.
+
+### function `der_reader::next`
+
+```c++
+[[nodiscard]] constexpr auto next(void) const noexcept -> ca::byte;
+```
+
+The type of the next element; 0 when there is none.
+
+### function `der_reader::element`
+
+```c++
+[[nodiscard]] constexpr auto element(const ca::byte type) noexcept -> ca::span<const ca::byte>;
+```
+
+The contents of the next element, which must be of this type.
+
+### function `der_reader::whole`
+
+```c++
+[[nodiscard]] constexpr auto whole(const ca::byte type) noexcept -> ca::span<const ca::byte>;
+```
+
+The next element whole, its type and size included, which must be of this type.
+
+### function `der_reader::any`
+
+```c++
+[[nodiscard]] constexpr auto any(void) noexcept -> ca::span<const ca::byte>;
+```
+
+The contents of the next element, of whatever type.
+
+### function `der_reader::maybe`
+
+```c++
+[[nodiscard]] constexpr auto maybe(const ca::byte type) noexcept -> ca::span<const ca::byte>;
+```
+
+The contents of the next element if it is of this type; nothing, and no failure, when it is not: a field that may be absent.
+
+### function `der_reader::positive`
+
+```c++
+[[nodiscard]] constexpr auto positive(void) noexcept -> ca::span<const ca::byte>;
+```
+
+The magnitude of the next element, a positive INTEGER written the shortest way, without its leading zero byte.
+
+## `tls/impl/disclosed.hpp`
+
+### function `disclose`
+
+```c++
+inline auto disclose([[maybe_unused]] const void* const data, [[maybe_unused]] const ca::usz size) noexcept -> void;
+```
+
+Says that size bytes at data, made from secrets, are no secret themselves: whether a key is well made, whether a tag is the one expected, a signature. It is said to the checker of constant time (tests/tls_constant_time.cpp under Valgrind, where secrets are undefined bytes and these become defined: memcheck's MAKE_MEM_DEFINED), so that it reports every branch on a secret but those on what is said here. By itself the program does nothing: on x86-64, five instructions that change no register; elsewhere, none.
+
+### function `disclosed`
+
+```c++
+template <typename T>
+[[nodiscard]] inline auto disclosed(T value) noexcept -> T;
+```
+
+value, disclosed.
+
+## `tls/impl/ecdsa.hpp`
+
+### variable `ECDSA_P256_MAX`
+
+```c++
+inline constexpr ca::usz ECDSA_P256_MAX = 72U;
+```
+
+ECDSA (FIPS 186-4 6) as TLS 1.3 has it: P-256 with SHA-256, P-384 with SHA-384, the hashing of content done here. Signatures are DER: a SEQUENCE of the two INTEGERs r and s. Public keys are points as shares are: 4, then two coordinates, 65 or 97 bytes.
+
+### variable `ECDSA_P256_MAX`
+
+```c++
+inline constexpr ca::usz ECDSA_P256_MAX = 72U;
+```
+
+The most a signature on P-256 takes.
+
+### function `ecdsa_p256_sign`
+
+```c++
+[[nodiscard]] auto ecdsa_p256_sign(ca::span<const ca::byte> key, ca::span<const ca::byte> content, ca::span<ca::byte> signature) noexcept -> ca::usz;
+```
+
+Signs content with a key of 32 big-endian bytes (p256_is_scalar), into signature, of ECDSA_P256_MAX bytes or more; returns the size. The number used once comes from the key and the content (RFC 6979): the same signature each time, and nothing asked of a random source. The time does not depend on the key.
+
+### function `ecdsa_p256_verify`
+
+```c++
+[[nodiscard]] auto ecdsa_p256_verify(ca::span<const ca::byte> point, ca::span<const ca::byte> content, ca::span<const ca::byte> signature) noexcept -> bool;
+```
+
+Whether signature is content's by the key that point is the public half of. False as well for a point off the curve and a signature that is not DER.
+
+### function `ecdsa_p256_verify_digest`
+
+```c++
+[[nodiscard]] auto ecdsa_p256_verify_digest(ca::span<const ca::byte> point, ca::span<const ca::byte> digest, ca::span<const ca::byte> signature) noexcept -> bool;
+```
+
+The same of a digest already made, of any hash: certificates are signed with others than the curve's own.
+
+## `tls/impl/ed25519.hpp`
+
+### function `ed25519_public`
+
+```c++
+auto ed25519_public(ca::span<const ca::byte> seed, ca::span<ca::byte> key) noexcept -> void;
+```
+
+Ed25519 (RFC 8032 5.1), the pure one: content is signed as it is, not its hash. Private keys are seeds of 32 bytes, public keys 32 bytes, signatures 64. Signing takes the same time whatever the seed.
+
+### function `ed25519_public`
+
+```c++
+auto ed25519_public(ca::span<const ca::byte> seed, ca::span<ca::byte> key) noexcept -> void;
+```
+
+The public key of a seed.
+
+### function `ed25519_sign`
+
+```c++
+auto ed25519_sign(ca::span<const ca::byte> seed, ca::span<const ca::byte> key, ca::span<const ca::byte> content, ca::span<ca::byte> signature) noexcept -> void;
+```
+
+Signs content with a seed and its public key, into the 64 bytes of signature: the same signature each time, nothing asked of a random source.
+
+### function `ed25519_verify`
+
+```c++
+[[nodiscard]] auto ed25519_verify(ca::span<const ca::byte> key, ca::span<const ca::byte> content, ca::span<const ca::byte> signature) noexcept -> bool;
+```
+
+Whether signature is content's by the owner of key. False as well for a key that is not a point written the one way there is, and for a signature whose second half is not under the order. The equation checked is the one without the cofactor, as most libraries have it.
+
 ## `tls/impl/engine_core.hpp`
 
 ### class `basic_engine_core`
@@ -13100,6 +13745,130 @@ using client_engine_core = ca::tls::impl::basic_engine_core<ca::tls::impl::clien
 
 A client's side of one.
 
+## `tls/impl/field25519.hpp`
+
+### struct `field25519`
+
+```c++
+struct field25519 final;
+```
+
+An integer modulo 2^255 - 19, the field of X25519 and Ed25519, in five limbs of 51 bits, least first, and its arithmetic. Limbs run a little over: every function takes and leaves them under 2^51 + 2^13, so a value has several forms until store writes the one under the modulus. No function branches on a value: times are fixed. Outputs may be the inputs.
+
+### function `field25519::load`
+
+```c++
+static constexpr auto load(self& out, const ca::byte* const bytes) noexcept -> void;
+```
+
+The low 255 bits of 32 little-endian bytes.
+
+### function `field25519::store`
+
+```c++
+static constexpr auto store(ca::byte* const bytes, const self& a) noexcept -> void;
+```
+
+The 32 little-endian bytes of the one integer under 2^255 - 19 that a stands for.
+
+### function `field25519::carry`
+
+```c++
+static constexpr auto carry(self& out, ca::u128 r0, ca::u128 r1, ca::u128 r2, ca::u128 r3, ca::u128 r4) noexcept -> void;
+```
+
+Carries five wide limbs into five under 2^51 + 2^13; what leaves the top comes back as 19 times itself.
+
+### function `field25519::add`
+
+```c++
+static constexpr auto add(self& out, const self& a, const self& b) noexcept -> void;
+```
+
+a + b; a - b, twice the modulus added first so that no limb goes under zero.
+
+### function `field25519::multiply`
+
+```c++
+static constexpr auto multiply(self& out, const self& a, const self& b) noexcept -> void;
+```
+
+a b; a times a small factor, under 2^32.
+
+### function `field25519::square`
+
+```c++
+static constexpr auto square(self& out, const self& a, const int count) noexcept -> void;
+```
+
+a squared count times over, count 1 or more.
+
+### function `field25519::run`
+
+```c++
+static constexpr auto run(self& run250, self& a11, const self& a) noexcept -> void;
+```
+
+a to the powers 2^250 - 1 and 11, from which the two below are made.
+
+### function `field25519::invert`
+
+```c++
+static constexpr auto invert(self& out, const self& a) noexcept -> void;
+```
+
+a to the power 2^255 - 21: its inverse, or zero for zero.
+
+### function `field25519::power_252_3`
+
+```c++
+static constexpr auto power_252_3(self& out, const self& a) noexcept -> void;
+```
+
+a to the power 2^252 - 3, (p - 5) / 8: what square roots are made of.
+
+### function `field25519::swap_if`
+
+```c++
+static constexpr auto swap_if(const ca::u64 bit, self& a, self& b) noexcept -> void;
+```
+
+Exchanges a and b when bit is 1, and does as much when it is 0.
+
+## `tls/impl/ghash.hpp`
+
+### class `ghash`
+
+```c++
+class ghash final;
+```
+
+A GHASH (NIST SP 800-38D 6.4) under way: the authenticator of GCM, a polynomial in a secret of 16 bytes over the field of 2^128 elements. Its products are carry-less multiplications of 64-bit halves, by the CPU's instruction or by integer multiplications of words with three bits in four left empty: no table, and a time that depends on the number of blocks alone.
+
+### function `ghash::begin`
+
+```c++
+auto begin(ca::span<const ca::byte> secret, bool instructions) noexcept -> void;
+```
+
+Nothing hashed yet, under a secret of 16 bytes; instructions as for aes128.
+
+### function `ghash::add`
+
+```c++
+auto add(ca::span<const ca::byte> bytes) noexcept -> void;
+```
+
+bytes, then zeros up to a multiple of 16 bytes.
+
+### function `ghash::end`
+
+```c++
+auto end(ca::span<ca::byte> hash) noexcept -> void;
+```
+
+The 16 bytes of the hash; the secret is forgotten.
+
 ## `tls/impl/handshake_message.hpp`
 
 ### variable `CLIENT_HELLO`
@@ -13208,6 +13977,159 @@ SHA-256 of nothing.
 
 Whether a is b, in a time that does not depend on where they differ.
 
+## `tls/impl/modulus.hpp`
+
+### struct `residue`
+
+```c++
+template <ca::usz N>
+struct residue final;
+```
+
+An integer of N 64-bit limbs, least first: one under a modulus, as itself or in Montgomery form (times 2^(64 N)), whichever the function it is given to says.
+
+### class `modulus`
+
+```c++
+template <ca::usz N>
+class modulus final;
+```
+
+Arithmetic modulo an odd number of N limbs with its top bit set or not, prime where invert is used: the fields and the orders of the curves. Operands are under the modulus, and so are results. Nothing branches on a value or indexes by one: the time of every function depends on N alone, but power's, which also depends on its exponent and is given public ones only. Outputs may be the inputs.
+
+### function `modulus::modulus`
+
+```c++
+explicit constexpr modulus(const number& value) noexcept
+: _value{value}, _one{}, _square{}, _negative_inverse{0U};
+```
+
+The modulus value, odd.
+
+### function `modulus::one`
+
+```c++
+[[nodiscard]] constexpr auto one(void) const noexcept -> const number&;
+```
+
+1 in Montgomery form.
+
+### function `modulus::add`
+
+```c++
+constexpr auto add(number& out, const number& a, const number& b) const noexcept -> void;
+```
+
+a + b, a - b; in either form, the same for all three.
+
+### function `modulus::multiply`
+
+```c++
+constexpr auto multiply(number& out, const number& a, const number& b) const noexcept -> void;
+```
+
+a b / 2^(64 N): the product of two Montgomery forms in that form, a Montgomery form times a plain number as a plain number.
+
+### function `modulus::enter`
+
+```c++
+constexpr auto enter(number& out, const number& a) const noexcept -> void;
+```
+
+A plain number into Montgomery form, and back.
+
+### function `modulus::power`
+
+```c++
+constexpr auto power(number& out, const number& a, const number& exponent) const noexcept -> void;
+```
+
+a, in Montgomery form, to the power exponent, a public number; and its inverse modulo a prime, its power modulus - 2 (zero for zero).
+
+### function `modulus::read`
+
+```c++
+[[nodiscard]] constexpr auto read(number& out, const ca::byte* const bytes) const noexcept -> bool;
+```
+
+The plain number that 8 N big-endian bytes spell; false, in the same time, when it is not under the modulus.
+
+### function `modulus::reduce`
+
+```c++
+constexpr auto reduce(number& out, const ca::byte* const bytes, const ca::usz size) const noexcept -> void;
+```
+
+The plain number that size big-endian bytes spell, of any size, modulo the modulus.
+
+### function `modulus::write`
+
+```c++
+static constexpr auto write(ca::byte* const bytes, const number& a) noexcept -> void;
+```
+
+The 8 N big-endian bytes of a plain number.
+
+### function `modulus::is_zero`
+
+```c++
+[[nodiscard]] static constexpr auto is_zero(const number& a) noexcept -> ca::u64;
+```
+
+All ones when a is zero, when a and b are the same; zero otherwise.
+
+### function `modulus::choose`
+
+```c++
+static constexpr auto choose(number& out, const number& a, const number& b, const ca::u64 mask) noexcept -> void;
+```
+
+b when mask is all ones, a when it is zero.
+
+## `tls/impl/nist_curves.hpp`
+
+### variable `P256`
+
+```c++
+inline constexpr ca::tls::impl::curve<4U> P256;
+```
+
+P-256 (secp256r1) and P-384 (secp384r1), FIPS 186-4 D.1.2: the prime, the order, b and the base point of each.
+
+## `tls/impl/p256.hpp`
+
+### function `p256_is_scalar`
+
+```c++
+[[nodiscard]] auto p256_is_scalar(ca::span<const ca::byte> scalar) noexcept -> bool;
+```
+
+The key agreement on P-256 (NIST SP 800-56A 5.7.1.2). Scalars are 32 big-endian bytes, shares 65: 4, then the two coordinates of a point. Times do not depend on the scalar.
+
+### function `p256_is_scalar`
+
+```c++
+[[nodiscard]] auto p256_is_scalar(ca::span<const ca::byte> scalar) noexcept -> bool;
+```
+
+Whether 32 bytes are a scalar: neither zero nor the order or more.
+
+### function `p256_share`
+
+```c++
+auto p256_share(ca::span<const ca::byte> scalar, ca::span<ca::byte> share) noexcept -> void;
+```
+
+The public share of a scalar: the scalar times the base point.
+
+### function `p256_agree`
+
+```c++
+[[nodiscard]] auto p256_agree(ca::span<const ca::byte> scalar, ca::span<const ca::byte> share, ca::span<ca::byte> secret) noexcept -> bool;
+```
+
+Writes the 32 bytes shared with the owner of a share: the first coordinate of scalar times it. False when the share is not 65 bytes or not a point of the curve.
+
 ## `tls/impl/pem.hpp`
 
 ### struct `pem_block`
@@ -13233,6 +14155,48 @@ The next block of text, which then starts after it; nothing when there is none.
 ```
 
 Decodes base64, line breaks skipped, into out, which has room for 3 bytes of every 4 characters; returns the size. errc::invalid_argument for anything else.
+
+## `tls/impl/poly1305.hpp`
+
+### class `poly1305`
+
+```c++
+class poly1305 final;
+```
+
+A Poly1305 (RFC 8439 2.5) under way: the authenticator of one message under a key used once. Multiplications of 64-bit limbs and no branch on what it holds: its time depends on the size of the message alone.
+
+### function `poly1305::begin`
+
+```c++
+auto begin(ca::span<const ca::byte> key) noexcept -> void;
+```
+
+Nothing authenticated yet, under a 32-byte key.
+
+### function `poly1305::add`
+
+```c++
+auto add(ca::span<const ca::byte> bytes) noexcept -> void;
+```
+
+bytes, after those given before.
+
+### function `poly1305::pad`
+
+```c++
+auto pad(void) noexcept -> void;
+```
+
+Zeros up to the next multiple of 16 bytes, none when at one (RFC 8439 2.8).
+
+### function `poly1305::end`
+
+```c++
+auto end(ca::span<ca::byte> tag) noexcept -> void;
+```
+
+The 16-byte tag of everything added; the key is forgotten.
 
 ## `tls/impl/record_keys.hpp`
 
@@ -13291,6 +14255,97 @@ auto wipe(const ca::tls::crypto& crypto) noexcept -> void;
 ```
 
 Forgets them.
+
+## `tls/impl/rsa.hpp`
+
+### enum `rsa_hash`
+
+```c++
+enum class rsa_hash : ca::byte;
+```
+
+The hash of an RSA signature.
+
+### variable `RSA_MAX`
+
+```c++
+inline constexpr ca::usz RSA_MAX = 512U;
+```
+
+The most an RSA signature takes, and the salt of those made here.
+
+### class `rsa_public`
+
+```c++
+class rsa_public final;
+```
+
+The public half of an RSA key (RFC 8017), and what it verifies: RSASSA-PSS as TLS 1.3 has it for handshakes (SHA-256, MGF1 with SHA-256, a salt of 32 bytes), and RSASSA-PKCS1-v1_5 as certificates are signed.
+
+### function `rsa_public::size`
+
+```c++
+[[nodiscard]] auto size(void) const noexcept -> ca::usz;
+```
+
+How many bytes a signature is: the modulus's.
+
+### function `rsa_public::begin`
+
+```c++
+[[nodiscard]] auto begin(ca::span<const ca::byte> modulus, ca::span<const ca::byte> exponent) noexcept -> bool;
+```
+
+Takes a modulus and an exponent, big-endian without a zero byte first, as a DER INTEGER has them. False for a modulus under 2048 bits, over 4096 or even, and for an exponent that is even, under 3 or over 64 bits.
+
+### function `rsa_public::verify_pss`
+
+```c++
+[[nodiscard]] auto verify_pss(ca::span<const ca::byte> content, ca::span<const ca::byte> signature) const noexcept -> bool;
+```
+
+Whether signature is content's.
+
+### function `rsa_public::apply`
+
+```c++
+[[nodiscard]] auto apply(ca::span<const ca::byte> signature, ca::span<ca::byte> out) const noexcept -> bool;
+```
+
+The size() bytes of signature to the power of the exponent; false when they are not size() or not under the modulus.
+
+### class `rsa_private`
+
+```c++
+class rsa_private final;
+```
+
+An RSA key, and what it signs: RSASSA-PSS as rsa_public verifies it. The power is taken modulo each prime and the two put together (RFC 8017 5.1.2, 2 b), then checked with the public half before it leaves, so that a fault gives nothing away. The time of sign_pss depends on the sizes of the primes only.
+
+### function `rsa_private::begin`
+
+```c++
+[[nodiscard]] auto begin(ca::span<const ca::byte> modulus, ca::span<const ca::byte> exponent, ca::span<const ca::byte> first, ca::span<const ca::byte> second,
+    ca::span<const ca::byte> first_exponent, ca::span<const ca::byte> second_exponent, ca::span<const ca::byte> coefficient) noexcept -> bool;
+```
+
+Takes the fields of an RSAPrivateKey (RFC 8017 A.1.2) but the private exponent: modulus, public exponent, the two primes, the exponent of each and the coefficient, big-endian without a zero byte first. False for what rsa_public refuses, for primes that are not half of the modulus each, and for fields that do not go together: one power is taken and checked.
+
+### function `rsa_private::end`
+
+```c++
+auto end(void) noexcept -> void;
+```
+
+Forgets the key.
+
+### function `rsa_private::sign_pss`
+
+```c++
+[[nodiscard]] auto sign_pss(ca::span<const ca::byte> content, ca::span<const ca::byte> salt, ca::span<ca::byte> signature) const noexcept -> bool;
+```
+
+Signs content with a salt of RSA_SALT random bytes into the size() bytes of signature. False when the check of the result fails, which a sound key and machine do not see.
 
 ## `tls/impl/secret.hpp`
 
@@ -13460,6 +14515,74 @@ Whether name can be a server's: a host name in ASCII without a dot at its end, o
 
 Whether a server's name is an IP address, which is never sent as a name (RFC 6066 3): no top-level domain is made of digits, and no host name has a colon.
 
+## `tls/impl/sha256.hpp`
+
+### class `sha256`
+
+```c++
+class sha256 final;
+```
+
+A SHA-256 (FIPS 180-4) under way: 104 bytes, copied as bytes. Its time depends on the size of what is hashed only.
+
+### function `sha256::begin`
+
+```c++
+auto begin(void) noexcept -> void;
+```
+
+Nothing hashed yet.
+
+### function `sha256::add`
+
+```c++
+auto add(ca::span<const ca::byte> bytes) noexcept -> void;
+```
+
+bytes, after those given before.
+
+### function `sha256::end`
+
+```c++
+auto end(ca::span<ca::byte> digest) noexcept -> void;
+```
+
+The digest of everything added, into 32 bytes; begin comes next.
+
+## `tls/impl/sha512.hpp`
+
+### class `sha512`
+
+```c++
+class sha512 final;
+```
+
+A SHA-512 or a SHA-384 (FIPS 180-4) under way: Ed25519 hashes with the first, signatures on P-384 with the second. Messages under 2^61 bytes. Its time depends on the size of what is hashed only.
+
+### function `sha512::begin`
+
+```c++
+auto begin(void) noexcept -> void;
+```
+
+Nothing hashed yet: SHA-512, or SHA-384.
+
+### function `sha512::add`
+
+```c++
+auto add(ca::span<const ca::byte> bytes) noexcept -> void;
+```
+
+bytes, after those given before.
+
+### function `sha512::end`
+
+```c++
+auto end(ca::span<ca::byte> digest) noexcept -> void;
+```
+
+The digest of everything added, as many bytes of it as digest has room for: 64 of SHA-512, 48 of SHA-384.
+
 ## `tls/impl/transcript.hpp`
 
 ### class `transcript`
@@ -13526,6 +14649,146 @@ auto wipe(void) noexcept -> void;
 ```
 
 Forgets it.
+
+## `tls/impl/wide_modulus.hpp`
+
+### struct `wide_number`
+
+```c++
+struct wide_number final;
+```
+
+An integer of up to 4096 bits in 64-bit limbs, least first; those past the size of the modulus it is used under are zero.
+
+### class `wide_modulus`
+
+```c++
+class wide_modulus final;
+```
+
+Arithmetic modulo an odd number whose size is known when it runs, of 2 to 64 limbs: the moduli of RSA and their primes. As ca::tls::impl::modulus, operands and results are under the modulus, products are Montgomery's, and outputs may be the inputs. The modulus may be a secret itself: the time of every function depends on the number of its limbs and on nothing else of it or of the operands, but power_public's, which depends on its exponent.
+
+### function `wide_modulus::size`
+
+```c++
+[[nodiscard]] auto size(void) const noexcept -> ca::usz;
+```
+
+How many limbs, and how many bits, the modulus has.
+
+### function `wide_modulus::one`
+
+```c++
+[[nodiscard]] auto one(void) const noexcept -> const number&;
+```
+
+1 in Montgomery form.
+
+### function `wide_modulus::begin`
+
+```c++
+[[nodiscard]] auto begin(ca::span<const ca::byte> bytes) noexcept -> bool;
+```
+
+Takes the modulus that big-endian bytes spell, without a zero byte first. False when it is even, under 2 limbs or over 64.
+
+### function `wide_modulus::end`
+
+```c++
+auto end(void) noexcept -> void;
+```
+
+Forgets the modulus.
+
+### function `wide_modulus::add`
+
+```c++
+auto add(number& out, const number& a, const number& b) const noexcept -> void;
+```
+
+a + b, a - b; in either form, the same for all three.
+
+### function `wide_modulus::multiply`
+
+```c++
+auto multiply(number& out, const number& a, const number& b) const noexcept -> void;
+```
+
+a b / 2^(64 size()): the product of two Montgomery forms in that form, a Montgomery form times a plain number as a plain number.
+
+### function `wide_modulus::enter`
+
+```c++
+auto enter(number& out, const number& a) const noexcept -> void;
+```
+
+A plain number into Montgomery form, and back.
+
+### function `wide_modulus::power`
+
+```c++
+auto power(number& out, const number& a, const number& exponent) const noexcept -> void;
+```
+
+a, in Montgomery form, to the power exponent, a secret of as many limbs as the modulus: four squares and one product per four bits, the product's operand read from all sixteen it can be.
+
+### function `wide_modulus::power_public`
+
+```c++
+auto power_public(number& out, const number& a, ca::u64 exponent) const noexcept -> void;
+```
+
+a, in Montgomery form, to the power exponent, which is public and not zero.
+
+### function `wide_modulus::read`
+
+```c++
+[[nodiscard]] auto read(number& out, ca::span<const ca::byte> bytes) const noexcept -> bool;
+```
+
+The plain number that big-endian bytes spell; false, in the same time, when it is not under the modulus. bytes are no more than 8 size().
+
+### function `wide_modulus::reduce`
+
+```c++
+auto reduce(number& out, const ca::u64* limbs, ca::usz count) const noexcept -> void;
+```
+
+The plain number of count limbs at limbs, of any size, modulo the modulus.
+
+### function `wide_modulus::write`
+
+```c++
+static auto write(ca::span<ca::byte> bytes, const number& a) noexcept -> void;
+```
+
+The big-endian bytes of a plain number, as many as bytes has: zeros first when that is more than the number needs, its low bytes when it is less.
+
+### function `wide_modulus::load`
+
+```c++
+static auto load(number& out, ca::span<const ca::byte> bytes) noexcept -> void;
+```
+
+The limbs of the number big-endian bytes spell, of 512 at most.
+
+## `tls/impl/x25519.hpp`
+
+### function `x25519`
+
+```c++
+[[nodiscard]] auto x25519(ca::span<const ca::byte> scalar, ca::span<const ca::byte> point, ca::span<ca::byte> product) noexcept -> bool;
+```
+
+X25519 (RFC 7748 5): writes the 32 bytes of scalar times point, both of 32 bytes; the scalar is clamped, the top bit of point ignored, a point past 2^255 - 19 taken modulo it. False when the product is all zero: point was of small order, and nothing was shared. A Montgomery ladder of 255 steps, each the same whatever the scalar: no branch nor index depends on it, on the point or on the product.
+
+### function `x25519_share`
+
+```c++
+auto x25519_share(ca::span<const ca::byte> scalar, ca::span<ca::byte> share) noexcept -> void;
+```
+
+The public share of a scalar: x25519 with the base point, 9.
 
 ## `trace/`
 

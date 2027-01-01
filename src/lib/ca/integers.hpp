@@ -9,6 +9,7 @@
 #include "1-primitives/integers/i8.hpp"
 #include "1-primitives/integers/isz.hpp"
 #include "1-primitives/integers/sint.hpp"
+#include "1-primitives/integers/u128.hpp"
 #include "1-primitives/integers/u16.hpp"
 #include "1-primitives/integers/u32.hpp"
 #include "1-primitives/integers/u64.hpp"

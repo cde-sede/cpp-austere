@@ -1,13 +1,25 @@
 // expect: exit 0
-// ca::tls::openssl behind ca::tls::crypto, and what stands on it: SHA-256, HMAC (RFC 4231), the key
-// schedule (the secrets of RFC 8448 3), both ciphers and their tampering, both key agreements
-// (with the base point as the peer, the secret is one's own share), in one step or two, keys that are
-// refused, PEM, a signature made by another program with a certified P-384 key.
+// The host's OpenSSL (tests/tls/openssl.hpp) behind ca::tls::crypto, then ca::tls::native (codes
+// past 100), and what
+// stands on them: SHA-256, HMAC (RFC 4231), the key schedule (the secrets of RFC 8448 3), both
+// ciphers and their tampering, both key agreements (with the base point as the peer, the secret is
+// one's own share), in one step or two, keys that are refused, PEM, a signature made by another
+// program with a certified P-384 key. Then what one seals the other opens, they agree on both
+// groups, and what one signs with the server's key, on P-256 and RSA's, the other verifies with its
+// certificate. Then
+// OpenSSL as the oracle of ca's own signatures: what it signs on P-256, ca verifies, on every size
+// of content, and refuses once changed; what it signs with Ed25519, ca signs the same; what it
+// signs with RSA keys of four sizes, ca verifies.
 #include "5-collections/tls/credentials.hpp"
-#include "6-resources/tls/openssl.hpp"
+#include "5-collections/tls/impl/ecdsa.hpp"
+#include "5-collections/tls/impl/ed25519.hpp"
+#include "5-collections/tls/impl/rsa.hpp"
+#include "5-collections/tls/native.hpp"
 #include "5-collections/tls/roots.hpp"
 #include "tls/authority.hpp"
 #include "tls/client.hpp"
+#include "tls/openssl.hpp"
+#include "tls/rsa.hpp"
 
 namespace {
 
@@ -174,23 +186,186 @@ namespace {
 		return certified->cleanup() && roots->cleanup() ? 0 : 54;
 	}
 
+	auto all(const ca::tls::crypto& c) noexcept -> int {
+		int failed = schedule(c);
+		if (failed == 0)
+			failed = ciphers(c, ca::tls::cipher::aes_128_gcm);
+		if (failed == 0)
+			failed = ciphers(c, ca::tls::cipher::chacha20_poly1305);
+		if (failed == 0)
+			failed = agreements(c);
+		if (failed == 0)
+			failed = keys(c);
+		if (failed == 0)
+			failed = signatures(c);
+		return failed;
+	}
+
+	/* What one of them seals, the other opens: both ciphers, each way. */
+	auto across(const ca::tls::crypto& one, const ca::tls::crypto& other) noexcept -> int {
+		for (const ca::tls::cipher cipher : {ca::tls::cipher::aes_128_gcm, ca::tls::cipher::chacha20_poly1305}) {
+			ca::tls::impl::secret secret{};
+			secret._bytes[0] = 7U;
+			ca::tls::impl::record_keys ours{};
+			ca::tls::impl::record_keys theirs{};
+			if (!ours.set(one, cipher, secret) || !theirs.set(other, cipher, secret))
+				return 60;
+			ca::byte text[2000];
+			for (ca::usz size = 0U; size <= sizeof(text); size += 37U) {
+				ca::fill_bytes(text, 0x5aU, size);
+				ca::byte tag[16];
+				const ca::byte header[5] = {23U, 3U, 3U, static_cast<ca::byte>((size + 16U) >> 8U), static_cast<ca::byte>(size + 16U)};
+				if (!ours.seal(one, header, ca::span<ca::byte>{text, size}, tag) || !theirs.open(other, header, ca::span<ca::byte>{text, size}, tag))
+					return 61;
+				for (ca::usz i = 0U; i < size; ++i)
+					if (text[i] != 0x5aU)
+						return 62;
+			}
+			ours.wipe(one);
+			theirs.wipe(other);
+		}
+		ca::byte share[32];
+		ca::byte answer[32];
+		ca::byte secret[32];
+		ca::byte theirs[32];
+		const auto offered = one.offer(ca::tls::group::x25519, share);
+		if (!offered || !other.agree(ca::tls::group::x25519, share, answer, theirs) || !one.complete(*offered, ca::tls::group::x25519, answer, secret))
+			return 63;
+		one.free_key(*offered);
+		for (int i = 0; i < 32; ++i)
+			if (secret[i] != theirs[i])
+				return 64;
+		ca::byte point[65];
+		ca::byte reply[65];
+		const auto curve = one.offer(ca::tls::group::secp256r1, point);
+		if (!curve || !other.agree(ca::tls::group::secp256r1, point, reply, theirs) || !one.complete(*curve, ca::tls::group::secp256r1, reply, secret))
+			return 65;
+		one.free_key(*curve);
+		for (int i = 0; i < 32; ++i)
+			if (secret[i] != theirs[i])
+				return 66;
+		return 0;
+	}
+
+	/* What one signs with the server's key, the other verifies with the key of its certificate. */
+	auto signed_across(const ca::tls::crypto& one, const ca::tls::crypto& other, const bool rsa) noexcept -> int {
+		using scheme = ca::tls::signature_scheme;
+		auto roots = ca::tls::roots<>::make(other, rsa ? ca::sv::str{tls_test::RSA_ROOT} : ca::sv::str{tls_test::ROOT});
+		auto certified = ca::tls::credentials<>::make(one, rsa ? ca::sv::str{tls_test::RSA_CHAIN} : ca::sv::str{tls_test::CHAIN}, rsa ? ca::sv::str{tls_test::RSA_KEY} : ca::sv::str{tls_test::CHAIN_KEY});
+		const scheme how = rsa ? scheme::rsa_pss_rsae_sha256 : scheme::ecdsa_secp256r1_sha256;
+		if (!roots || !certified || certified->identity().key()._scheme != how)
+			return 70;
+		ca::tls::impl::byte_reader list{certified->identity().certificates().without_prefix(8U)};
+		ca::span<const ca::byte> chain[2];
+		const ca::usz count = rsa ? 1U : 2U;
+		for (ca::usz i = 0U; i < count; ++i) {
+			chain[i] = list.vector(3U);
+			(void)list.vector(2U);
+		}
+		const auto key = other.verify_chain(roots->trust().roots(), ca::borrowed_slice<const ca::span<const ca::byte>>{chain, count}, "localhost");
+		if (!key)
+			return 71;
+		ca::byte content[300];
+		for (ca::usz size = 0U; size <= sizeof(content); size += rsa ? 23U : 7U) {
+			ca::fill_bytes(content, static_cast<ca::byte>(size), size);
+			ca::byte signature[512];
+			const auto made = one.sign(certified->identity().key(), ca::span<const ca::byte>{content, size}, signature);
+			if (!made || !other.verify(*key, how, ca::span<const ca::byte>{content, size}, ca::span<const ca::byte>{signature, *made}))
+				return 72;
+			if (other.verify(*key, how, ca::span<const ca::byte>{content, size + 1U}, ca::span<const ca::byte>{signature, *made}))
+				return 73;
+		}
+		other.free_key(*key);
+		return certified->cleanup() && roots->cleanup() ? 0 : 74;
+	}
+
+	/* The keys of RFC 6979 A.2.5 and RFC 8032 7.1, as PKCS #8, loaded by both. */
+	auto oracle(const ca::tls::crypto& openssl, const ca::tls::crypto& native) noexcept -> int {
+		ca::byte der[160];
+		ca::byte point[65];
+		unhex("308187020100301306072a8648ce3d020106082a8648ce3d030107046d306b0201010420c9afa9d845ba75166b5c215767b1d6934e50c3db36e89b127b8a622b120f6721a1440342000460fed4ba255a9d31c961eb74c6356d68c049b8923b61fa6ce669622e60f29fb67903fe1008b8bc99a41ae9e95628bc64f2f1b20c2d7e9f5177a3c294d4462299", der);
+		unhex("0460fed4ba255a9d31c961eb74c6356d68c049b8923b61fa6ce669622e60f29fb67903fe1008b8bc99a41ae9e95628bc64f2f1b20c2d7e9f5177a3c294d4462299", point);
+		const auto theirs = openssl.load_key(ca::span<const ca::byte>{der, 138U});
+		unhex("302e020100300506032b6570042204209d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60", der);
+		const auto edwards = openssl.load_key(ca::span<const ca::byte>{der, 48U});
+		const auto ours = native.load_key(ca::span<const ca::byte>{der, 48U});
+		if (!theirs || !edwards || !ours || theirs->_scheme != ca::tls::signature_scheme::ecdsa_secp256r1_sha256 || edwards->_scheme != ours->_scheme)
+			return 80;
+		ca::byte owner[32];
+		unhex("d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a", owner);
+		ca::byte content[300];
+		for (ca::usz size = 0U; size <= sizeof(content); ++size) {
+			ca::fill_bytes(content, static_cast<ca::byte>(size * 3U), size);
+			const ca::span<const ca::byte> whole{content, size};
+			ca::byte signature[128];
+			const auto made = openssl.sign(*theirs, whole, signature);
+			if (!made || !ca::tls::impl::ecdsa_p256_verify(point, whole, ca::span<const ca::byte>{signature, *made}))
+				return 81;
+			signature[*made - 1U - size % 40U] = static_cast<ca::byte>(signature[*made - 1U - size % 40U] ^ 1U);
+			if (ca::tls::impl::ecdsa_p256_verify(point, whole, ca::span<const ca::byte>{signature, *made}))
+				return 82;
+			ca::byte same[64];
+			const auto one = openssl.sign(*edwards, whole, signature);
+			const auto other = native.sign(*ours, whole, same);
+			if (!one || !other || *one != 64U || *other != 64U || !ca::tls::impl::ed25519_verify(owner, whole, ca::span<const ca::byte>{signature, 64U}))
+				return 83;
+			for (int i = 0; i < 64; ++i)
+				if (signature[i] != same[i])
+					return 84;
+		}
+		openssl.free_key(*theirs);
+		openssl.free_key(*edwards);
+		native.free_key(*ours);
+		static ca::byte whole[2400];
+		for (const tls_test::rsa_key& k : tls_test::RSA_KEYS) {
+			const ca::sv::str form{k.pkcs8};
+			const ca::sv::str number{k.modulus};
+			ca::byte modulus[512];
+			const ca::byte exponent[3] = {1U, 0U, 1U};
+			unhex(form, whole);
+			unhex(number, modulus);
+			ca::tls::impl::rsa_public half;
+			const auto key = openssl.load_key(ca::span<const ca::byte>{whole, form.size() / 2U});
+			if (!key || !half.begin(ca::span<const ca::byte>{modulus, number.size() / 2U}, exponent))
+				return 85;
+			for (ca::usz size = 0U; size <= sizeof(content); size += 29U) {
+				const ca::span<const ca::byte> part{content, size};
+				ca::byte signature[512];
+				const auto made = openssl.sign(*key, part, signature);
+				if (!made || !half.verify_pss(part, ca::span<const ca::byte>{signature, *made}))
+					return 86;
+				signature[size % *made] = static_cast<ca::byte>(signature[size % *made] ^ 8U);
+				if (half.verify_pss(part, ca::span<const ca::byte>{signature, *made}))
+					return 87;
+			}
+			openssl.free_key(*key);
+		}
+		return 0;
+	}
+
 } // namespace
 
 auto main(void) -> int {
-	auto openssl = ca::tls::openssl::make();
+	auto openssl = tls_test::openssl::make();
 	if (!openssl)
 		return openssl.error().cleanup() ? 1 : 2;
-	const ca::tls::crypto c = openssl->crypto();
-	int failed = schedule(c);
+	ca::tls::native native;
+	int failed = all(openssl->crypto());
+	if (failed == 0 && (failed = all(native.crypto())) != 0)
+		failed += 100;
 	if (failed == 0)
-		failed = ciphers(c, ca::tls::cipher::aes_128_gcm);
+		failed = across(native.crypto(), openssl->crypto());
 	if (failed == 0)
-		failed = ciphers(c, ca::tls::cipher::chacha20_poly1305);
+		failed = across(openssl->crypto(), native.crypto());
 	if (failed == 0)
-		failed = agreements(c);
+		failed = signed_across(native.crypto(), openssl->crypto(), false);
 	if (failed == 0)
-		failed = keys(c);
+		failed = signed_across(openssl->crypto(), native.crypto(), false);
+	if (failed == 0 && (failed = signed_across(native.crypto(), openssl->crypto(), true)) != 0)
+		failed += 5;
+	if (failed == 0 && (failed = signed_across(openssl->crypto(), native.crypto(), true)) != 0)
+		failed += 5;
 	if (failed == 0)
-		failed = signatures(c);
+		failed = oracle(openssl->crypto(), native.crypto());
 	return openssl->cleanup() ? failed : 3;
 }

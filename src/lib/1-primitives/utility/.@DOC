@@ -8,6 +8,7 @@ The `<utility>` basics, without the standard library:
 | `ca::swap(a, b)` | exchanges by move; arrays element by element |
 | `ca::addressof(x)` | the address of x, ignoring an overloaded `operator&` |
 | `ca::declval<T>()` | a T&& in unevaluated contexts (decltype, requires) |
+| `ca::opaque(v)` | v as a value the compiler knows nothing of: masks made from secrets stay arithmetic |
 | `ca::initializer_list<E>` | what a braced list `{1, 2, 3}` binds to |
 | `ca_offset_of(T, member)` | offsetof: member's byte offset in the standard-layout T, a constant |
 

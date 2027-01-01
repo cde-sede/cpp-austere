@@ -3,7 +3,7 @@
 #include "ca/alert_of.hpp"
 #include "ca/fetch.hpp"
 #include "ca/file.hpp"
-#include "ca/openssl.hpp"
+#include "ca/native.hpp"
 #include "ca/print.hpp"
 #include "ca/roots.hpp"
 
@@ -19,10 +19,8 @@ auto main(const int count, const char* const* const arguments) -> int {
 	if (!ca::sys::close(*fd) || !size)
 		return 2;
 
-	auto openssl = ca::tls::openssl::make();
-	if (!openssl)
-		return 3;
-	auto roots = ca::tls::roots<>::make(openssl->crypto(), ca::sv::str{pem, *size});
+	ca::tls::native native;
+	auto roots = ca::tls::roots<>::make(native.crypto(), ca::sv::str{pem, *size});
 	if (!roots)
 		return 4;
 	auto reply = ca::http::fetch(ca::sys::ipv4_endpoint::loopback(8443U), {.target = "/ping", .authority = "localhost:8443"}, {.limits = {.max_body = 1024U}, .tls = roots->trust()});
@@ -36,5 +34,5 @@ auto main(const int count, const char* const* const arguments) -> int {
 	}
 	(void)ca::print("{} {}", reply->status(), reply->body());
 	const bool pong = reply->status() == 200U;
-	return reply->cleanup() && roots->cleanup() && openssl->cleanup() && pong ? 0 : 6;
+	return reply->cleanup() && roots->cleanup() && pong ? 0 : 6;
 }

@@ -10,6 +10,7 @@ nothing else from here.
 | `tls::credentials<A>`, `tls::identity` | a certificate chain and its key, from PEM; what connections borrow of them |
 | `tls::roots<A>`, `tls::trust` | the certificates a client trusts others by; what connections borrow of them |
 | `tls::crypto`, `tls::crypto_table` | the cryptography, as a table of functions and what they work with |
+| `tls::native` | the cryptography ca does itself: all of it |
 | `tls::sha256_state`, `tls::aead_state` | the memory an implementation keeps a computation in |
 | `tls::cipher`, `tls::group`, `tls::signature_scheme`, `tls::private_key` | what the functions are asked for |
 | `tls::alert`, `tls::alert_of(error)` | why a connection ended |
@@ -19,14 +20,111 @@ This is new code nobody outside has reviewed. Keep a proven TLS proxy in front o
 ### The cryptography
 
 `crypto_table` is all of it: SHA-256, two ciphers, a key agreement, loading a key and signing with
-it, and for clients checking certificates and signatures. The one implementation there is, `ca::tls::openssl` (layer 6), asks the host's libcrypto.
+it, and for clients checking certificates and signatures.
+
+- `ca::tls::native` is ca's own: no library, nothing of the host but its random source, its clock
+  and the file of the certificates it trusts, any thread, every platform. It does SHA-256,
+  AES-128-GCM, ChaCha20-Poly1305, both key agreements (X25519 and P-256), loads P-256, Ed25519 and
+  RSA keys and signs with them, in constant time, and judges certificates and verifies what their
+  keys signed. `ca::tls::native{}` is all a server and a client need. Made over another crypto
+  (`ca::tls::native native{other};`), it hands it the keys of other kinds; alone, those fail with
+  `errc::not_supported`.
+- The host's OpenSSL, which ca used before it had its own, is now a header of the tests
+  (`tests/tls/openssl.hpp`): what `native` is held against, loaded when a test makes one. The
+  library neither loads nor names it.
+
+AES-128-GCM is done by the CPU's own instructions where ca knows them (AES-NI and PCLMULQDQ on
+x86-64), and elsewhere, ARM for now included, by logic on 64-bit words: no table indexed by a secret
+either way, the same results, some thirty times slower. ChaCha20-Poly1305 costs the same everywhere.
+
+Signatures on P-256 are deterministic (RFC 6979), as Ed25519's are by nature: signing asks nothing
+of the random source. RSA's are RSASSA-PSS with a salt of 32 random bytes, on keys of 2048 to 4096
+bits with two primes; the power is taken modulo each prime, in a time that depends on their sizes
+only, and checked with the public key before the signature leaves. Signatures are verified by keys
+on P-256 and P-384, Ed25519 keys and RSA keys of 2048 to 4096 bits (RSASSA-PSS in the handshake;
+in certificates ECDSA with SHA-256, SHA-384 or SHA-512, Ed25519 and RSASSA-PKCS1-v1_5 with the
+same hashes).
+
+Certificates are X.509 as RFC 5280 has it, read strictly (DER, nothing left over) and judged for a
+server: a path is looked for from the server's certificate, through those it sent in any order, to
+one of the roots, each signed by the next; several are tried when authorities signed each other.
+On the way, authorities must say they are (basicConstraints, and keyCertSign and serverAuth when
+they say what they are for), keep to the length of path and the names (nameConstraints, on host
+names and addresses) those above allow, and no certificate may have a critical extension ca does
+not know. A root is trusted as it is given: one without extensions will do, and one that is the
+server's certificate itself. Not looked at: revocation, policies, constraints on subjects (names
+are subjectAltName's only; a constraint on a form of name that a certificate below has, other than
+hosts and addresses, refuses it), key identifiers.
+
+The roots of the system (`tls::roots<>::system`) are the certificates of one PEM file: the one
+`SSL_CERT_FILE` names, else the first there is of `/etc/ssl/certs/ca-certificates.crt`,
+`/etc/pki/tls/certs/ca-bundle.crt`, `/etc/ssl/ca-bundle.pem` and `/etc/ssl/cert.pem` (Debian's,
+Fedora's, openSUSE's, and that of macOS and the BSDs). Without one, Windows unless `SSL_CERT_FILE`
+is set, there are none and every server is refused with `unknown_ca`: add roots with
+`tls::roots<>::make`. Certificates of the file that ca cannot read are skipped.
+
+What `native` does is checked against published vectors (`tests/tls_native.cpp`): NIST's for the
+hashes and AES-128-GCM, Project Wycheproof's for both ciphers, both key agreements and the
+signatures (RSA's included), the examples of RFC 6979 and RFC 8032, AES both ways and one against
+the other; for certificates x509-limbo's chains (RFC 5280, the Web PKI, CVEs, BetterTLS), all 9769
+for servers run once and 433 kept in the test, with the verdicts of limbo but for 46 that are
+rules ca does not have, each listed with its reason; and against the host's OpenSSL each way
+(`tests/tls_crypto.cpp`): what one seals, agrees on or signs, the other opens, agrees on or
+verifies. `tooling/gen_crypto_vectors.py` fetches the vectors.
+
+That it takes the same time whatever the secrets is checked too, on the programs the compilers
+make (`make constant-time`, `tests/tls_constant_time.cpp`). The test hides its keys, scalars,
+seeds, primes, plaintext and the secrets of the key schedule; under Valgrind those are undefined
+bytes, followed through every instruction, and a branch or an address that depends on one is an
+error. Both ciphers (AES-128-GCM with the CPU's instructions and without), the hash and the key
+schedule, X25519, P-256, ECDSA, Ed25519 and RSA are run this way, in debug and release, with
+clang and gcc: none of the four has such a branch. It is a check of x86-64 on Linux: the ARM
+builds and those for Windows and macOS are the same source, and nobody looked at their
+instructions. It says nothing of instructions whose own time depends on their operands (none is
+used on secrets on purpose: no division), nor of what a CPU does ahead of time.
+
+Reading a key tells a little of it, as its encoding does: whether it is well made, and for each
+number of an RSA key in DER whether its first bit is set.
+
+```c++
+#include "ca/native.hpp"
+
+auto main(void) -> int {
+	ca::tls::native native{};
+	const ca::tls::crypto crypto = native.crypto();
+
+	ca::byte digest[32];
+	ca::tls::sha256_state hash;
+	crypto.sha256_begin(hash);
+	crypto.sha256_add(hash, ca::span<const ca::byte>{});
+	crypto.sha256_end(hash, digest);
+	if (digest[0] != 0xe3U || digest[31] != 0x55U)
+		return 1;
+
+	ca::byte ours[32];
+	ca::byte theirs[32];
+	ca::byte secret[32];
+	ca::byte same[32];
+	const auto offered = crypto.offer(ca::tls::group::x25519, ours);
+	if (!offered || !crypto.agree(ca::tls::group::x25519, ours, theirs, same))
+		return 2;
+	if (!crypto.complete(*offered, ca::tls::group::x25519, theirs, secret))
+		return 3;
+	crypto.free_key(*offered);
+	for (int i = 0; i < 32; ++i)
+		if (secret[i] != same[i])
+			return 4;
+	return 0;
+}
+```
+
 Another one is a filled table; nothing else changes, and functions can be replaced one at a time by
 forwarding the others. Its states live in `crypto_state`, large enough for an implementation that
 keeps everything there and allocates nothing.
 
 ```c++
 #include "ca/crypto.hpp"
-#include "ca/openssl.hpp"
+#include "ca/native.hpp"
 
 struct counted final {
 	ca::tls::crypto inner;
@@ -43,12 +141,10 @@ static auto agree(void* provider, const ca::tls::group group, const ca::span<con
 }
 
 auto main(void) -> int {
-	auto openssl = ca::tls::openssl::make();
-	if (!openssl)
-		return openssl.error().cleanup() ? 1 : 2;
+	ca::tls::native native;
 	ca::tls::crypto_table table{};
 	table._agree = agree;
-	counted provider{openssl->crypto(), 0};
+	counted provider{native.crypto(), 0};
 	const ca::tls::crypto crypto{table, &provider};
 
 	const ca::byte base[32] = {9U};
@@ -56,7 +152,7 @@ auto main(void) -> int {
 	ca::byte secret[32];
 	if (!crypto.agree(ca::tls::group::x25519, base, share, secret) || provider.agreements != 1)
 		return 3;
-	return share[0] == secret[0] && openssl->cleanup() ? 0 : 4;
+	return share[0] == secret[0] ? 0 : 4;
 }
 ```
 
@@ -85,14 +181,12 @@ certificate, trust that certificate.
 ```c++
 #include "ca/client_engine.hpp"
 #include "ca/error.hpp"
-#include "ca/openssl.hpp"
+#include "ca/native.hpp"
 #include "ca/roots.hpp"
 
 auto main(void) -> int {
-	auto openssl = ca::tls::openssl::make();
-	if (!openssl)
-		return openssl.error().cleanup() ? 1 : 2;
-	auto roots = ca::tls::roots<>::system(openssl->crypto());
+	ca::tls::native native;
+	auto roots = ca::tls::roots<>::system(native.crypto());
 	if (!roots)
 		return 3;
 	auto engine = ca::tls::client_engine<>::make(roots->trust(), "example.org");
@@ -101,7 +195,7 @@ auto main(void) -> int {
 	const auto nobody = ca::tls::client_engine<>::make(roots->trust(), "");
 	if (nobody || nobody.error() != ca::errc::invalid_argument)
 		return 5;
-	return engine->cleanup() && roots->cleanup() && openssl->cleanup() ? 0 : 6;
+	return engine->cleanup() && roots->cleanup() ? 0 : 6;
 }
 ```
 
@@ -111,6 +205,9 @@ auto main(void) -> int {
 - **Refusals** are alerts of the client's own: `unknown_ca`, `certificate_expired`,
   `bad_certificate` (another name among them), `decrypt_error` for a server without the key,
   `protocol_version` for one without TLS 1.3.
-- **Keys** of servers may be on P-384 too. RSA keys under 2048 bits and SHA-1 are refused.
+- **Keys** of servers may be on P-384 too. RSA keys under 2048 bits or over 4096, and SHA-1, are
+  refused.
+- **Chains** of over 40 certificates are refused, and a path has at most 8; after 128 signatures
+  checked for one chain, no more are.
 - Revoked certificates are not told from others: nothing is asked of the authorities.
 - The certificates of a server have to fit in 16 KiB.

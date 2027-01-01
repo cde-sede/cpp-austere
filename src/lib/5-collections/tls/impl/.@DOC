@@ -13,7 +13,40 @@ The parts of the TLS engines.
 | `byte_reader`, `byte_writer` | big-endian fields; the reader checks bounds, once at the end |
 | `pem` | PEM blocks and base64 |
 | `secret` | 32 bytes |
+| `sha256`, `sha512` | SHA-256, SHA-512 and SHA-384, for `tls::native` |
+| `chacha20`, `poly1305` | the two halves of ChaCha20-Poly1305 |
+| `aes128`, `ghash`, `aes128_gcm` | AES-128-GCM and its two halves |
+| `aes_instructions` | the CPU's AES rounds and carry-less multiplication, where there are |
+| `field25519` | integers modulo 2^255 - 19, for X25519 and Ed25519 |
+| `x25519` | the X25519 key agreement |
+| `ed25519` | Ed25519 signatures, made and verified |
+| `residue`, `modulus` | integers of N words modulo an odd number, in Montgomery form |
+| `curve_point`, `curve` | a curve of prime order over such a field, by complete formulas |
+| `nist_curves` | `P256` and `P384` |
+| `p256` | the key agreement on P-256 |
+| `ecdsa` | ECDSA: made and verified on P-256, verified on P-384 |
+| `wide_number`, `wide_modulus` | integers of up to 4096 bits modulo an odd number whose size is known when it runs |
+| `rsa_public`, `rsa_private` | RSA: RSASSA-PSS made and verified, RSASSA-PKCS1-v1_5 verified |
+| `der_reader` | the elements of a DER encoding: keys, signatures, certificates |
+| `certificate` | an X.509 certificate read: who signed it, whom it names, what it may do; addresses as text |
+| `certificate_store` | trusted certificates, and the judgment of a chain against them |
+| `disclosed` | what is made from secrets and is none itself, said to the checker of constant time |
 | `alert_codes` | where alerts sit among the `ca::error` codes |
 
 Secrets are wiped when they are done with. Bytes of the peer are only read through `byte_reader`, or
 after the size they are in was checked in `engine_core`.
+
+The cryptography here takes the same time whatever the secrets: no branch and no index depends on
+a key, a scalar or what a tag is compared with. It wipes what it worked with. Verifying a signature
+has no secret, and `modulus::power` and `wide_modulus::power_public` are only given public
+exponents: those may take a time that depends on their inputs. RSA's primes are secrets as well:
+`wide_modulus` takes the same time whatever the modulus, for one of its size.
+
+This is checked on what the compilers make, not on what is written (`make constant-time`, see
+`5-collections/tls`). Two things in the code are there for it. A mask made from a secret goes
+through `ca::opaque` before it selects: a compiler that knows a mask is zero or all ones may
+select with a branch instead (clang did, at `-O1`, in three places). And what stops being a secret
+is said with `disclose` or `disclosed`, where it does: that a key is well made, that a tag or a
+Finished is the one expected, that a nonce of ECDSA is in range, the two numbers of its signature.
+Nothing else made from a secret may be branched on, and each of these is a line to read when it
+is added.

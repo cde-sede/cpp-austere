@@ -2,10 +2,10 @@
 // on https://localhost:8443. Takes the paths of a certificate and of its key; to make a pair:
 //   (one line) openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -subj /CN=localhost
 //     -addext subjectAltName=DNS:localhost -days 30 -keyout key.pem -out cert.pem
-// The cryptography is the host's libcrypto (OpenSSL 3) until ca has its own.
+// The cryptography is ca's own (ca::tls::native): nothing of the host is loaded.
 #include "ca/credentials.hpp"
 #include "ca/file.hpp"
-#include "ca/openssl.hpp"
+#include "ca/native.hpp"
 #include "ca/serve.hpp"
 
 /* The file at path, as much of it as fits memory. */
@@ -34,10 +34,8 @@ auto main(const int count, const char* const* const arguments) -> int {
 	if (!chain_text || !key_text)
 		return 2;
 
-	auto openssl = ca::tls::openssl::make();
-	if (!openssl)
-		return 3;
-	auto credentials = ca::tls::credentials<>::make(openssl->crypto(), *chain_text, *key_text);
+	ca::tls::native native;
+	auto credentials = ca::tls::credentials<>::make(native.crypto(), *chain_text, *key_text);
 	if (!credentials)
 		return 4;
 	const auto done = ca::http::serve(ca::sys::ipv4_endpoint::loopback(8443U), [](ca::http::exchange& x, const ca::sv::str body) noexcept -> ca::result<void> {

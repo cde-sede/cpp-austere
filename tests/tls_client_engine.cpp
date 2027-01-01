@@ -1,15 +1,17 @@
 // expect: exit 0
 // ca::tls::client_engine: against ca::tls::server_engine, whole and byte by byte; against a scripted
 // server that asks for another hello, for a certificate, cuts its records anywhere, sends tickets and
-// key updates; which certificates and names are refused; every wrong answer, with its alert.
+// key updates; which certificates and names are refused; every wrong answer, with its alert. And a
+// server with an RSA key (tests/tls/rsa.hpp), whose signature ca makes itself.
 #include "2-vocabulary/sv/str.hpp"
 #include "5-collections/tls/alert_of.hpp"
 #include "5-collections/tls/client_engine.hpp"
 #include "5-collections/tls/credentials.hpp"
 #include "5-collections/tls/roots.hpp"
 #include "5-collections/tls/server_engine.hpp"
-#include "6-resources/tls/openssl.hpp"
+#include "5-collections/tls/native.hpp"
 #include "tls/authority.hpp"
+#include "tls/rsa.hpp"
 #include "tls/server.hpp"
 
 namespace {
@@ -254,10 +256,8 @@ namespace {
 } // namespace
 
 auto main(void) -> int {
-	auto openssl = ca::tls::openssl::make();
-	if (!openssl)
-		return openssl.error().cleanup() ? 1 : 2;
-	const ca::tls::crypto crypto = openssl->crypto();
+	ca::tls::native native;
+	const ca::tls::crypto crypto = native.crypto();
 	auto held = credentials::make(crypto, tls_test::CHAIN, tls_test::CHAIN_KEY);
 	auto roots = ca::tls::roots<>::make(crypto, tls_test::ROOT);
 	if (!held || !roots)
@@ -276,5 +276,15 @@ auto main(void) -> int {
 		failed = noise(trust);
 	if (failed == 0)
 		failed = refused(crypto, trust);
-	return roots->cleanup() && held->cleanup() && openssl->cleanup() ? failed : 4;
+	auto rsa_held = credentials::make(crypto, tls_test::RSA_CHAIN, tls_test::RSA_KEY);
+	auto rsa_roots = ca::tls::roots<>::make(crypto, tls_test::RSA_ROOT);
+	if (!rsa_held || !rsa_roots)
+		return 5;
+	if (failed == 0 && (failed = pair(rsa_roots->trust(), rsa_held->identity(), 100000U)) != 0)
+		failed += 200;
+	if (failed == 0 && pair(trust, rsa_held->identity(), 100000U) == 0)
+		failed = 6;
+	if (!rsa_roots->cleanup() || !rsa_held->cleanup())
+		return 7;
+	return roots->cleanup() && held->cleanup() ? failed : 4;
 }

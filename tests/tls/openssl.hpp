@@ -1,27 +1,167 @@
+// The host's libcrypto (OpenSSL 3) as a ca::tls::crypto: what ca::tls::native is held against
+// (tests/tls_crypto.cpp). It was the cryptography of ca::tls before ca had its own, and is kept
+// here as an oracle only: nothing of the library uses it.
+//
+// It is loaded with ca::dl::foreign_library when made: the tests do not link against it and build
+// without its headers. In a program without libc it brings the host's libc in, and only the thread
+// that made it may use it. Its certificates are judged as a server's (subjectAltName only, whole
+// label wildcards, security level 2), and the roots of the system are those of its default paths.
+#ifndef ca_tests_tls_openssl_hpp
+#define ca_tests_tls_openssl_hpp
+
 #include "1-primitives/integers/byte.hpp"
 #include "1-primitives/integers/usz.hpp"
 #include "1-primitives/memory/copy_bytes.hpp"
 #include "1-primitives/utility/move.hpp"
 #include "2-vocabulary/borrowed_slice.hpp"
 #include "2-vocabulary/failure.hpp"
+#include "2-vocabulary/result.hpp"
 #include "2-vocabulary/span.hpp"
 #include "2-vocabulary/sv/str.hpp"
 #include "3-system/error/errc.hpp"
 #include "5-collections/tls/alert.hpp"
 #include "5-collections/tls/cipher.hpp"
+#include "5-collections/tls/crypto.hpp"
 #include "5-collections/tls/crypto_state.hpp"
 #include "5-collections/tls/crypto_table.hpp"
 #include "5-collections/tls/group.hpp"
 #include "5-collections/tls/impl/server_name.hpp"
 #include "5-collections/tls/private_key.hpp"
 #include "5-collections/tls/signature_scheme.hpp"
+#include "5-collections/trace/report.hpp"
 #include "6-resources/dl/foreign_call.hpp"
-#include "6-resources/tls/openssl.hpp"
+#include "6-resources/dl/foreign_library.hpp"
+
+namespace tls_test {
+
+	/* The functions of libcrypto used, OpenSSL 3's, by the names they have there in lower case. */
+	struct openssl_functions final {
+			using self = tls_test::openssl_functions;
+
+			int (*_sha256_init)(void*);
+			int (*_sha256_update)(void*, const void*, ca::usz);
+			int (*_sha256_final)(ca::byte*, void*);
+			void* (*_evp_cipher_ctx_new)(void);
+			void (*_evp_cipher_ctx_free)(void*);
+			int (*_evp_cipher_ctx_ctrl)(void*, int, int, void*);
+			const void* (*_evp_aes_128_gcm)(void);
+			const void* (*_evp_chacha20_poly1305)(void);
+			int (*_evp_cipher_init_ex)(void*, const void*, void*, const ca::byte*, const ca::byte*, int);
+			int (*_evp_cipher_update)(void*, ca::byte*, int*, const ca::byte*, int);
+			int (*_evp_cipher_final_ex)(void*, ca::byte*, int*);
+			void* (*_evp_pkey_q_keygen)(void*, const char*, const char*, ...);
+			void* (*_evp_pkey_new)(void);
+			void (*_evp_pkey_free)(void*);
+			int (*_evp_pkey_copy_parameters)(void*, const void*);
+			int (*_evp_pkey_set1_encoded_public_key)(void*, const ca::byte*, ca::usz);
+			ca::usz (*_evp_pkey_get1_encoded_public_key)(void*, ca::byte**);
+			void* (*_evp_pkey_new_raw_public_key)(int, void*, const ca::byte*, ca::usz);
+			int (*_evp_pkey_get_base_id)(const void*);
+			int (*_evp_pkey_get_bits)(const void*);
+			int (*_evp_pkey_get_group_name)(const void*, char*, ca::usz, ca::usz*);
+			void* (*_evp_pkey_ctx_new)(void*, void*);
+			void (*_evp_pkey_ctx_free)(void*);
+			int (*_evp_pkey_derive_init)(void*);
+			int (*_evp_pkey_derive_set_peer)(void*, void*);
+			int (*_evp_pkey_derive)(void*, ca::byte*, ca::usz*);
+			int (*_evp_pkey_ctx_set_rsa_padding)(void*, int);
+			int (*_evp_pkey_ctx_set_rsa_pss_saltlen)(void*, int);
+			void* (*_d2i_auto_private_key)(void**, const ca::byte**, long);
+			void* (*_evp_md_ctx_new)(void);
+			void (*_evp_md_ctx_free)(void*);
+			const void* (*_evp_sha256)(void);
+			int (*_evp_digest_sign_init)(void*, void**, const void*, void*, void*);
+			int (*_evp_digest_sign)(void*, ca::byte*, ca::usz*, const ca::byte*, ca::usz);
+			const void* (*_evp_sha384)(void);
+			int (*_evp_digest_verify_init)(void*, void**, const void*, void*, void*);
+			int (*_evp_digest_verify)(void*, const ca::byte*, ca::usz, const ca::byte*, ca::usz);
+			void* (*_d2i_x509)(void**, const ca::byte**, long);
+			void (*_x509_free)(void*);
+			void* (*_x509_get_pubkey)(void*);
+			void* (*_x509_store_new)(void);
+			void (*_x509_store_free)(void*);
+			int (*_x509_store_add_cert)(void*, void*);
+			int (*_x509_store_set_default_paths)(void*);
+			void* (*_x509_store_ctx_new)(void);
+			void (*_x509_store_ctx_free)(void*);
+			int (*_x509_store_ctx_init)(void*, void*, void*, void*);
+			int (*_x509_store_ctx_set_default)(void*, const char*);
+			void* (*_x509_store_ctx_get0_param)(const void*);
+			int (*_x509_store_ctx_get_error)(const void*);
+			int (*_x509_verify_cert)(void*);
+			void (*_x509_verify_param_set_auth_level)(void*, int);
+			void (*_x509_verify_param_set_hostflags)(void*, unsigned int);
+			int (*_x509_verify_param_set1_host)(void*, const char*, ca::usz);
+			int (*_x509_verify_param_set1_ip_asc)(void*, const char*);
+			void* (*_openssl_sk_new_null)(void);
+			int (*_openssl_sk_push)(void*, const void*);
+			void (*_openssl_sk_pop_free)(void*, void (*)(void*));
+			void (*_crypto_free)(void*, const char*, int);
+			void (*_err_clear_error)(void);
+	}; // struct openssl_functions
+
+	/* crypto() borrows it: it must neither move nor be cleaned up while credentials or connections
+	   use it. */
+	class openssl final {
 
 
-namespace {
+		private:
 
-	using functions = ca::tls::impl::openssl_functions;
+			// -- private types ------------------------------------------
+
+			using self = tls_test::openssl;
+
+
+			// -- private members ----------------------------------------
+
+			ca::dl::foreign_library _library;
+			tls_test::openssl_functions _functions;
+
+
+			// -- private lifecycle --------------------------------------
+
+			openssl(ca::dl::foreign_library&& library, const tls_test::openssl_functions& functions) noexcept;
+
+
+		public:
+
+			// -- public lifecycle ---------------------------------------
+
+			openssl(const self&) = delete;
+
+			openssl(self&& other) noexcept = default;
+
+			/* Loads libcrypto.so.3. Fails as dl::foreign_library::make does when there is none;
+			   errc::not_supported when it lacks a function. */
+			[[nodiscard]] static auto make(void) noexcept -> ca::result<self, ca::report<>>;
+
+
+			// -- assignment operators -----------------------------------
+
+			auto operator=(const self&) -> self& = delete;
+
+			auto operator=(self&&) -> self& = delete;
+
+
+			// -- accessors ----------------------------------------------
+
+			/* What ca::tls::credentials::make takes. */
+			[[nodiscard]] auto crypto(void) noexcept -> ca::tls::crypto;
+
+
+			// -- cleanup ------------------------------------------------
+
+			/* Gives the library back. */
+			[[nodiscard]] auto cleanup(void) noexcept -> ca::result<void>;
+
+	}; // class openssl
+
+} // namespace tls_test
+
+
+namespace tls_test::of_openssl {
+
+	using functions = tls_test::openssl_functions;
 
 	/* OpenSSL's numbers: EVP_CTRL_AEAD_*, EVP_PKEY_*, RSA_PKCS1_PSS_PADDING, RSA_PSS_SALTLEN_DIGEST. */
 	constexpr int GET_TAG = 0x10;
@@ -455,91 +595,93 @@ namespace {
 		offer, complete, new_roots, add_root, free_roots, verify_chain, verify,
 	};
 
-} // namespace
+} // namespace tls_test::of_openssl
 
 
-ca::tls::openssl::openssl(ca::dl::foreign_library&& library, const ca::tls::impl::openssl_functions& functions) noexcept
+inline tls_test::openssl::openssl(ca::dl::foreign_library&& library, const tls_test::openssl_functions& functions) noexcept
 : _library{ca::move(library)}, _functions{functions} {
 }
 
-[[nodiscard]] auto ca::tls::openssl::make(void) noexcept -> ca::result<self, ca::report<>> {
+[[nodiscard]] inline auto tls_test::openssl::make(void) noexcept -> ca::result<self, ca::report<>> {
 
 	auto opened = ca::dl::foreign_library::make("libcrypto.so.3");
 	if (!opened)
 		return ca::failure{ca::move(opened).error()};
 	ca::dl::foreign_library& library = *opened;
-	ca::tls::impl::openssl_functions functions{};
+	tls_test::openssl_functions functions{};
 	bool found = true;
-	found = find(library, "SHA256_Init", functions._sha256_init) && found;
-	found = find(library, "SHA256_Update", functions._sha256_update) && found;
-	found = find(library, "SHA256_Final", functions._sha256_final) && found;
-	found = find(library, "EVP_CIPHER_CTX_new", functions._evp_cipher_ctx_new) && found;
-	found = find(library, "EVP_CIPHER_CTX_free", functions._evp_cipher_ctx_free) && found;
-	found = find(library, "EVP_CIPHER_CTX_ctrl", functions._evp_cipher_ctx_ctrl) && found;
-	found = find(library, "EVP_aes_128_gcm", functions._evp_aes_128_gcm) && found;
-	found = find(library, "EVP_chacha20_poly1305", functions._evp_chacha20_poly1305) && found;
-	found = find(library, "EVP_CipherInit_ex", functions._evp_cipher_init_ex) && found;
-	found = find(library, "EVP_CipherUpdate", functions._evp_cipher_update) && found;
-	found = find(library, "EVP_CipherFinal_ex", functions._evp_cipher_final_ex) && found;
-	found = find(library, "EVP_PKEY_Q_keygen", functions._evp_pkey_q_keygen) && found;
-	found = find(library, "EVP_PKEY_new", functions._evp_pkey_new) && found;
-	found = find(library, "EVP_PKEY_free", functions._evp_pkey_free) && found;
-	found = find(library, "EVP_PKEY_copy_parameters", functions._evp_pkey_copy_parameters) && found;
-	found = find(library, "EVP_PKEY_set1_encoded_public_key", functions._evp_pkey_set1_encoded_public_key) && found;
-	found = find(library, "EVP_PKEY_get1_encoded_public_key", functions._evp_pkey_get1_encoded_public_key) && found;
-	found = find(library, "EVP_PKEY_new_raw_public_key", functions._evp_pkey_new_raw_public_key) && found;
-	found = find(library, "EVP_PKEY_get_base_id", functions._evp_pkey_get_base_id) && found;
-	found = find(library, "EVP_PKEY_get_bits", functions._evp_pkey_get_bits) && found;
-	found = find(library, "EVP_PKEY_get_group_name", functions._evp_pkey_get_group_name) && found;
-	found = find(library, "EVP_PKEY_CTX_new", functions._evp_pkey_ctx_new) && found;
-	found = find(library, "EVP_PKEY_CTX_free", functions._evp_pkey_ctx_free) && found;
-	found = find(library, "EVP_PKEY_derive_init", functions._evp_pkey_derive_init) && found;
-	found = find(library, "EVP_PKEY_derive_set_peer", functions._evp_pkey_derive_set_peer) && found;
-	found = find(library, "EVP_PKEY_derive", functions._evp_pkey_derive) && found;
-	found = find(library, "EVP_PKEY_CTX_set_rsa_padding", functions._evp_pkey_ctx_set_rsa_padding) && found;
-	found = find(library, "EVP_PKEY_CTX_set_rsa_pss_saltlen", functions._evp_pkey_ctx_set_rsa_pss_saltlen) && found;
-	found = find(library, "d2i_AutoPrivateKey", functions._d2i_auto_private_key) && found;
-	found = find(library, "EVP_MD_CTX_new", functions._evp_md_ctx_new) && found;
-	found = find(library, "EVP_MD_CTX_free", functions._evp_md_ctx_free) && found;
-	found = find(library, "EVP_sha256", functions._evp_sha256) && found;
-	found = find(library, "EVP_DigestSignInit", functions._evp_digest_sign_init) && found;
-	found = find(library, "EVP_DigestSign", functions._evp_digest_sign) && found;
-	found = find(library, "EVP_sha384", functions._evp_sha384) && found;
-	found = find(library, "EVP_DigestVerifyInit", functions._evp_digest_verify_init) && found;
-	found = find(library, "EVP_DigestVerify", functions._evp_digest_verify) && found;
-	found = find(library, "d2i_X509", functions._d2i_x509) && found;
-	found = find(library, "X509_free", functions._x509_free) && found;
-	found = find(library, "X509_get_pubkey", functions._x509_get_pubkey) && found;
-	found = find(library, "X509_STORE_new", functions._x509_store_new) && found;
-	found = find(library, "X509_STORE_free", functions._x509_store_free) && found;
-	found = find(library, "X509_STORE_add_cert", functions._x509_store_add_cert) && found;
-	found = find(library, "X509_STORE_set_default_paths", functions._x509_store_set_default_paths) && found;
-	found = find(library, "X509_STORE_CTX_new", functions._x509_store_ctx_new) && found;
-	found = find(library, "X509_STORE_CTX_free", functions._x509_store_ctx_free) && found;
-	found = find(library, "X509_STORE_CTX_init", functions._x509_store_ctx_init) && found;
-	found = find(library, "X509_STORE_CTX_set_default", functions._x509_store_ctx_set_default) && found;
-	found = find(library, "X509_STORE_CTX_get0_param", functions._x509_store_ctx_get0_param) && found;
-	found = find(library, "X509_STORE_CTX_get_error", functions._x509_store_ctx_get_error) && found;
-	found = find(library, "X509_verify_cert", functions._x509_verify_cert) && found;
-	found = find(library, "X509_VERIFY_PARAM_set_auth_level", functions._x509_verify_param_set_auth_level) && found;
-	found = find(library, "X509_VERIFY_PARAM_set_hostflags", functions._x509_verify_param_set_hostflags) && found;
-	found = find(library, "X509_VERIFY_PARAM_set1_host", functions._x509_verify_param_set1_host) && found;
-	found = find(library, "X509_VERIFY_PARAM_set1_ip_asc", functions._x509_verify_param_set1_ip_asc) && found;
-	found = find(library, "OPENSSL_sk_new_null", functions._openssl_sk_new_null) && found;
-	found = find(library, "OPENSSL_sk_push", functions._openssl_sk_push) && found;
-	found = find(library, "OPENSSL_sk_pop_free", functions._openssl_sk_pop_free) && found;
-	found = find(library, "CRYPTO_free", functions._crypto_free) && found;
-	found = find(library, "ERR_clear_error", functions._err_clear_error) && found;
+	found = tls_test::of_openssl::find(library, "SHA256_Init", functions._sha256_init) && found;
+	found = tls_test::of_openssl::find(library, "SHA256_Update", functions._sha256_update) && found;
+	found = tls_test::of_openssl::find(library, "SHA256_Final", functions._sha256_final) && found;
+	found = tls_test::of_openssl::find(library, "EVP_CIPHER_CTX_new", functions._evp_cipher_ctx_new) && found;
+	found = tls_test::of_openssl::find(library, "EVP_CIPHER_CTX_free", functions._evp_cipher_ctx_free) && found;
+	found = tls_test::of_openssl::find(library, "EVP_CIPHER_CTX_ctrl", functions._evp_cipher_ctx_ctrl) && found;
+	found = tls_test::of_openssl::find(library, "EVP_aes_128_gcm", functions._evp_aes_128_gcm) && found;
+	found = tls_test::of_openssl::find(library, "EVP_chacha20_poly1305", functions._evp_chacha20_poly1305) && found;
+	found = tls_test::of_openssl::find(library, "EVP_CipherInit_ex", functions._evp_cipher_init_ex) && found;
+	found = tls_test::of_openssl::find(library, "EVP_CipherUpdate", functions._evp_cipher_update) && found;
+	found = tls_test::of_openssl::find(library, "EVP_CipherFinal_ex", functions._evp_cipher_final_ex) && found;
+	found = tls_test::of_openssl::find(library, "EVP_PKEY_Q_keygen", functions._evp_pkey_q_keygen) && found;
+	found = tls_test::of_openssl::find(library, "EVP_PKEY_new", functions._evp_pkey_new) && found;
+	found = tls_test::of_openssl::find(library, "EVP_PKEY_free", functions._evp_pkey_free) && found;
+	found = tls_test::of_openssl::find(library, "EVP_PKEY_copy_parameters", functions._evp_pkey_copy_parameters) && found;
+	found = tls_test::of_openssl::find(library, "EVP_PKEY_set1_encoded_public_key", functions._evp_pkey_set1_encoded_public_key) && found;
+	found = tls_test::of_openssl::find(library, "EVP_PKEY_get1_encoded_public_key", functions._evp_pkey_get1_encoded_public_key) && found;
+	found = tls_test::of_openssl::find(library, "EVP_PKEY_new_raw_public_key", functions._evp_pkey_new_raw_public_key) && found;
+	found = tls_test::of_openssl::find(library, "EVP_PKEY_get_base_id", functions._evp_pkey_get_base_id) && found;
+	found = tls_test::of_openssl::find(library, "EVP_PKEY_get_bits", functions._evp_pkey_get_bits) && found;
+	found = tls_test::of_openssl::find(library, "EVP_PKEY_get_group_name", functions._evp_pkey_get_group_name) && found;
+	found = tls_test::of_openssl::find(library, "EVP_PKEY_CTX_new", functions._evp_pkey_ctx_new) && found;
+	found = tls_test::of_openssl::find(library, "EVP_PKEY_CTX_free", functions._evp_pkey_ctx_free) && found;
+	found = tls_test::of_openssl::find(library, "EVP_PKEY_derive_init", functions._evp_pkey_derive_init) && found;
+	found = tls_test::of_openssl::find(library, "EVP_PKEY_derive_set_peer", functions._evp_pkey_derive_set_peer) && found;
+	found = tls_test::of_openssl::find(library, "EVP_PKEY_derive", functions._evp_pkey_derive) && found;
+	found = tls_test::of_openssl::find(library, "EVP_PKEY_CTX_set_rsa_padding", functions._evp_pkey_ctx_set_rsa_padding) && found;
+	found = tls_test::of_openssl::find(library, "EVP_PKEY_CTX_set_rsa_pss_saltlen", functions._evp_pkey_ctx_set_rsa_pss_saltlen) && found;
+	found = tls_test::of_openssl::find(library, "d2i_AutoPrivateKey", functions._d2i_auto_private_key) && found;
+	found = tls_test::of_openssl::find(library, "EVP_MD_CTX_new", functions._evp_md_ctx_new) && found;
+	found = tls_test::of_openssl::find(library, "EVP_MD_CTX_free", functions._evp_md_ctx_free) && found;
+	found = tls_test::of_openssl::find(library, "EVP_sha256", functions._evp_sha256) && found;
+	found = tls_test::of_openssl::find(library, "EVP_DigestSignInit", functions._evp_digest_sign_init) && found;
+	found = tls_test::of_openssl::find(library, "EVP_DigestSign", functions._evp_digest_sign) && found;
+	found = tls_test::of_openssl::find(library, "EVP_sha384", functions._evp_sha384) && found;
+	found = tls_test::of_openssl::find(library, "EVP_DigestVerifyInit", functions._evp_digest_verify_init) && found;
+	found = tls_test::of_openssl::find(library, "EVP_DigestVerify", functions._evp_digest_verify) && found;
+	found = tls_test::of_openssl::find(library, "d2i_X509", functions._d2i_x509) && found;
+	found = tls_test::of_openssl::find(library, "X509_free", functions._x509_free) && found;
+	found = tls_test::of_openssl::find(library, "X509_get_pubkey", functions._x509_get_pubkey) && found;
+	found = tls_test::of_openssl::find(library, "X509_STORE_new", functions._x509_store_new) && found;
+	found = tls_test::of_openssl::find(library, "X509_STORE_free", functions._x509_store_free) && found;
+	found = tls_test::of_openssl::find(library, "X509_STORE_add_cert", functions._x509_store_add_cert) && found;
+	found = tls_test::of_openssl::find(library, "X509_STORE_set_default_paths", functions._x509_store_set_default_paths) && found;
+	found = tls_test::of_openssl::find(library, "X509_STORE_CTX_new", functions._x509_store_ctx_new) && found;
+	found = tls_test::of_openssl::find(library, "X509_STORE_CTX_free", functions._x509_store_ctx_free) && found;
+	found = tls_test::of_openssl::find(library, "X509_STORE_CTX_init", functions._x509_store_ctx_init) && found;
+	found = tls_test::of_openssl::find(library, "X509_STORE_CTX_set_default", functions._x509_store_ctx_set_default) && found;
+	found = tls_test::of_openssl::find(library, "X509_STORE_CTX_get0_param", functions._x509_store_ctx_get0_param) && found;
+	found = tls_test::of_openssl::find(library, "X509_STORE_CTX_get_error", functions._x509_store_ctx_get_error) && found;
+	found = tls_test::of_openssl::find(library, "X509_verify_cert", functions._x509_verify_cert) && found;
+	found = tls_test::of_openssl::find(library, "X509_VERIFY_PARAM_set_auth_level", functions._x509_verify_param_set_auth_level) && found;
+	found = tls_test::of_openssl::find(library, "X509_VERIFY_PARAM_set_hostflags", functions._x509_verify_param_set_hostflags) && found;
+	found = tls_test::of_openssl::find(library, "X509_VERIFY_PARAM_set1_host", functions._x509_verify_param_set1_host) && found;
+	found = tls_test::of_openssl::find(library, "X509_VERIFY_PARAM_set1_ip_asc", functions._x509_verify_param_set1_ip_asc) && found;
+	found = tls_test::of_openssl::find(library, "OPENSSL_sk_new_null", functions._openssl_sk_new_null) && found;
+	found = tls_test::of_openssl::find(library, "OPENSSL_sk_push", functions._openssl_sk_push) && found;
+	found = tls_test::of_openssl::find(library, "OPENSSL_sk_pop_free", functions._openssl_sk_pop_free) && found;
+	found = tls_test::of_openssl::find(library, "CRYPTO_free", functions._crypto_free) && found;
+	found = tls_test::of_openssl::find(library, "ERR_clear_error", functions._err_clear_error) && found;
 	if (found) [[likely]]
 		return self{ca::move(library), functions};
 	(void)library.cleanup();
 	return ca::failure{ca::report<>{ca::errc::not_supported}};
 }
 
-[[nodiscard]] auto ca::tls::openssl::crypto(void) noexcept -> ca::tls::crypto {
-	return ca::tls::crypto{TABLE, &_functions};
+[[nodiscard]] inline auto tls_test::openssl::crypto(void) noexcept -> ca::tls::crypto {
+	return ca::tls::crypto{tls_test::of_openssl::TABLE, &_functions};
 }
 
-[[nodiscard]] auto ca::tls::openssl::cleanup(void) noexcept -> ca::result<void> {
+[[nodiscard]] inline auto tls_test::openssl::cleanup(void) noexcept -> ca::result<void> {
 	return _library.cleanup();
 }
+
+#endif // ca_tests_tls_openssl_hpp

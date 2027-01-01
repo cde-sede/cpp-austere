@@ -22,7 +22,7 @@
 #include "5-collections/tls/roots.hpp"
 #include "5-collections/tls/server_engine.hpp"
 #include "6-resources/io/reactor.hpp"
-#include "6-resources/tls/openssl.hpp"
+#include "5-collections/tls/native.hpp"
 #include "7-services/http/buffered_call.hpp"
 #include "7-services/http/client.hpp"
 #include "7-services/http/fetch.hpp"
@@ -259,16 +259,14 @@ namespace {
 } // namespace
 
 auto main(void) -> int {
-	auto openssl = ca::tls::openssl::make();
-	if (!openssl)
-		return openssl.error().cleanup() ? 1 : 2;
-	auto credentials = ca::tls::credentials<>::make(openssl->crypto(), tls_test::CHAIN, tls_test::CHAIN_KEY);
-	auto roots = ca::tls::roots<>::make(openssl->crypto(), tls_test::ROOT);
+	ca::tls::native native;
+	auto credentials = ca::tls::credentials<>::make(native.crypto(), tls_test::CHAIN, tls_test::CHAIN_KEY);
+	auto roots = ca::tls::roots<>::make(native.crypto(), tls_test::ROOT);
 	auto reactor = ca::io::reactor::make();
 	if (!credentials || !roots || !reactor)
 		return 3;
 	int failed = served(*reactor, credentials->identity(), roots->trust());
 	if (failed == 0)
 		failed = scripted(*reactor, credentials->identity(), roots->trust());
-	return roots->cleanup() && credentials->cleanup() && reactor->cleanup() && openssl->cleanup() ? failed : 4;
+	return roots->cleanup() && credentials->cleanup() && reactor->cleanup() ? failed : 4;
 }

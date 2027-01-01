@@ -4,6 +4,7 @@ Integer types named by what they are, used everywhere in ca instead of the C nam
 |---|---|
 | `i8`, `i16`, `i32`, `i64` | signed, exactly that many bits |
 | `u8`, `u16`, `u32`, `u64` | unsigned, exactly that many bits |
+| `u128` | unsigned, 128 bits, the compiler's `unsigned __int128`: products of 64-bit limbs |
 | `usz` | the type of `sizeof`: sizes, counts, indices |
 | `isz` | the type of a pointer difference |
 | `sint`, `uint` | the native `int` and `unsigned int`, where an API wants exactly those |

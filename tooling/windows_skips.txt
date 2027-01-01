@@ -28,3 +28,4 @@ syscall_too_few_arguments Linux system calls
 syscall_too_many_arguments Linux system calls
 trace_backtrace backtraces
 trace_backtrace_chain backtraces
+tls_crypto the host's libcrypto, which the tests hold ca::tls::native against

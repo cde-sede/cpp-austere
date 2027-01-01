@@ -8,8 +8,8 @@
 #include "5-collections/tls/alert_of.hpp"
 #include "5-collections/tls/client_engine.hpp"
 #include "5-collections/tls/credentials.hpp"
+#include "5-collections/tls/native.hpp"
 #include "5-collections/tls/roots.hpp"
-#include "6-resources/tls/openssl.hpp"
 #include "fuzz/fuzz.hpp"
 #include "tests/tls/authority.hpp"
 #include "tests/tls/server.hpp"
@@ -27,10 +27,9 @@ namespace {
 	};
 
 	[[nodiscard]] auto common(void) noexcept -> const world& {
-		static auto openssl = ca::tls::openssl::make();
-		fuzz::require(openssl.ok(), "libcrypto");
-		static auto credentials = ca::tls::credentials<>::make(openssl->crypto(), tls_test::CHAIN, tls_test::CHAIN_KEY);
-		static auto roots = ca::tls::roots<>::make(openssl->crypto(), tls_test::ROOT);
+		static ca::tls::native native;
+		static auto credentials = ca::tls::credentials<>::make(native.crypto(), tls_test::CHAIN, tls_test::CHAIN_KEY);
+		static auto roots = ca::tls::roots<>::make(native.crypto(), tls_test::ROOT);
 		fuzz::require(credentials.ok() && roots.ok(), "credentials");
 		static const world held{credentials->identity(), roots->trust()};
 		return held;

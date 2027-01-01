@@ -1639,6 +1639,7 @@ Integer types named by what they are, used everywhere in ca instead of the C nam
 |---|---|
 | `i8`, `i16`, `i32`, `i64` | signed, exactly that many bits |
 | `u8`, `u16`, `u32`, `u64` | unsigned, exactly that many bits |
+| `u128` | unsigned, 128 bits, the compiler's `unsigned __int128`: products of 64-bit limbs |
 | `usz` | the type of `sizeof`: sizes, counts, indices |
 | `isz` | the type of a pointer difference |
 | `sint`, `uint` | the native `int` and `unsigned int`, where an API wants exactly those |
@@ -1775,6 +1776,16 @@ using sint_of = ca::impl::sint_of<B>;
 ```
 
 Signed standard integer type of exactly B bits; fails to compile if there is none.
+
+## `integers/u128.hpp`
+
+### variable `u128`
+
+```c++
+__extension__ typedef unsigned __int128 u128;
+```
+
+Unsigned, exactly 128 bits: the compiler's own, on the 64-bit targets that have it. For the products of 64-bit limbs; not among the types ca::uint_of chooses from.
 
 ## `integers/u16.hpp`
 
@@ -4879,7 +4890,7 @@ The variants compare_bytes_variant and differ_bytes_variant pick from, for tests
 struct cpu_features final;
 ```
 
-What the byte primitives pick their variant and thresholds from, and the runtime's fma its instruction.
+What the byte primitives pick their variant and thresholds from, the runtime's fma its instruction, and ca::tls::native its AES (_aes: AES-NI with PCLMULQDQ).
 
 ### function `impl::read_cpu_features`
 
@@ -7073,6 +7084,7 @@ The `<utility>` basics, without the standard library:
 | `ca::swap(a, b)` | exchanges by move; arrays element by element |
 | `ca::addressof(x)` | the address of x, ignoring an overloaded `operator&` |
 | `ca::declval<T>()` | a T&& in unevaluated contexts (decltype, requires) |
+| `ca::opaque(v)` | v as a value the compiler knows nothing of: masks made from secrets stay arithmetic |
 | `ca::initializer_list<E>` | what a braced list `{1, 2, 3}` binds to |
 | `ca_offset_of(T, member)` | offsetof: member's byte offset in the standard-layout T, a constant |
 
@@ -7251,6 +7263,16 @@ Casts to an rvalue: the callee may take ownership.
 ```
 
 offsetof: the byte offset of member in the standard-layout type, a constant expression of type ca::usz. A macro, as member is a name, not a value.
+
+## `utility/opaque.hpp`
+
+### function `opaque`
+
+```c++
+[[nodiscard]] constexpr auto opaque(ca::u64 value) noexcept -> ca::u64;
+```
+
+value, as one the compiler knows nothing of: what it learned of it before (that it is zero or all ones, that it is the result of a comparison) is forgotten. For the masks code handling secrets selects with: without it a compiler may turn `a & mask` into a branch on what the mask was made from, and the time taken then tells the secret. No instruction is added; when evaluated at compile time, value itself.
 
 ## `utility/swap.hpp`
 

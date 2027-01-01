@@ -6,8 +6,8 @@
 #include "2-vocabulary/sv/str.hpp"
 #include "5-collections/string/str.hpp"
 #include "5-collections/tls/credentials.hpp"
+#include "5-collections/tls/native.hpp"
 #include "5-collections/tls/server_engine.hpp"
-#include "6-resources/tls/openssl.hpp"
 #include "fuzz/fuzz.hpp"
 #include "tests/tls/client.hpp"
 
@@ -25,9 +25,8 @@ namespace {
 	};
 
 	[[nodiscard]] auto identity(void) noexcept -> ca::tls::identity {
-		static auto openssl = ca::tls::openssl::make();
-		fuzz::require(openssl.ok(), "libcrypto");
-		static tls_test::shared_crypto shared{openssl->crypto()};
+		static ca::tls::native native;
+		static tls_test::shared_crypto shared{native.crypto()};
 		static auto credentials = ca::tls::credentials<>::make(shared.crypto(), tls_test::CERTIFICATE, tls_test::KEY);
 		fuzz::require(credentials.ok(), "credentials");
 		return credentials->identity();

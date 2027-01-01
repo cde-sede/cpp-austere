@@ -172,14 +172,12 @@ The same servers speak HTTPS, and only that, with an identity in their options; 
 
 ```c++
 #include "ca/credentials.hpp"
-#include "ca/openssl.hpp"
+#include "ca/native.hpp"
 #include "ca/serve.hpp"
 
 [[nodiscard]] auto run(const ca::sv::str chain, const ca::sv::str key) noexcept -> ca::result<void> {
-	auto openssl = ca::tls::openssl::make();
-	if (!openssl)
-		return ca::failure{openssl.error().error()};
-	auto credentials = ca::tls::credentials<>::make(openssl->crypto(), chain, key);
+	ca::tls::native native;
+	auto credentials = ca::tls::credentials<>::make(native.crypto(), chain, key);
 	if (!credentials)
 		return credentials.propagate();
 	return ca::http::serve(ca::sys::ipv4_endpoint::any(8443U), [](ca::http::exchange& x) noexcept -> ca::result<void> {
@@ -277,19 +275,17 @@ With whom to trust in its options a client, or a `fetch`, speaks HTTPS, and only
 
 ```c++
 #include "ca/fetch.hpp"
-#include "ca/openssl.hpp"
+#include "ca/native.hpp"
 #include "ca/roots.hpp"
 
 [[nodiscard]] auto is_up(const ca::sys::ipv4_endpoint endpoint) noexcept -> bool {
-	auto openssl = ca::tls::openssl::make();
-	if (!openssl)
-		return false;
-	auto roots = ca::tls::roots<>::system(openssl->crypto());
+	ca::tls::native native;
+	auto roots = ca::tls::roots<>::system(native.crypto());
 	if (!roots)
 		return false;
 	auto reply = ca::http::fetch(endpoint, {.authority = "example.org"}, {.limits = {.max_body = 1048576U}, .tls = roots->trust()});
 	const bool up = reply && reply->status() == 200U;
-	return (!reply || reply->cleanup()) && roots->cleanup() && openssl->cleanup() && up;
+	return (!reply || reply->cleanup()) && roots->cleanup() && up;
 }
 ```
 

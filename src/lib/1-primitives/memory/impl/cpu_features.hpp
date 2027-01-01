@@ -16,14 +16,15 @@ namespace ca {
 
 	namespace impl {
 
-		/* @DOC What the byte primitives pick their variant and thresholds from, and the runtime's
-		   fma its instruction. */
+		/* @DOC What the byte primitives pick their variant and thresholds from, the runtime's fma
+		   its instruction, and ca::tls::native its AES (_aes: AES-NI with PCLMULQDQ). */
 		struct cpu_features final {
 				using self = ca::impl::cpu_features;
 				bool _avx2;
 				bool _bmi2;
 				bool _erms;
 				bool _fma;
+				bool _aes;
 				ca::usz _last_level_cache;
 		}; // struct cpu_features
 

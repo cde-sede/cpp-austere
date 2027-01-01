@@ -2,6 +2,7 @@
 #include "1-primitives/integers/usz.hpp"
 #include "1-primitives/memory/copy_bytes.hpp"
 #include "1-primitives/memory/wipe_bytes.hpp"
+#include "5-collections/tls/impl/disclosed.hpp"
 #include "5-collections/tls/impl/key_schedule.hpp"
 
 
@@ -92,5 +93,5 @@ auto ca::tls::impl::expand_label(const ca::tls::crypto& crypto, const ca::tls::i
 	volatile ca::u8 difference = 0U;
 	for (ca::usz i = 0U; i < ca::tls::impl::SECRET_SIZE; ++i)
 		difference = static_cast<ca::u8>(difference | (a._bytes[i] ^ b.data()[i]));
-	return difference == 0U;
+	return ca::tls::impl::disclosed<ca::u8>(difference) == 0U;
 }

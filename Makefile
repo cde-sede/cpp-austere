@@ -24,12 +24,13 @@
 #                        (see tooling/gen_unicode.py)
 #   make gen             run every generator, in dependency order: traits, syscall table,
 #                        unicode tables, include facade (derived from the tree), str_python
-#                        and regex_python tests, doc (md and html)
+#                        and regex_python tests, the vectors of tests/tls_native.cpp (downloaded:
+#                        tooling/gen_crypto_vectors.py), doc (md and html)
 #   make clean           remove objects (.o) and dependency files (.d) of every build, and the
 #                        generators' scratch (downloads, bytecode: tooling/<gen>.py --clean)
 #   make fclean          clean, then remove build/ entirely and everything the generators
 #                        wrote (--fclean: traits, facade, syscall table, unicode tables,
-#                        str_python and regex_python tests, doc); make gen brings them back
+#                        str_python and regex_python tests, test vectors, doc); make gen brings them back
 #
 #   make sanitize        test under ASan and under UBSan, with clang++ and g++, debug (T too);
 #                        the four are independent, -j runs them at once
@@ -39,6 +40,9 @@
 #                        build/fuzz/corpus/NAME, seeded from fuzz/seeds/NAME; TIME=seconds (60),
 #                        JOBS=processes (1); crashes land in build/fuzz/crashes/NAME
 #   make fuzz-smoke      every fuzz target on its seeds, then TIME (10) seconds each
+#   make constant-time   the cryptography of ca::tls with its secrets hidden, under Valgrind, in the
+#                        four configurations: no branch and no address may depend on a secret
+#                        (tooling/constant_time.sh, tests/tls_constant_time.cpp)
 #   make fuzz-regex      differential: random patterns and subjects through ca::regex and
 #                        CPython's re (tooling/fuzz_regex.py); N=cases (20000), SEED=n
 #
@@ -133,7 +137,7 @@ LDFLAGS  += -fprofile-instr-generate
 SUFFIX := $(SUFFIX)-coverage
 endif
 
-GENERATORS := gen_traits gen_syscalls gen_unicode gen_float_tables gen_math_tables gen_includes gen_str_test gen_regex_test autodoc
+GENERATORS := gen_traits gen_syscalls gen_unicode gen_float_tables gen_math_tables gen_includes gen_str_test gen_regex_test gen_crypto_vectors autodoc
 
 BUILD := build/$(notdir $(CXX))-$(MODE)$(SUFFIX)
 LIB   := $(BUILD)/libca.a
@@ -184,6 +188,7 @@ FUZZ_NAMES := $(sort $(basename $(notdir $(wildcard fuzz/*.cpp))))
 FUZZ_BINS  := $(FUZZ_NAMES:%=$(BUILD)/fuzz/%)
 
 .PHONY: all includes test leaks matrix matrix-includes $(CONFIGS:%=matrix-%) sanitize $(SANITIZE_CONFIGS:%=sanitize-%) \
+	constant-time $(CONFIGS:%=constant-time-%) \
 	coverage fuzz fuzz-smoke fuzz-regex fuzz-build bench bench-doc syscalls unicode gen clean fclean FORCE
 
 all: includes $(LIB) $(RUNTIME)
@@ -234,6 +239,13 @@ sanitize: $(SANITIZE_CONFIGS:%=sanitize-%)
 $(SANITIZE_CONFIGS:%=sanitize-%): sanitize-%: matrix-includes
 	@$(MAKE) --no-print-directory MATRIX=1 CXX=$(word 1,$(subst -, ,$*)) MODE=debug SAN=$(word 2,$(subst -, ,$*)) \
 		TAG='$(subst -, ,$*)' T='$(T)' test
+
+constant-time: $(CONFIGS:%=constant-time-%)
+
+$(CONFIGS:%=constant-time-%): constant-time-%: matrix-includes
+	@$(MAKE) --no-print-directory MATRIX=1 CXX=$(word 1,$(subst -, ,$*)) MODE=$(word 2,$(subst -, ,$*)) \
+		TAG='$(subst -, ,$*)' T=tls_constant_time test
+	@TAG='$(subst -, ,$*)' tooling/constant_time.sh build/$*/tests/tls_constant_time
 
 coverage: includes
 	@$(MAKE) --no-print-directory MATRIX=1 CXX=clang++ MODE=debug COVERAGE=1 T='$(T)' test || true

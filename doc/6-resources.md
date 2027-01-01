@@ -11,7 +11,6 @@ Layer 6: objects backed by the operating system, and the services a program uses
 | `thread/` | `ca::thread<R>`, `ca::threads::start`, `ca::threads::scope`: threads whose results, errors and traps come back on join; `ca::thread_pool`: the same for jobs on threads kept; `ca::worker<T>`: a thread that owns a value; stop tokens, launchers |
 | `parallel/` | `ca::parallel::for_each`, `for_range`, `reduce`, `invoke`: one computation on the threads of a pool |
 | `process/` | `process::command`, `process::child`: programs run as child processes, their streams, output and end |
-| `tls/` | `tls::openssl`: the host's libcrypto as the cryptography of `ca::tls` |
 | `print/` | `ca::print`, `ca::printf`, `ca::flush`, `ca::print_trace` |
 
 This is where everything comes together: a descriptor from `fs/` is read through a buffered reader from `io/`, lines come out with `read_line` (layer 5), values are formatted by the engine of layer 5 straight into stdout's buffer, and errors print with their traces.
@@ -5387,84 +5386,6 @@ struct worker_end final;
 ```
 
 Ends the T of a ca::worker: cleanup() when it has one, then its destructor.
-
-## `tls/`
-
-Implementations of `ca::tls::crypto`.
-
-| Name | Is |
-|---|---|
-| `tls::openssl` | the host's libcrypto (OpenSSL 3), loaded when made |
-
-It is loaded with `dl::foreign_library`: programs do not link against it, build without its headers, and only need it when they make one. In a program without libc it brings the host's libc in, and only the thread that made it may use it, so one thread may speak HTTPS there.
-
-The certificates the system trusts (`tls::roots<>::system`) are those of the host's OpenSSL: its certificate directory, or what `SSL_CERT_FILE` and `SSL_CERT_DIR` name.
-
-```c++
-#include "ca/credentials.hpp"
-#include "ca/error.hpp"
-#include "ca/openssl.hpp"
-
-auto main(void) -> int {
-	auto openssl = ca::tls::openssl::make();
-	if (!openssl)
-		return openssl.error().cleanup() ? 1 : 2;
-	const auto credentials = ca::tls::credentials<>::make(openssl->crypto(), "not a certificate", "nor a key");
-	if (credentials || credentials.error() != ca::errc::invalid_argument)
-		return 3;
-	return openssl->cleanup() ? 0 : 4;
-}
-```
-
-## `tls/openssl.hpp`
-
-### class `openssl`
-
-```c++
-class openssl final;
-```
-
-The cryptography of ca::tls done by the host's libcrypto (OpenSSL 3), loaded when made: programs that do not make one do not need it. crypto() borrows it: it must neither move nor be cleaned up while credentials or connections use it.
-
-In a program without libc, only the thread that made it may use it (dl::foreign_library).
-
-### function `openssl::make`
-
-```c++
-[[nodiscard]] static auto make(void) noexcept -> ca::result<self, ca::report<>>;
-```
-
-Loads libcrypto.so.3. Fails as dl::foreign_library::make does when there is none; errc::not_supported when it lacks a function.
-
-### function `openssl::crypto`
-
-```c++
-[[nodiscard]] auto crypto(void) noexcept -> ca::tls::crypto;
-```
-
-What ca::tls::credentials::make takes.
-
-### function `openssl::cleanup`
-
-```c++
-[[nodiscard]] auto cleanup(void) noexcept -> ca::result<void>;
-```
-
-Gives the library back.
-
-## `tls/impl/`
-
-`openssl_functions`: the pointers to libcrypto's functions `tls::openssl` finds and calls.
-
-## `tls/impl/openssl_functions.hpp`
-
-### struct `openssl_functions`
-
-```c++
-struct openssl_functions final;
-```
-
-The functions of libcrypto used, OpenSSL 3's, by the names they have there in lower case.
 
 ## `trace/`
 
